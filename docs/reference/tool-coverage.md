@@ -366,7 +366,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`whoami`](../tools/users.md#whoami) — `test/test-health-check.ts`
 - [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
 - [ ] [`get_project_events`](../tools/users.md#get_project_events)
-- [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
+- [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
 - [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
 
 ## Variables
@@ -434,11 +434,11 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="snippets"></a>
 
-- [x] [`list_snippets`](../tools/snippets.md#list_snippets) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`get_snippet`](../tools/snippets.md#get_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`create_snippet`](../tools/snippets.md#create_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`update_snippet`](../tools/snippets.md#update_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`delete_snippet`](../tools/snippets.md#delete_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`list_snippets`](../tools/snippets.md#list_snippets) — `test/live/snippet-default-project-masking.test.ts`, `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`get_snippet`](../tools/snippets.md#get_snippet) — `test/live/snippet-default-project-masking.test.ts`, `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`create_snippet`](../tools/snippets.md#create_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`update_snippet`](../tools/snippets.md#update_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`delete_snippet`](../tools/snippets.md#delete_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
 
 ## Raw API
 
