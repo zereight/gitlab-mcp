@@ -126,16 +126,7 @@ function buildDownloadUrl(type: string, projectId: string, params: Record<string
   return url.toString();
 }
 
-function isConstantTimeSecretMatch(
-  provided: string | undefined,
-  expected: string | undefined
-): boolean {
-  if (!provided || !expected || provided.length !== expected.length) {
-    return false;
-  }
-
-  return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
-}
+import { isConstantTimeSecretMatch, sessionAuthTokensMatch } from "./utils/secret-match.js";
 
 import {
   loadKeyMaterialFromEnv,
@@ -733,7 +724,7 @@ import {
   HealthCheckSchema,
 } from "./schemas.js";
 
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   createGraphQLAuditFailure,
   createToolCallAuditor,
@@ -15103,9 +15094,6 @@ async function startStreamableHTTPServer(): Promise<void> {
       },
     };
   };
-
-  const sessionAuthTokensMatch = (left: AuthData, right: AuthData): boolean =>
-    left.header === right.header && left.token === right.token && left.apiUrl === right.apiUrl;
 
   /**
    * Store a session's credential and bind the session to the credential's owner
