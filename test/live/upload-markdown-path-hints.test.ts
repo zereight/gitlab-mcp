@@ -17,6 +17,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { StdioTestClient } from "../clients/stdio-client.js";
 import { normalizeGitLabApiUrl } from "../../utils/url.js";
+import { callToolWithBackoff } from "./rate-limit.js";
 
 dotenv.config();
 
@@ -80,7 +81,8 @@ describe(
       test(`upload_markdown with ${label} is an isError result with the Next: hint`, async () => {
         assert.ok(client, "MCP client should be connected");
         // A JSON-RPC error would make callTool throw; these must be tool results.
-        const result = await client.callTool("upload_markdown", {
+        // Path checks fail before any GitLab request, so a 429 retry should not fire.
+        const result = await callToolWithBackoff(client, "upload_markdown", {
           project_id: TEST_PROJECT_ID,
           file_path: filePath,
         });
