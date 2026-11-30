@@ -28,10 +28,14 @@ const GITLAB_TOKEN =
   process.env.GITLAB_PERSONAL_ACCESS_TOKEN;
 const TEST_PROJECT_ID = process.env.TEST_PROJECT_ID;
 
-// GitLab.com rate-limits a Free-plan user to 100 API requests a minute, shared with
-// the live tests that run next. On 429, wait (Retry-After, then RateLimit-Reset, then
-// 2^attempt s) in chunks of at most 30 s and send again: at most 5 attempts, and no
-// more than 5 minutes of waiting. Other responses are returned as they are.
+// GitLab.com's Free-plan burst limit of 100 authenticated API requests a minute per
+// user (5,000 an hour sustained) is in effect; the general limits, such as 2,000
+// authenticated API requests a minute, also still apply. The token is shared with the
+// live tests that run next, and the Free burst limit is the one this suite hits
+// (https://docs.gitlab.com/user/gitlab_com/rate_limits/). On 429, wait (Retry-After,
+// then RateLimit-Reset, then 2^attempt s) in chunks of at most 30 s and send again: at
+// most 5 attempts, and no more than 5 minutes of waiting. Other responses are returned
+// as they are.
 const RETRY_MAX_ATTEMPTS = 5;
 const RETRY_MAX_SLEEP_MS = 30_000;
 const RETRY_MAX_TOTAL_WAIT_MS = 5 * 60_000;

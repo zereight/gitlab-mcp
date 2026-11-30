@@ -1,9 +1,13 @@
 /**
- * GitLab.com rate-limits each user's whole API (100 requests a minute on the Free
- * plan). The live suite spends one token on direct REST calls and on the MCP servers
- * it spawns, so a run can hit 429. These helpers wait out a 429 and send again, within
- * fixed bounds. Every other response, error result, or thrown error comes back from
- * the first attempt unchanged, so a real failure still fails the test.
+ * GitLab.com rate-limits each user's API traffic. The Free-plan burst limit of 100
+ * authenticated API requests a minute, with 5,000 an hour sustained, is in effect; the
+ * general limits, such as 2,000 authenticated API requests a minute, also still apply.
+ * This suite hits the Free burst limit
+ * (https://docs.gitlab.com/user/gitlab_com/rate_limits/). The live suite spends one
+ * token on direct REST calls and on the MCP servers it spawns, so a run can hit 429.
+ * These helpers wait out a 429 and send again, within fixed bounds. Every other
+ * response, error result, or thrown error comes back from the first attempt unchanged,
+ * so a real failure still fails the test.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -25,6 +29,16 @@ const HTTP_ERROR_META = "io.github.zereight.gitlab-mcp/http-error";
 // a bare "429" could be an issue iid or project ID inside an unrelated error.
 const RATE_LIMIT_TEXT =
   /GitLab API error: 429\b|GraphQL request failed \(429\)|\bToo Many Requests\b|\bRate limit exceeded\b/i;
+
+// The status those messages carry. An explicit status decides before the wording does,
+// so a 400 whose body says "Too Many Requests" is not retried.
+const EXPLICIT_STATUS_TEXT = /GitLab API error: (\d{3})\b|GraphQL request failed \((\d{3})\)/;
+
+export function isRateLimitText(text: string): boolean {
+  const match = EXPLICIT_STATUS_TEXT.exec(text);
+  if (match !== null) return (match[1] ?? match[2]) === "429";
+  return RATE_LIMIT_TEXT.test(text);
+}
 
 export interface BackoffIo {
   sleep?: (ms: number) => Promise<void>;
@@ -129,7 +143,7 @@ function isGraphqlRateLimitData(result: CallToolResult): boolean {
       Object.keys(parsed).length === 1 &&
       typeof parsed.error === "string" &&
       parsed.error.startsWith("GraphQL request failed: ") &&
-      RATE_LIMIT_TEXT.test(parsed.error)
+      isRateLimitText(parsed.error)
     );
   } catch {
     return false;
@@ -145,16 +159,18 @@ function rateLimitOf(result: CallToolResult): { retryAfter?: string } | undefine
     if (meta.status !== 429) return undefined;
     return { retryAfter: typeof meta.retryAfter === "string" ? meta.retryAfter : undefined };
   }
-  return RATE_LIMIT_TEXT.test(textOf(result)) ? {} : undefined;
+  return isRateLimitText(textOf(result)) ? {} : undefined;
 }
 
 /**
  * client.callTool, called again when GitLab rate-limited it: an error result with
- * HTTP status 429 or 429 wording, or a thrown error with 429 wording. Waits the
- * forwarded Retry-After, else 15 s, then 30 s, for up to 3 retries. Any other result
- * or error, such as a refused stale last_commit_id, is returned or thrown from the
- * first call. GitLab refuses a 429 request without running it, so a mutation is safe
- * to send again.
+ * HTTP status 429 or 429 wording, or a thrown error with 429 wording. An explicit
+ * non-429 status in the text wins over the wording. Retries up to 3 times; each retry
+ * waits the forwarded Retry-After, else the fallback for its retry number: 15 s for
+ * retry 1, 30 s for retries 2 and 3. So if retry 1 used Retry-After and retry 2 has
+ * none, retry 2 waits 30 s. Any other result or error, such as a refused stale
+ * last_commit_id, is returned or thrown from the first call. GitLab refuses a 429
+ * request without running it, so a mutation is safe to send again.
  */
 export async function callToolWithBackoff(
   client: ToolCaller | Client,
@@ -178,7 +194,7 @@ export async function callToolWithBackoff(
       last = { result };
       retryAfter = limited.retryAfter;
     } catch (error) {
-      if (!(error instanceof Error && RATE_LIMIT_TEXT.test(error.message))) throw error;
+      if (!(error instanceof Error && isRateLimitText(error.message))) throw error;
       last = { error };
     }
     const settle = (): CallToolResult => {

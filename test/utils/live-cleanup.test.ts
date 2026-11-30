@@ -88,7 +88,7 @@ describe("live cleanup: deleteScratch", () => {
       assert.deepEqual(h.calls, [429]);
       assert.deepEqual(h.waits, []);
       assert.deepEqual(h.logs, [
-        "could not delete branch scratch (429, advertised wait exceeds the 5 minute ceiling); delete it by hand",
+        "could not delete branch scratch (429, the next wait passes the 5 minute ceiling); delete it by hand",
       ]);
     }
   });
@@ -100,7 +100,7 @@ describe("live cleanup: deleteScratch", () => {
     assert.deepEqual(h.waits, Array(8).fill(30_000));
     assert.deepEqual(h.logs, [
       "GitLab returned 429; retrying in 240s",
-      "could not delete branch scratch (429, advertised wait exceeds the 5 minute ceiling); delete it by hand",
+      "could not delete branch scratch (429, the next wait passes the 5 minute ceiling); delete it by hand",
     ]);
   });
 

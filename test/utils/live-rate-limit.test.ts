@@ -251,11 +251,17 @@ describe("live rate limit: callToolWithBackoff", () => {
       JSON.stringify({ error: "GraphQL request failed: fetch failed" }),
       JSON.stringify({ data: { note: "Too Many Requests" } }),
       JSON.stringify({ error: "Too Many Requests", data: null }),
+      // An explicit 400 wins over the wording in its body.
+      JSON.stringify({
+        error:
+          'GraphQL request failed: GitLab API error: 400 Bad Request\n{"message":"Too Many Requests in title"}',
+      }),
     ]) {
       const reply: CallToolResult = { content: [{ type: "text", text }] };
       const other = toolHarness(reply, OK);
       assert.equal(await other.run(), reply, text);
       assert.equal(other.calls.length, 1, text);
+      assert.deepEqual(other.waits, [], text);
     }
   });
 
@@ -281,6 +287,9 @@ describe("live rate limit: callToolWithBackoff", () => {
       errorResult('GitLab API error: 400 Bad Request\n{"message":"Too Many Requests in title"}', {
         status: 400,
       }),
+      // Without _meta, the status in the text wins over the wording.
+      errorResult('GitLab API error: 400 Bad Request\n{"message":"Too Many Requests in title"}'),
+      errorResult('GraphQL request failed (400): {"message":"Too Many Requests"}'),
     ]) {
       const h = toolHarness(result, OK);
       assert.equal(await h.run(), result);
@@ -295,6 +304,25 @@ describe("live rate limit: callToolWithBackoff", () => {
     await assert.rejects(h.run(), thrown => thrown === error);
     assert.equal(h.calls.length, 1);
     assert.deepEqual(h.waits, []);
+  });
+
+  test("a thrown error with an explicit non-429 status propagates despite 429 wording", async () => {
+    const error = new Error("GitLab API error: 400 Bad Request\nToo Many Requests in title");
+    const h = toolHarness(error, OK);
+    await assert.rejects(h.run(), thrown => thrown === error);
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(h.waits, []);
+  });
+
+  test("fallback waits follow the retry number, also after a forwarded Retry-After", async () => {
+    const h = toolHarness(
+      errorResult("GitLab API error: 429 Too Many Requests", { status: 429, retryAfter: "5" }),
+      RATE_LIMITED,
+      OK
+    );
+    assert.equal(await h.run(), OK);
+    assert.equal(h.calls.length, 3);
+    assert.deepEqual(h.waits, [5_000, 30_000]);
   });
 
   test("a thrown rate-limit error is retried", async () => {

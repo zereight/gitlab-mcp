@@ -16,7 +16,7 @@ import dotenv from "dotenv";
 import { StdioTestClient } from "../clients/stdio-client.js";
 import { normalizeGitLabApiUrl } from "../../utils/url.js";
 import { deleteScratch } from "./cleanup.js";
-import { callToolWithBackoff, fetchWithBackoff } from "./rate-limit.js";
+import { callToolWithBackoff, fetchWithBackoff, isRateLimitText } from "./rate-limit.js";
 
 dotenv.config();
 
@@ -83,6 +83,11 @@ async function gitlabJson(
 function resultText(result: { content: unknown }): string {
   return (result.content as Array<{ text?: string }>)[0]?.text ?? "";
 }
+
+// GitLab's 400 when last_commit_id no longer matches the file.
+const STALE_FILE_MESSAGE =
+  "You are attempting to update a file that has changed since you started editing it.";
+const HTTP_ERROR_META = "io.github.zereight.gitlab-mcp/http-error";
 
 describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
   const projectPath = `/projects/${encodeURIComponent(TEST_PROJECT_ID ?? "")}`;
@@ -202,17 +207,36 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
   test("a stale last_commit_id is rejected and nothing is committed", async () => {
     const headBefore = await branchHead();
     const contentBefore = await rawBytes();
-    let rejected = false;
-    try {
-      const result = await callPatch({
-        patch: "<<<<<<< SEARCH\nsuspend: false\n=======\nsuspend: true\n>>>>>>> REPLACE",
-        last_commit_id: initialLastCommitId,
-      });
-      rejected = result.isError === true;
-    } catch {
-      rejected = true;
-    }
-    assert.ok(rejected, "the stale commit id should be rejected");
+    // The rejection may come back as an error result or as a thrown error.
+    const outcome = await callPatch({
+      patch: "<<<<<<< SEARCH\nsuspend: false\n=======\nsuspend: true\n>>>>>>> REPLACE",
+      last_commit_id: initialLastCommitId,
+    }).then(
+      result => {
+        const meta = result._meta?.[HTTP_ERROR_META] as { status?: unknown } | undefined;
+        return {
+          rejected: result.isError === true,
+          status: meta?.status,
+          text: resultText(result),
+        };
+      },
+      (error: unknown) => ({
+        rejected: true,
+        status: undefined,
+        text: error instanceof Error ? error.message : String(error),
+      })
+    );
+    // A 429 left after callToolWithBackoff gave up means GitLab never checked the id.
+    assert.ok(
+      outcome.status !== 429 && !isRateLimitText(outcome.text),
+      `GitLab still rate-limited update_file_patch (429) after retries, so the stale commit id was not checked: ${outcome.text}`
+    );
+    assert.ok(outcome.rejected, `the stale commit id should be rejected: ${outcome.text}`);
+    assert.ok(
+      outcome.text.includes(STALE_FILE_MESSAGE),
+      `expected GitLab's stale-file rejection: ${outcome.text}`
+    );
+    if (outcome.status !== undefined) assert.strictEqual(outcome.status, 400, outcome.text);
     assert.strictEqual(await branchHead(), headBefore);
     assert.ok((await rawBytes()).equals(contentBefore));
   });

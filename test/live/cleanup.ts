@@ -28,7 +28,7 @@ export async function deleteScratch(
     }
     const wait = retryDelayMs(response, attempt, now());
     if (waited + wait > MAX_TOTAL_WAIT_MS) {
-      log(`could not delete ${what} (429, advertised wait exceeds the 5 minute ceiling); ${hint}`);
+      log(`could not delete ${what} (429, the next wait passes the 5 minute ceiling); ${hint}`);
       return;
     }
     log(`GitLab returned 429; retrying in ${Math.ceil(wait / 1000)}s`);
