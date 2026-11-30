@@ -21,9 +21,10 @@ export function isIpCookieDomain(domain: string): boolean {
  * Load Netscape cookie file content into `jar`.
  *
  * Each cookie is set with `Domain=<domain>`. tough-cookie throws on an IPv4
- * domain, which stops the load, and stores an IPv6 domain without ever
- * returning it. A warning with the cookie name and domain (never the value)
- * is logged before such a cookie is passed to the jar.
+ * domain (public suffix) and on an IPv6 domain without brackets (the URL
+ * `https://::1` is invalid), which stops the load. A bracketed IPv6 domain
+ * (`[::1]`) is stored but never returned. A warning with the cookie name and
+ * domain (never the value) is logged before such a cookie is passed to the jar.
  */
 export function loadNetscapeCookies(
   content: string,
@@ -60,7 +61,7 @@ export function loadNetscapeCookies(
         if (isIpCookieDomain(domain)) {
           log.warn(
             { cookieName: name, domain },
-            "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain makes the cookie file fail to load; an IPv6 domain is stored but never sent. Use a hostname instead."
+            "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Use a hostname instead."
           );
         }
         jar.setCookieSync(cookie, url);

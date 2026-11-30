@@ -9,6 +9,12 @@ import {
 
 const SECRET = "s3cr3t-cookie-value-must-not-be-logged-7f2a9c";
 const PUBLIC_SUFFIX_ERROR = /Cookie has domain set to a public suffix/;
+// An unbracketed IPv6 domain builds `https://::1`, which `new URL` rejects.
+const INVALID_URL_ERROR = { name: "TypeError", code: "ERR_INVALID_URL" };
+// The warning must not say that every IPv6 entry is stored: only bracketed ones are.
+const OUTCOME_WORDING =
+  /IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent/;
+const OLD_IPV6_CLAIM = /an IPv6 domain is stored/;
 
 interface WarnCall {
   obj: Record<string, unknown>;
@@ -94,6 +100,7 @@ describe("isIpCookieDomain", () => {
   test("detects IPv6 with or without brackets and a leading dot", () => {
     assert.equal(isIpCookieDomain("[::1]"), true);
     assert.equal(isIpCookieDomain("::1"), true);
+    assert.equal(isIpCookieDomain(".::1"), true);
     assert.equal(isIpCookieDomain(".[::1]"), true);
     assert.equal(isIpCookieDomain("[2001:db8::1]"), true);
   });
@@ -208,6 +215,48 @@ describe("loadNetscapeCookies", () => {
       assert.deepEqual(cookieShape(jar), cookieShape(mainJar));
       assert.equal(log.calls.length, 1);
       assert.deepEqual(log.calls[0].obj, { cookieName: "_gitlab_session", domain: "[::1]" });
+      assert.match(log.calls[0].msg, OUTCOME_WORDING);
+      assert.doesNotMatch(log.calls[0].msg, OLD_IPV6_CLAIM);
+      assertSecretNotLogged(log.calls);
+    });
+  });
+
+  describe("with an IPv6 domain without brackets", () => {
+    for (const domain of ["::1", ".::1", "2001:db8::1"]) {
+      test(`throws Invalid URL like main and warns with name and domain for ${domain}`, () => {
+        const content = netscapeLine(domain, "_gitlab_session", SECRET);
+        const jar = new CookieJar();
+        const log = fakeLogger();
+
+        assert.throws(() => loadNetscapeCookies(content, jar, log), INVALID_URL_ERROR);
+        assert.throws(() => loadLikeMain(content, new CookieJar()), INVALID_URL_ERROR);
+
+        assert.equal(log.calls.length, 1);
+        assert.deepEqual(log.calls[0].obj, { cookieName: "_gitlab_session", domain });
+        assert.match(log.calls[0].msg, OUTCOME_WORDING);
+        assert.doesNotMatch(log.calls[0].msg, OLD_IPV6_CLAIM);
+        assertSecretNotLogged(log.calls);
+        assert.equal(cookieShape(jar).length, 0);
+      });
+    }
+
+    test("stops the load in a mixed file, so later hostname cookies are not loaded", () => {
+      const content = [
+        netscapeLine("gitlab.example.com", "first", SECRET),
+        netscapeLine("::1", "ip_cookie", SECRET),
+        netscapeLine("gitlab.example.com", "third", SECRET),
+      ].join("\n");
+      const jar = new CookieJar();
+      const mainJar = new CookieJar();
+      const log = fakeLogger();
+
+      assert.throws(() => loadNetscapeCookies(content, jar, log), INVALID_URL_ERROR);
+      assert.throws(() => loadLikeMain(content, mainJar), INVALID_URL_ERROR);
+
+      assert.deepEqual(cookieKeys(jar, "https://gitlab.example.com"), ["first"]);
+      assert.deepEqual(cookieShape(jar), cookieShape(mainJar));
+      assert.equal(log.calls.length, 1);
+      assert.deepEqual(log.calls[0].obj, { cookieName: "ip_cookie", domain: "::1" });
       assertSecretNotLogged(log.calls);
     });
   });
