@@ -30,7 +30,10 @@ import {
   HOST,
   HTTP_PROXY,
   HTTPS_PROXY,
+  GITLAB_AUDIT_LOG,
+  GITLAB_AUDIT_LOG_FILE,
   IS_OLD,
+  IS_REMOTE,
   MCP_SERVER_URL,
   NODE_TLS_REJECT_UNAUTHORIZED,
   NO_PROXY,
@@ -58,8 +61,19 @@ import {
   GITLAB_DOWNLOAD_DIR,
 } from "./config.js";
 
-/** True when the server is running in remote/network mode (SSE or StreamableHTTP transport). */
-const IS_REMOTE = SSE || STREAMABLE_HTTP;
+configureAuditLog({
+  enabled: GITLAB_AUDIT_LOG,
+  filePath: GITLAB_AUDIT_LOG_FILE,
+  transport: determineTransportMode(),
+  auth: {
+    remoteAuthorization: REMOTE_AUTHORIZATION,
+    mcpOAuth: GITLAB_MCP_OAUTH,
+    useOAuth: USE_OAUTH,
+    hasPat: Boolean(GITLAB_PERSONAL_ACCESS_TOKEN),
+    hasJobToken: Boolean(GITLAB_JOB_TOKEN),
+    hasCookie: Boolean(GITLAB_AUTH_COOKIE_PATH),
+  },
+});
 const STREAMABLE_HTTP_AUTH_TOKEN = getConfig(
   "streamable-http-auth-token",
   "STREAMABLE_HTTP_AUTH_TOKEN"
@@ -297,7 +311,7 @@ import {
   sortDeploymentsByCreatedAtDesc,
   toMergeRequestDeploymentSummaryRecord,
   type GitLabMergeRequestWithDeploymentSummary,
-} from "./utils/merge-request-summary.js";
+} from "./tools/merge-request-summary.js";
 import {
   parseGitLabVersionApiResponse,
   type GitLabInstanceVersionMetadata,
@@ -726,6 +740,7 @@ import {
 
 import { createHash, randomUUID } from "node:crypto";
 import {
+  configureAuditLog,
   createGraphQLAuditFailure,
   createToolCallAuditor,
   graphqlPayloadHasErrors,
@@ -10516,10 +10531,25 @@ async function markdownUpload(
     fileBuffer = Buffer.from(content, "base64");
     fileName = filename || "upload";
   } else if (filePath) {
-    // Local file mode — reject absolute/traversal/symlink escapes before reading
-    const { buffer, basename: safeBasename } = readSafeExistingFile(filePath, "file_path");
-    fileBuffer = buffer;
-    fileName = safeBasename;
+    // Local file mode — reject absolute/traversal/symlink escapes before reading.
+    // The path rules are input errors the model can fix, so return them as tool
+    // results with a hint, like the other input errors.
+    let safeFile: { buffer: Buffer; basename: string };
+    try {
+      safeFile = readSafeExistingFile(filePath, "file_path");
+    } catch (error) {
+      if (error instanceof Error && /^(Invalid file_path:|File not found:)/.test(error.message)) {
+        throw new ToolInputError(
+          withRecoveryHint(
+            error.message,
+            "pass a path relative to the MCP server's working directory (absolute paths and '..' are rejected); copy the file there first if it is elsewhere."
+          )
+        );
+      }
+      throw error;
+    }
+    fileBuffer = safeFile.buffer;
+    fileName = safeFile.basename;
   } else {
     throw new ToolInputError(
       withRecoveryHint(
