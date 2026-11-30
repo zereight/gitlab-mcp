@@ -34,14 +34,13 @@ export const DEFAULT_PROJECT_USAGE_BY_TOOL: ReadonlyMap<string, DefaultProjectUs
   ["list_merge_requests", "whenStrictScopeAndAllowlist"],
 
   // Snippets: getSnippetsEndpoint() calls getEffectiveProjectId("") when a project
-  // scope is active and project_id is absent, so the request can target the default
-  // project's snippets while masking gets no default. This is a suspected pre-existing
-  // gap. It is kept as on main and not fixed in this change.
-  ["list_snippets", "never"],
-  ["get_snippet", "never"],
-  ["create_snippet", "never"],
-  ["update_snippet", "never"],
-  ["delete_snippet", "never"],
+  // scope is active and project_id is absent, so the request targets the default
+  // project's snippets. Masking must use the same default project.
+  ["list_snippets", "whenProjectScopeConfigured"],
+  ["get_snippet", "whenProjectScopeConfigured"],
+  ["create_snippet", "whenProjectScopeConfigured"],
+  ["update_snippet", "whenProjectScopeConfigured"],
+  ["delete_snippet", "whenProjectScopeConfigured"],
 
   // Webhooks: buildWebhookBaseUrl() reaches getEffectiveProjectId only when project_id
   // is given. When it is absent, the group endpoint is used and the default project is

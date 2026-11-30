@@ -16,7 +16,8 @@ interface OracleEnv {
 }
 
 /**
- * Oracle: the expression verbatim from main (27d976f7), index.ts selectMaskingPolicy.
+ * Oracle: the expression verbatim from main (27d976f7 plus #1122 snippet tools),
+ * index.ts selectMaskingPolicy.
  * Only the module-level reads are parameters (GITLAB_PROJECT_ID,
  * ENABLE_STRICT_PROJECT_SCOPE, getEffectiveAllowedProjectIds). Do not simplify it. It
  * is the reference the new decision is checked against.
@@ -36,7 +37,15 @@ function mainUsesDefaultProject(
       (Boolean(GITLAB_PROJECT_ID) || getEffectiveAllowedProjectIds().length > 0)) ||
     ((toolName === "list_issues" || toolName === "list_merge_requests") &&
       ENABLE_STRICT_PROJECT_SCOPE &&
-      getEffectiveAllowedProjectIds().length > 0)
+      getEffectiveAllowedProjectIds().length > 0) ||
+    ([
+      "list_snippets",
+      "get_snippet",
+      "create_snippet",
+      "update_snippet",
+      "delete_snippet",
+    ].includes(toolName) &&
+      (Boolean(GITLAB_PROJECT_ID) || getEffectiveAllowedProjectIds().length > 0))
   );
 }
 
