@@ -15080,7 +15080,6 @@ async function startStreamableHTTPServer(): Promise<void> {
     };
   };
 
-
   /**
    * Store a session's credential and bind the session to the credential's owner
    * (`options.owner` when the caller already resolved it). A credential of another
