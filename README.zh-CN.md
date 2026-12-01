@@ -290,7 +290,7 @@ v2.3.1 之后的每个 GitHub Release 都附带 `gitlab-mcp.mcpb` [MCP Bundle](h
 
 - `--token` - GitLab Personal Access Token（替代 `GITLAB_PERSONAL_ACCESS_TOKEN`）
 - `--api-url` - GitLab API URL（替代 `GITLAB_API_URL`）
-- `--permission-mode` - 权限级别：`readonly`、`modify`（禁用删除/拆除工具）或 `full`（替代 `GITLAB_PERMISSION_MODE`，默认 `full`）
+- `--permission-mode` - 权限级别：`readonly`、`modify`（禁用删除/拆除工具；可选启用的 `gitlab_api_request` 仍允许 `POST`/`PUT`/`PATCH`）或 `full`（替代 `GITLAB_PERMISSION_MODE`，默认 `full`）
 - `--toolsets` - 指定工具集（替代 `GITLAB_TOOLSETS`；未设置时使用精简 `core` 默认值）。不要传 `all`，除非接受约 73k schema token。`gitlab_api_request` 需要 `--toolsets=api`
 - `--tools=list_issues` - 添加单个工具（替代 `GITLAB_TOOLS`）
 - `--disable-version-check=true` - 关闭启动时的新版本提示（替代 `GITLAB_DISABLE_VERSION_CHECK`）
@@ -319,7 +319,9 @@ CLI 参数优先于环境变量。
 > 破坏性的拆除（teardown）工具（`cancel_pipeline`、`cancel_pipeline_job`、`stop_environment`、
 > `stop_stale_environments`、`unprotect_branch`、`unprotect_tag`）（包括通过 `execute_graphql` 的破坏性 mutation
 > —— 删除与拆除动词 —— 以及 `push_files` 的 `delete`/`move`），或使用
-> `GITLAB_PERMISSION_MODE=readonly` 只读运行。还可以用
+> `GITLAB_PERMISSION_MODE=readonly` 只读运行。`modify` 不覆盖可选启用的 `api` 工具集中的
+> `gitlab_api_request`：该工具只拒绝 `DELETE`，因此 `POST`、`PUT`、`PATCH` 调用（包括拆除类端点）
+> 仍会执行（见下方警告）。还可以用
 > `GITLAB_TOOLSETS=<group,…>` 启用工具分组，用 `GITLAB_TOOLS=<tool,…>` 白名单启用单个工具
 > （例如：只读分组 + 少数几个写工具），用 `GITLAB_DENIED_TOOLS_REGEX` 按正则屏蔽工具。
 > 旧版 `USE_GITLAB_WIKI` / `USE_MILESTONE` / `USE_PIPELINE` 已在 v3.0.0 中移除。

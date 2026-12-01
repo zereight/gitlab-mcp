@@ -967,7 +967,8 @@ CLI: `--permission-mode`
 Behavior:
 
 - `readonly` exposes read-only tools and rejects writes in mixed tools.
-- `modify` blocks delete and teardown tools: it hides all `delete_*` tools plus
+- `modify` blocks delete and teardown tools (`gitlab_api_request` is the exception; see
+  below): it hides all `delete_*` tools plus
   `erase_pipeline_job`, `purge_dependency_proxy_cache`, and the destructive teardown verbs
   `cancel_pipeline`, `cancel_pipeline_job`, `stop_environment`, `stop_stale_environments`,
   `unprotect_branch`, and `unprotect_tag` from `tools/list`, rejects them when called directly, and rejects
@@ -977,7 +978,9 @@ Behavior:
   `purge`, `erase`) or a teardown verb (`revoke`, `cancel`, `stop`, `terminate`, `unprotect`,
   `disable`, `deactivate`, `drop`, `unschedule`)
 - `gitlab_api_request`, when the `api` toolset is explicitly enabled, stays listed in `readonly`
-  and `modify`. The handler allows only `GET` in `readonly` and rejects `DELETE` in `modify`
+  and `modify`. The handler allows only `GET` in `readonly` and rejects `DELETE` in `modify`,
+  so `POST`, `PUT`, and `PATCH` still run in `modify`, including teardown endpoints such as
+  pipeline cancel and environment stop
 - `download_attachment` and `download_job_artifacts` stay listed in `readonly`, but in stdio
   mode they never write to disk there: `download_attachment` returns images inline and rejects
   other files and any `local_path`, and `download_job_artifacts` is rejected

@@ -55,7 +55,7 @@ then restart the server. VS Code prompts for the PAT on first start and stores i
 
 Self-hosted GitLab: change `GITLAB_API_URL` to `https://your-host.example.com/api/v4`.
 
-Read-only: add `"GITLAB_PERMISSION_MODE": "readonly"` to `env` (or `modify` to block delete and teardown tools). Without it, the server uses `full`.
+Read-only: add `"GITLAB_PERMISSION_MODE": "readonly"` to `env` (or `modify` to block delete and teardown tools; the opt-in `gitlab_api_request` still allows `POST`/`PUT`/`PATCH`). Without it, the server uses `full`.
 
 Regenerate the badge URL: `node scripts/generate-vscode-install-link.mjs`
 

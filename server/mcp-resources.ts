@@ -21,7 +21,7 @@ const resources = [
     uri: "gitlab-mcp://docs/permission-modes",
     name: "permission-modes",
     description: "How permission mode limits tool calls.",
-    text: "Set GITLAB_PERMISSION_MODE or pass --permission-mode. readonly blocks writes. modify blocks delete and teardown. full is the default.",
+    text: "Set GITLAB_PERMISSION_MODE or pass --permission-mode. readonly blocks writes. modify blocks delete and teardown, except gitlab_api_request in the opt-in api toolset, which still allows POST, PUT, and PATCH. full is the default.",
   },
 ];
 
