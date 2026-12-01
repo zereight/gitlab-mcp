@@ -35,6 +35,12 @@ updates:
     labels:
       - dependencies
       - no-changelog
+    # Every github/codeql-action step must run the same version, so bump
+    # init, analyze, and upload-sarif together in one pull request.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
     ignore:
       - dependency-name: "*"
         update-types:
