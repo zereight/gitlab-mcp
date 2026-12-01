@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { z } from "zod";
 import { GitLabMergeRequestSchema, MergeMergeRequestSchema } from "../schemas.js";
+import { applyJmespathToToolResult } from "../utils/jmespath-tool-result.js";
 
 const HEAD_SHA = "e82eb4a098e32c796079ca3915e07487fc4db24c";
 const PROJECT_ID = "group/project";
@@ -67,6 +69,71 @@ describe("When parsing merge_merge_request arguments", () => {
 });
 
 describe("When parsing a GitLab merge request response", () => {
+  for (const [name, sourceId, targetId] of [
+    ["same-project numeric IDs", 123, 123],
+    ["fork numeric IDs", 456, 123],
+    ["string IDs", "456", "123"],
+  ] as const) {
+    it(`should preserve ${name} for project identity checks`, () => {
+      const parsed = GitLabMergeRequestSchema.parse(
+        mergeRequest({ source_project_id: sourceId, target_project_id: targetId })
+      );
+      assert.strictEqual(Reflect.get(parsed, "source_project_id"), String(sourceId));
+      assert.strictEqual(Reflect.get(parsed, "target_project_id"), String(targetId));
+    });
+  }
+
+  for (const field of ["source_project_id", "target_project_id"] as const) {
+    it(`should preserve null ${field} without converting it to a string`, () => {
+      const parsed = GitLabMergeRequestSchema.parse(mergeRequest({ [field]: null }));
+      assert.strictEqual(Reflect.get(parsed, field), null);
+    });
+  }
+
+  it("should accept omitted project IDs without inferring them from project_id", () => {
+    const parsed = GitLabMergeRequestSchema.parse(mergeRequest());
+    assert.equal("source_project_id" in parsed, false);
+    assert.equal("target_project_id" in parsed, false);
+  });
+
+  it("should retain project IDs in list responses", () => {
+    const parsed = z
+      .array(GitLabMergeRequestSchema)
+      .parse([
+        mergeRequest({ source_project_id: 456, target_project_id: 123 }),
+        mergeRequest({ source_project_id: 123, target_project_id: 123 }),
+      ]);
+    assert.deepStrictEqual(
+      parsed.map(mr => [
+        Reflect.get(mr, "source_project_id"),
+        Reflect.get(mr, "target_project_id"),
+      ]),
+      [
+        ["456", "123"],
+        ["123", "123"],
+      ]
+    );
+  });
+
+  it("should expose project IDs to JMESPath after schema parsing and serialization", () => {
+    const parsed = GitLabMergeRequestSchema.parse(
+      mergeRequest({ source_project_id: 456, target_project_id: 123 })
+    );
+    const result = applyJmespathToToolResult(
+      { content: [{ type: "text", text: JSON.stringify(parsed) }] },
+      "{source_project_id: source_project_id, target_project_id: target_project_id}"
+    );
+    assert.deepStrictEqual(JSON.parse(result.content[0].text), {
+      source_project_id: "456",
+      target_project_id: "123",
+    });
+  });
+
+  it("should still strip unrelated unknown response fields", () => {
+    const parsed = GitLabMergeRequestSchema.parse(mergeRequest({ unknown_field: "drop-me" }));
+    assert.equal("unknown_field" in parsed, false);
+  });
+
   describe("with sha present", () => {
     it("should keep sha instead of stripping it", () => {
       const parsed = GitLabMergeRequestSchema.parse(mergeRequest({ sha: HEAD_SHA }));
