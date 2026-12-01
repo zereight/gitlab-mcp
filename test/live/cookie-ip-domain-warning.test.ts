@@ -21,7 +21,7 @@
  * without a token on every PR (`npm run test:mock`).
  *
  * Skips without a token or a project ID, like the other live files. The project comes
- * from TEST_PROJECT_ID, or from GITLAB_PROJECT_ID. The server is spawned with a
+ * from TEST_PROJECT_ID, or from GITLAB_PROJECT_ID (numeric ID or path). The server is spawned with a
  * minimal environment, not StdioTestClient: that client copies the whole process
  * environment, so a developer's GITLAB_* settings could change the outcome, and it
  * does not expose stderr.
@@ -126,7 +126,13 @@ function jsonLogLines(stderr: string): LogLine[] {
 
 interface ProjectOverStdio {
   readonly projectId: string;
+  readonly projectPath: string;
   readonly stderr: string;
+}
+
+// TEST_PROJECT_ID may be a numeric ID or a path such as "group/project".
+function matchesTestProject(project: ProjectOverStdio, expected: string): boolean {
+  return /^\d+$/.test(expected) ? project.projectId === expected : project.projectPath === expected;
 }
 
 async function getProjectWithCookieFileAsync(cookiePath: string): Promise<ProjectOverStdio> {
@@ -145,6 +151,7 @@ async function getProjectWithCookieFileAsync(cookiePath: string): Promise<Projec
   const stderrEnded = stderrStream ? once(stderrStream, "end") : Promise.resolve();
   const client = new Client({ name: "cookie-ip-domain-live", version: "1.0.0" });
   let projectId = "";
+  let projectPath = "";
   try {
     await client.connect(transport);
     const result = await client.callTool({
@@ -153,13 +160,15 @@ async function getProjectWithCookieFileAsync(cookiePath: string): Promise<Projec
     });
     assert.notStrictEqual(result.isError, true, "get_project should succeed");
     const text = (result.content as Array<{ text?: string }>).map(part => part.text ?? "").join("");
-    projectId = String((JSON.parse(text) as Record<string, unknown>).id);
+    const project = JSON.parse(text) as Record<string, unknown>;
+    projectId = String(project.id);
+    projectPath = String(project.path_with_namespace);
   } finally {
     await client.close();
   }
   // Let stderr reach its end after the child exits, so the checks see all of it.
   await Promise.race([stderrEnded, new Promise(resolve => setTimeout(resolve, 5_000))]);
-  return { projectId, stderr };
+  return { projectId, projectPath, stderr };
 }
 
 describe("live: IP cookie domain warning (#1121)", { skip: SKIP_REASON }, () => {
@@ -181,11 +190,12 @@ describe("live: IP cookie domain warning (#1121)", { skip: SKIP_REASON }, () => 
       const cookiePath = path.join(dir, `cookies-${index}.txt`);
       fs.writeFileSync(cookiePath, cookieFileContent(domain), { mode: 0o600 });
 
-      const { projectId, stderr } = await getProjectWithCookieFileAsync(cookiePath);
+      const project = await getProjectWithCookieFileAsync(cookiePath);
+      const { stderr } = project;
 
       assert.equal(
-        projectId,
-        String(TEST_PROJECT_ID),
+        matchesTestProject(project, String(TEST_PROJECT_ID)),
+        true,
         "get_project should return the test project"
       );
       // Boolean, not assert.doesNotMatch: a failure would print the stderr it was given.
