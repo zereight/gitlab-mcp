@@ -1619,7 +1619,7 @@ export {
 import { validateConfiguration } from "./config-validate.js";
 
 // Session and token state lives in auth/session-store.ts. The cookie jar still loads
-// lazily on the first request (lastCookieMtime starts at 0).
+// lazily on the first request (auth/session-store.ts starts with no cookie mtime).
 configureSessionStore({ logger });
 
 /**

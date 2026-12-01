@@ -34,7 +34,8 @@ let logger!: Logger;
 // binding: importers read the current value at call time.
 export let fetch: FetchFn;
 
-// Loaded from the OAuth token state; set by index.ts at startup (setOAuthClient).
+// OAuth token, written by the lazy refresh (ensureValidOAuthToken) and by the auth retry
+// (onTokenRefreshed). index.ts only hands over the client at startup (setOAuthClient).
 let OAUTH_ACCESS_TOKEN: string | null = null;
 let oauthClient: GitLabOAuth | null = null;
 
