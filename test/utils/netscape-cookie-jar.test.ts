@@ -35,7 +35,7 @@ function netscapeLine(domain: string, name: string, value: string, secure = "TRU
   return [domain, "TRUE", "/", secure, "0", name, value].join("\t");
 }
 
-/** Copy of the createCookieJar loop on main (27d976f7), before this change. */
+/** Copy of the createCookieJar loop on origin/main before this change. */
 function loadLikeMain(content: string, jar: CookieJar): void {
   for (let line of content.split("\n")) {
     if (line.startsWith("#HttpOnly_")) {
@@ -194,6 +194,39 @@ describe("loadNetscapeCookies", () => {
       assert.deepEqual(cookieShape(jar), cookieShape(mainJar));
       assert.equal(log.calls.length, 1);
       assert.deepEqual(log.calls[0].obj, { cookieName: "ip_cookie", domain: "127.0.0.1" });
+      assertSecretNotLogged(log.calls);
+    });
+  });
+
+  describe("with several IP entries", () => {
+    test("warns for every IP entry, even after one that stops the load", () => {
+      const content = [
+        netscapeLine("gitlab.example.com", "first", SECRET),
+        netscapeLine("127.0.0.1", "_gitlab_session", SECRET),
+        netscapeLine("192.168.1.10", "remember_user_token", SECRET),
+        netscapeLine("::1", "bare_ipv6", SECRET),
+        netscapeLine("[::1]", "bracketed_ipv6", SECRET),
+        netscapeLine("gitlab.example.com", "last", SECRET),
+      ].join("\n");
+      const jar = new CookieJar();
+      const mainJar = new CookieJar();
+      const log = fakeLogger();
+
+      assert.throws(() => loadNetscapeCookies(content, jar, log), PUBLIC_SUFFIX_ERROR);
+      assert.throws(() => loadLikeMain(content, mainJar), PUBLIC_SUFFIX_ERROR);
+
+      // The load still stops at the first IPv4 entry, like main.
+      assert.deepEqual(cookieKeys(jar, "https://gitlab.example.com"), ["first"]);
+      assert.deepEqual(cookieShape(jar), cookieShape(mainJar));
+      assert.deepEqual(
+        log.calls.map(call => call.obj),
+        [
+          { cookieName: "_gitlab_session", domain: "127.0.0.1" },
+          { cookieName: "remember_user_token", domain: "192.168.1.10" },
+          { cookieName: "bare_ipv6", domain: "::1" },
+          { cookieName: "bracketed_ipv6", domain: "[::1]" },
+        ]
+      );
       assertSecretNotLogged(log.calls);
     });
   });

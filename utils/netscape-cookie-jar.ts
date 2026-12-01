@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { type CookieJar, parse as parseCookie } from "tough-cookie";
+import { type Cookie, type CookieJar, parse as parseCookie } from "tough-cookie";
 
 export interface CookieJarWarnLogger {
   warn: (obj: Record<string, unknown>, msg: string) => void;
@@ -23,14 +23,16 @@ export function isIpCookieDomain(domain: string): boolean {
  * Each cookie is set with `Domain=<domain>`. tough-cookie throws on an IPv4
  * domain (public suffix) and on an IPv6 domain without brackets (the URL
  * `https://::1` is invalid), which stops the load. A bracketed IPv6 domain
- * (`[::1]`) is stored but never returned. A warning with the cookie name and
- * domain (never the value) is logged before such a cookie is passed to the jar.
+ * (`[::1]`) is stored but never returned. Every such entry is logged as a warning
+ * with the cookie name and domain (never the value) before any cookie is passed to
+ * the jar, so an entry that stops the load does not hide later IP entries.
  */
 export function loadNetscapeCookies(
   content: string,
   jar: CookieJar,
   log: CookieJarWarnLogger
 ): void {
+  const entries: { domain: string; name: string; cookie: Cookie; url: string }[] = [];
   for (let line of content.split("\n")) {
     // Handle #HttpOnly_ prefix
     if (line.startsWith("#HttpOnly_")) {
@@ -58,14 +60,21 @@ export function loadNetscapeCookies(
       const cookie = parseCookie(cookieStr);
       if (cookie) {
         const url = `${secure === "TRUE" ? "https" : "http"}://${domain.startsWith(".") ? domain.slice(1) : domain}`;
-        if (isIpCookieDomain(domain)) {
-          log.warn(
-            { cookieName: name, domain },
-            "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Use a hostname instead."
-          );
-        }
-        jar.setCookieSync(cookie, url);
+        entries.push({ domain, name, cookie, url });
       }
     }
+  }
+
+  for (const { domain, name } of entries) {
+    if (isIpCookieDomain(domain)) {
+      log.warn(
+        { cookieName: name, domain },
+        "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Use a hostname instead."
+      );
+    }
+  }
+
+  for (const { cookie, url } of entries) {
+    jar.setCookieSync(cookie, url);
   }
 }

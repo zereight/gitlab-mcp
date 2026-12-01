@@ -15,6 +15,8 @@
  * - the cookie value is nowhere on stderr
  * - stderr has exactly one JSON warn line for the entry, with its name and domain
  * - the warning wording matches both outcomes
+ * A file with two IPv4 entries gets one warning per entry, though the first one stops
+ * the load.
  *
  * No cookie from the file is sent to the live host: every entry has an IP domain,
  * which never matches it. test/utils/netscape-cookie-jar.test.ts covers the loader
@@ -73,9 +75,12 @@ const CASES = [
   { domain: "127.0.0.1", outcome: "IPv4, public suffix error stops the load" },
 ] as const;
 
+function cookieEntry(domain: string, name = COOKIE_NAME): string {
+  return [domain, "TRUE", "/", "TRUE", "0", name, COOKIE_VALUE].join("\t");
+}
+
 function cookieFileContent(domain: string): string {
-  const entry = [domain, "TRUE", "/", "TRUE", "0", COOKIE_NAME, COOKIE_VALUE].join("\t");
-  return `# Netscape HTTP Cookie File\n${entry}\n`;
+  return `# Netscape HTTP Cookie File\n${cookieEntry(domain)}\n`;
 }
 
 // Only PATH and HOME come from the parent; the server reads the rest from here.
@@ -132,7 +137,9 @@ interface ProjectOverStdio {
 
 // TEST_PROJECT_ID may be a numeric ID or a path such as "group/project".
 function matchesTestProject(project: ProjectOverStdio, expected: string): boolean {
-  return /^\d+$/.test(expected) ? project.projectId === expected : project.projectPath === expected;
+  return /^\d+$/.test(expected)
+    ? project.projectId === expected
+    : project.projectPath.toLowerCase() === expected.toLowerCase();
 }
 
 async function getProjectWithCookieFileAsync(cookiePath: string): Promise<ProjectOverStdio> {
@@ -167,7 +174,14 @@ async function getProjectWithCookieFileAsync(cookiePath: string): Promise<Projec
     await client.close();
   }
   // Let stderr reach its end after the child exits, so the checks see all of it.
-  await Promise.race([stderrEnded, new Promise(resolve => setTimeout(resolve, 5_000))]);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    stderrEnded,
+    new Promise(resolve => {
+      timer = setTimeout(resolve, 5_000);
+    }),
+  ]);
+  clearTimeout(timer);
   return { projectId, projectPath, stderr };
 }
 
@@ -213,4 +227,33 @@ describe("live: IP cookie domain warning (#1121)", { skip: SKIP_REASON }, () => 
       assert.doesNotMatch(String(warning.msg), OLD_IPV6_CLAIM);
     });
   }
+  test("two IPv4 entries: one warning for each, though the first stops the load", async () => {
+    assert.ok(dir, "temp dir should exist");
+    const cookiePath = path.join(dir, "cookies-two-ipv4.txt");
+    const entries = [
+      { domain: "127.0.0.1", name: `${COOKIE_NAME}_a` },
+      { domain: "192.168.1.10", name: `${COOKIE_NAME}_b` },
+    ];
+    fs.writeFileSync(
+      cookiePath,
+      `# Netscape HTTP Cookie File\n${entries.map(e => cookieEntry(e.domain, e.name)).join("\n")}\n`,
+      { mode: 0o600 }
+    );
+
+    const project = await getProjectWithCookieFileAsync(cookiePath);
+
+    assert.equal(
+      matchesTestProject(project, String(TEST_PROJECT_ID)),
+      true,
+      "get_project should return the test project"
+    );
+    assert.equal(project.stderr.includes(COOKIE_VALUE), false, "stderr printed the cookie value");
+    const warnings = jsonLogLines(project.stderr).filter(
+      line => typeof line.msg === "string" && IP_DOMAIN_WARNING.test(line.msg)
+    );
+    assert.deepEqual(
+      warnings.map(line => ({ cookieName: line.cookieName, domain: line.domain })),
+      entries.map(e => ({ cookieName: e.name, domain: e.domain }))
+    );
+  });
 });
