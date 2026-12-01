@@ -111,6 +111,11 @@ describe("isIpCookieDomain", () => {
     assert.equal(isIpCookieDomain("localhost"), false);
     assert.equal(isIpCookieDomain("[gitlab.example.com]"), false);
   });
+
+  test("does not detect short IPv4 forms (documented scope)", () => {
+    assert.equal(isIpCookieDomain("127.1"), false);
+    assert.equal(isIpCookieDomain("0x7f000001"), false);
+  });
 });
 
 describe("loadNetscapeCookies", () => {

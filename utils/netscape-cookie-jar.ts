@@ -7,7 +7,8 @@ export interface CookieJarWarnLogger {
 
 /**
  * True when a Netscape cookie domain is an IPv4 or IPv6 address.
- * Accepts a leading `.` and IPv6 with or without wrapping brackets.
+ * Accepts a leading `.` and IPv6 with or without wrapping brackets. IPv4 means
+ * dotted-quad only: short forms such as `127.1` or `0x7f000001` are not detected.
  */
 export function isIpCookieDomain(domain: string): boolean {
   let host = domain.startsWith(".") ? domain.slice(1) : domain;
