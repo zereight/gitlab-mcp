@@ -1620,7 +1620,12 @@ import { validateConfiguration } from "./config-validate.js";
 
 // Session and token state lives in auth/session-store.ts. The cookie jar still loads
 // lazily on the first request (auth/session-store.ts starts with no cookie mtime).
-configureSessionStore({ logger });
+configureSessionStore({
+  logger,
+  // A function, not the const itself: isTrustedGitLabRedirectHost is declared further down
+  // this file, and the store calls this only on a redirect hop, after startup.
+  isTrustedRedirectHost: host => isTrustedGitLabRedirectHost(host),
+});
 
 /**
  * Reject tools that cannot be limited to allowed projects when

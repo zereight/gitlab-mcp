@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, describe, test } from "node:test";
+import fetchCookie from "fetch-cookie";
 import { Agent, fetch as undiciFetch, MockAgent } from "undici";
+import { CookieJar } from "tough-cookie";
+import { wrapWithAuthRetry } from "../../auth-retry.js";
 import {
   fetchWithValidatedRedirects,
   isNonPublicAddress,
   UnsafeRedirectError,
+  wrapWithValidatedRedirects,
 } from "../../utils/safe-redirect-fetch.js";
 
 const dispatcher = new Agent();
@@ -62,6 +66,40 @@ function stubRedirectChain(locations: string[], calls: RecordedCall[]): typeof u
     const location = locations[calls.length - 1];
     if (location) {
       return new Response(null, { status: 302, headers: { location } });
+    }
+    return new Response("payload", { status: 200 });
+  };
+  return impl as unknown as typeof undiciFetch;
+}
+
+type BodyCall = {
+  url: string;
+  method: string | undefined;
+  body: string | undefined;
+  privateToken: string | undefined;
+};
+
+/**
+ * A fetch stub that answers the first request with a redirect of the given status and every
+ * later one with a body, recording the method, the body and the Private-Token of each hop.
+ */
+function stubBodyRedirect(
+  status: number,
+  location: string | null,
+  calls: BodyCall[]
+): typeof undiciFetch {
+  const impl = async (
+    input: string | URL,
+    init?: { method?: string; headers?: Record<string, string>; body?: unknown }
+  ) => {
+    calls.push({
+      url: String(input),
+      method: init?.method,
+      body: typeof init?.body === "string" ? init.body : undefined,
+      privateToken: init?.headers?.["private-token"],
+    });
+    if (calls.length === 1 && location) {
+      return new Response(null, { status, headers: { location } });
     }
     return new Response("payload", { status: 200 });
   };
@@ -614,6 +652,317 @@ describe("credential headers across redirect hops", () => {
       );
     } finally {
       await mockAgent.close();
+    }
+  });
+});
+
+describe("wrapWithValidatedRedirects", () => {
+  /** A client whose hops answer with redirects from a list, then a body. */
+  function wrapped(
+    authenticatedFetch: typeof undiciFetch,
+    unauthenticatedFetch: typeof undiciFetch,
+    isTrustedRedirectHost: (host: string) => boolean = () => false
+  ) {
+    return wrapWithValidatedRedirects(authenticatedFetch, {
+      unauthenticatedFetch,
+      isTrustedRedirectHost,
+    });
+  }
+
+  test("withholds a JOB-TOKEN on a cross-origin hop to a public host", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    const response = await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", { headers: { "JOB-TOKEN": "job-secret", Accept: "text/plain" } });
+
+    assert.equal(response.status, 200);
+    assert.equal(authenticatedCalls[0].headers["job-token"], "job-secret");
+    assert.deepEqual(unauthenticatedCalls, [
+      { url: `http://${PUBLIC_HOST}/file`, headers: { accept: "text/plain" } },
+    ]);
+  });
+
+  test("withholds a Private-Token (GITLAB_IS_OLD) on a cross-origin hop to a public host", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    const response = await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", { headers: { "Private-Token": "pat-secret" } });
+
+    assert.equal(response.status, 200);
+    assert.equal(authenticatedCalls[0].headers["private-token"], "pat-secret");
+    assert.equal(unauthenticatedCalls[0].headers["private-token"], undefined);
+  });
+
+  test("withholds Authorization and Cookie on a cross-origin hop as well", async () => {
+    const unauthenticatedCalls: RecordedCall[] = [];
+    await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, []),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", {
+      headers: { Authorization: "Bearer oauth-secret", Cookie: "sid=cookie-secret" },
+    });
+
+    assert.deepEqual(unauthenticatedCalls[0].headers, {});
+  });
+
+  test("keeps the JOB-TOKEN and Private-Token on a same-origin hop", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    const response = await wrapped(
+      stubRedirectFetch("http://127.0.0.1:1/file", authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", {
+      headers: { "JOB-TOKEN": "job-secret", "Private-Token": "pat-secret" },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(authenticatedCalls[1].headers["job-token"], "job-secret");
+    assert.equal(authenticatedCalls[1].headers["private-token"], "pat-secret");
+    assert.deepEqual(unauthenticatedCalls, []);
+  });
+
+  test("keeps the credentials on a hop to a trusted host", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls),
+      host => host === PUBLIC_HOST
+    )("http://127.0.0.1:1/start", { headers: { "JOB-TOKEN": "job-secret" } });
+
+    assert.equal(authenticatedCalls[1].url, `http://${PUBLIC_HOST}/file`);
+    assert.equal(authenticatedCalls[1].headers["job-token"], "job-secret");
+    assert.deepEqual(unauthenticatedCalls, []);
+  });
+
+  test("hands a request with redirect: manual to the wrapped client untouched", async () => {
+    const authenticatedCalls: Array<RecordedCall & { readonly redirect?: string }> = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    const authenticatedFetch = (async (
+      input: string | URL,
+      init?: { headers?: Record<string, string>; redirect?: string }
+    ) => {
+      authenticatedCalls.push({
+        url: String(input),
+        headers: { ...(init?.headers ?? {}) },
+        redirect: init?.redirect,
+      });
+      return new Response(null, {
+        status: 302,
+        headers: { location: `http://${PUBLIC_HOST}/file` },
+      });
+    }) as unknown as typeof undiciFetch;
+
+    const response = await wrapped(
+      authenticatedFetch,
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", { headers: { "JOB-TOKEN": "job-secret" }, redirect: "manual" });
+
+    assert.equal(response.status, 302);
+    assert.equal(authenticatedCalls.length, 1);
+    assert.equal(authenticatedCalls[0].redirect, "manual");
+    assert.deepEqual(unauthenticatedCalls, []);
+  });
+
+  test("normalizes a Headers instance and withholds its credential entries", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", {
+      headers: new Headers({ "JOB-TOKEN": "job-secret", Accept: "text/plain" }),
+    });
+
+    assert.equal(authenticatedCalls[0].headers["job-token"], "job-secret");
+    assert.deepEqual(unauthenticatedCalls[0].headers, { accept: "text/plain" });
+  });
+
+  test("keeps the OAuth 401 retry on the hop it was issued for", async () => {
+    const seen: RecordedCall[] = [];
+    let answers = 0;
+    const base = (async (input: string | URL, init?: { headers?: Record<string, string> }) => {
+      seen.push({ url: String(input), headers: { ...(init?.headers ?? {}) } });
+      answers += 1;
+      return answers === 1
+        ? new Response("denied", { status: 401 })
+        : new Response("payload", { status: 200 });
+    }) as unknown as typeof undiciFetch;
+    const retrying = wrapWithAuthRetry(base, {
+      isOAuthEnabled: () => true,
+      refreshToken: async () => "fresh-token",
+      onTokenRefreshed: () => {},
+      buildAuthHeaders: () => ({ Authorization: "Bearer fresh-token" }),
+    });
+
+    const response = await wrapped(retrying, stubRedirectFetch(null, []))(
+      "http://127.0.0.1:1/file",
+      {
+        headers: { Accept: "text/plain" },
+      }
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(seen[1].headers.Authorization, "Bearer fresh-token");
+  });
+
+  test("treats an explicit redirect: follow like the default", async () => {
+    const unauthenticatedCalls: RecordedCall[] = [];
+    await wrapped(
+      stubRedirectFetch(`http://${PUBLIC_HOST}/file`, []),
+      stubRedirectFetch(null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/start", { headers: { "JOB-TOKEN": "job-secret" }, redirect: "follow" });
+
+    assert.deepEqual(unauthenticatedCalls, [{ url: `http://${PUBLIC_HOST}/file`, headers: {} }]);
+  });
+
+  test("keeps the credentials on an http-to-https upgrade of the API host", async () => {
+    const authenticatedCalls: RecordedCall[] = [];
+    const unauthenticatedCalls: RecordedCall[] = [];
+    await wrapped(
+      stubRedirectFetch("https://gitlab.example.com/api/v4/user", authenticatedCalls),
+      stubRedirectFetch(null, unauthenticatedCalls),
+      host => host === "gitlab.example.com"
+    )("http://gitlab.example.com/api/v4/user", { headers: { "Private-Token": "pat-secret" } });
+
+    assert.equal(authenticatedCalls[1].url, "https://gitlab.example.com/api/v4/user");
+    assert.equal(authenticatedCalls[1].headers["private-token"], "pat-secret");
+    assert.deepEqual(unauthenticatedCalls, []);
+  });
+
+  for (const status of [307, 308]) {
+    test(`refuses to send the body of a ${status} to a host without the credentials`, async () => {
+      const authenticatedCalls: BodyCall[] = [];
+      const unauthenticatedCalls: BodyCall[] = [];
+
+      await assert.rejects(
+        wrapped(
+          stubBodyRedirect(status, `http://${PUBLIC_HOST}/hook`, authenticatedCalls),
+          stubBodyRedirect(status, null, unauthenticatedCalls)
+        )("http://127.0.0.1:1/api/v4/projects/1/variables", {
+          method: "POST",
+          headers: { "Private-Token": "pat-secret", "Content-Type": "application/json" },
+          body: JSON.stringify({ key: "DEPLOY_KEY", value: "variable-secret" }),
+        }),
+        (error: Error) =>
+          error instanceof UnsafeRedirectError &&
+          error.message.includes(`resend the request body to ${PUBLIC_HOST}`) &&
+          !error.message.includes("variable-secret")
+      );
+
+      assert.equal(authenticatedCalls.length, 1);
+      assert.deepEqual(unauthenticatedCalls, []);
+    });
+  }
+
+  // fetch rewrites only a POST to GET on a 301 or 302; a PUT keeps its method and body.
+  test("refuses to send the body of a PUT on a 302 to a host without the credentials", async () => {
+    const unauthenticatedCalls: BodyCall[] = [];
+
+    await assert.rejects(
+      wrapped(
+        stubBodyRedirect(302, `http://${PUBLIC_HOST}/hook`, []),
+        stubBodyRedirect(302, null, unauthenticatedCalls)
+      )("http://127.0.0.1:1/api/v4/projects/1/variables/DEPLOY_KEY", {
+        method: "PUT",
+        headers: { "Private-Token": "pat-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ value: "variable-secret" }),
+      }),
+      (error: Error) =>
+        error instanceof UnsafeRedirectError &&
+        error.message.includes(`resend the request body to ${PUBLIC_HOST}`)
+    );
+
+    assert.deepEqual(unauthenticatedCalls, []);
+  });
+
+  test("keeps the method and body on a same-origin 307", async () => {
+    const authenticatedCalls: BodyCall[] = [];
+    const body = JSON.stringify({ title: "t" });
+    const response = await wrapped(
+      stubBodyRedirect(307, "/api/v4/projects/1/issues", authenticatedCalls),
+      stubBodyRedirect(307, null, [])
+    )("http://127.0.0.1:1/api/v4/projects/1/issues/", {
+      method: "POST",
+      headers: { "Private-Token": "pat-secret" },
+      body,
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(authenticatedCalls[1], {
+      url: "http://127.0.0.1:1/api/v4/projects/1/issues",
+      method: "POST",
+      body,
+      privateToken: "pat-secret",
+    });
+  });
+
+  test("keeps the method and body on a 308 to a trusted host", async () => {
+    const authenticatedCalls: BodyCall[] = [];
+    const body = JSON.stringify({ title: "t" });
+    await wrapped(
+      stubBodyRedirect(308, `http://${PUBLIC_HOST}/api/v4/projects/1/issues`, authenticatedCalls),
+      stubBodyRedirect(308, null, []),
+      host => host === PUBLIC_HOST
+    )("http://127.0.0.1:1/api/v4/projects/1/issues", {
+      method: "POST",
+      headers: { "Private-Token": "pat-secret" },
+      body,
+    });
+
+    assert.deepEqual(authenticatedCalls[1], {
+      url: `http://${PUBLIC_HOST}/api/v4/projects/1/issues`,
+      method: "POST",
+      body,
+      privateToken: "pat-secret",
+    });
+  });
+
+  test("follows a 302 after a POST to another host as a GET without the body", async () => {
+    const unauthenticatedCalls: BodyCall[] = [];
+    const response = await wrapped(
+      stubBodyRedirect(302, `http://${PUBLIC_HOST}/done`, []),
+      stubBodyRedirect(302, null, unauthenticatedCalls)
+    )("http://127.0.0.1:1/api/v4/projects/1/issues", {
+      method: "POST",
+      headers: { "Private-Token": "pat-secret" },
+      body: JSON.stringify({ title: "t" }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(unauthenticatedCalls, [
+      {
+        url: `http://${PUBLIC_HOST}/done`,
+        method: "GET",
+        body: undefined,
+        privateToken: undefined,
+      },
+    ]);
+  });
+
+  test("keeps the cookie jar's cookie on a same-origin hop", async () => {
+    const cookieServer = http.createServer((req, res) => {
+      if (req.url === "/login") {
+        res.writeHead(302, { location: "/home", "set-cookie": "sid=abc; Path=/" });
+        res.end();
+        return;
+      }
+      res.writeHead(req.headers.cookie === "sid=abc" ? 200 : 403);
+      res.end("checked");
+    });
+    const port = await listen(cookieServer);
+    try {
+      const client = wrapped(fetchCookie(undiciFetch, new CookieJar()), undiciFetch);
+
+      const response = await client(`http://127.0.0.1:${port}/login`);
+
+      assert.equal(response.status, 200);
+    } finally {
+      await new Promise<void>(resolve => cookieServer.close(() => resolve()));
     }
   });
 });

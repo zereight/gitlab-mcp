@@ -1,11 +1,11 @@
 /**
  * Session and token state for the GitLab connection: the shared fetch (the cookie jar
- * wrapped in the auth retry), the OAuth access token and client, and the cookie warmup
- * that runs before a request.
+ * wrapped in the auth retry and the redirect check), the OAuth access token and client,
+ * and the cookie warmup that runs before a request.
  *
- * index.ts owns the logger. It hands it over once with configureSessionStore(), which also
- * builds the initial fetch. `fetch` and getOAuthAccessToken() are read at call time, because
- * the cookie reload replaces `fetch`.
+ * index.ts owns the logger and the trusted redirect hosts. It hands both over once with
+ * configureSessionStore(), which also builds the initial fetch. `fetch` and
+ * getOAuthAccessToken() are read at call time, because the cookie reload replaces `fetch`.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -17,6 +17,7 @@ import { fetch as undiciFetch } from "undici";
 import { GITLAB_AUTH_COOKIE_PATH, USE_OAUTH } from "../config.js";
 import { loadNetscapeCookies } from "../utils/netscape-cookie-jar.js";
 import { wrapWithAuthRetry, type FetchFn } from "../auth-retry.js";
+import { wrapWithValidatedRedirects } from "../utils/safe-redirect-fetch.js";
 import { ensureOAuthToken, type GitLabOAuth } from "../oauth.js";
 import {
   buildAuthHeaders,
@@ -26,10 +27,18 @@ import {
 
 export interface SessionStoreDeps {
   logger: Logger;
+  /**
+   * Whether a redirect target host (`URL.host`) is a trusted GitLab host, from
+   * GITLAB_API_URL and GITLAB_ALLOWED_HOSTS. Called on each redirect hop, so index.ts can
+   * pass a function that reads state it declares later.
+   */
+  isTrustedRedirectHost: (host: string) => boolean;
 }
 
 // Set by configureSessionStore() before any request reads it.
 let logger!: Logger;
+// Until configureSessionStore() runs no host is trusted: credentials stay on the origin.
+let isTrustedRedirectHost: (host: string) => boolean = () => false;
 
 // Set by configureSessionStore(), then replaced by the cookie reload. Exported as a live
 // binding: importers read the current value at call time.
@@ -102,12 +111,29 @@ function defaultAuthRetryConfig() {
 }
 
 /**
- * Hands over the logger, then builds the initial fetch (the auth retry wrapper, no cookie jar).
- * Call once at startup, before the first request.
+ * The client every GitLab request goes through, given the plain client or the cookie-jar
+ * client. Every place that sets `fetch` builds it here. Redirects are followed by
+ * wrapWithValidatedRedirects, which withholds the credential headers (PAT, job token,
+ * OAuth, cookies) from a cross-origin hop unless the host is trusted. The OAuth retry sits
+ * inside it, so a retried hop is one that still carries credentials; a hop without them
+ * goes through plain undici, without the cookie jar.
+ */
+function buildSharedFetch(base: FetchFn): FetchFn {
+  return wrapWithValidatedRedirects(wrapWithAuthRetry(base, defaultAuthRetryConfig()), {
+    unauthenticatedFetch: undiciFetch,
+    // Read on each hop, so a predicate handed over later is still the one used.
+    isTrustedRedirectHost: host => isTrustedRedirectHost(host),
+  });
+}
+
+/**
+ * Hands over the logger and the trusted redirect hosts, then builds the initial fetch (no
+ * cookie jar). Call once at startup, before the first request.
  */
 export function configureSessionStore(next: SessionStoreDeps): void {
   logger = next.logger;
-  fetch = wrapWithAuthRetry(undiciFetch, defaultAuthRetryConfig());
+  isTrustedRedirectHost = next.isTrustedRedirectHost;
+  fetch = buildSharedFetch(undiciFetch);
 }
 
 // Cookie jar and fetch - reloaded when cookie file changes
@@ -135,10 +161,7 @@ async function reloadCookiesIfChanged(): Promise<void> {
         lastCookieMtime = mtime;
         const newJar = await createCookieJar();
         cookieJar = newJar;
-        fetch = wrapWithAuthRetry(
-          newJar ? fetchCookie(undiciFetch, newJar) : undiciFetch,
-          defaultAuthRetryConfig()
-        );
+        fetch = buildSharedFetch(newJar ? fetchCookie(undiciFetch, newJar) : undiciFetch);
         initialSessionRequestMade = false;
       }
     } catch {
@@ -146,7 +169,7 @@ async function reloadCookiesIfChanged(): Promise<void> {
       if (cookieJar) {
         logger.info("Cookie file removed, clearing cached cookies");
         cookieJar = null;
-        fetch = wrapWithAuthRetry(undiciFetch, defaultAuthRetryConfig());
+        fetch = buildSharedFetch(undiciFetch);
         lastCookieMtime = 0;
         initialSessionRequestMade = false;
       }

@@ -717,22 +717,33 @@ beyond those already listed in `GITLAB_API_URL`; do not repeat `GITLAB_API_URL`
 hosts here. Examples: `gitlab.example.com,https://gitlab.company.com:8443/api/v4`.
 
 Hosts listed here (and in `GITLAB_API_URL`) are also trusted as redirect targets for
-downloads — release assets, job artifacts, job artifact files and uploaded attachments.
-Downloads follow upstream redirects only when the destination
-is one of these hosts, or when it resolves to a public address; redirects to loopback,
-private, link-local (for example `169.254.169.254`) or otherwise non-public addresses
-are refused, including when they are written as an equivalent IPv6 form such as
-`[::ffff:169.254.169.254]`. Self-hosted instances whose downloads redirect to another
+every GitLab request: REST calls, and downloads of release assets, job artifacts, job
+artifact files and uploaded attachments. Requests follow upstream redirects only when the
+destination is one of these hosts, or when it resolves to a public address; redirects to
+loopback, private, link-local (for example `169.254.169.254`) or otherwise non-public
+addresses are refused, including when they are written as an equivalent IPv6 form such as
+`[::ffff:169.254.169.254]`. Self-hosted instances whose requests or downloads redirect to another
 host on a private network must list that host here.
 
 Entries are matched exactly, including a non-default port: list `minio.internal:9000`
 to trust that host and port. Requests keep the GitLab credential headers
-(`Authorization`, `Private-Token`, `JOB-TOKEN`) only towards the host the request
-started on and towards these trusted hosts; any other redirect target, such as object
-storage, is fetched without them. Once they have been withheld they stay off every later
-hop, including a hop to a trusted host or back to the host the request started on: the
-caller reads that response as the downloaded file, so an authenticated request there
-would be one the redirect target chose.
+(`Authorization`, `Private-Token`, `JOB-TOKEN`) and the cookies from
+`GITLAB_AUTH_COOKIE_PATH` only towards the host the request started on and towards these
+trusted hosts; any other redirect target, such as object storage, is fetched without them.
+Once they have been withheld they stay off every later hop, including a hop to a trusted
+host or back to the host the request started on: the caller reads that response as the
+downloaded file, so an authenticated request there would be one the redirect target chose.
+
+A `307` or `308` redirect repeats the request with its method and body, and so does a
+`301` or `302` after a `PUT`, `PATCH` or `DELETE`. A body can hold values of its own, such
+as a CI/CD variable or a trigger token, so it is sent only where the credentials go: such
+a redirect towards a host that would get the request without them is refused. A `303`, and
+a `301` or `302` after a `POST`, is still followed as a `GET` without the body.
+
+If GitLab sits behind a single sign-on proxy whose sign-in page is on another host, a
+request that the proxy bounces to that page reaches it without the cookies, so the
+sign-in does not complete. Listing the sign-in host here keeps the cookies on that hop,
+and also sends it the GitLab credential headers, so list it only if you trust it with them.
 
 A redirect that would downgrade an HTTPS request to cleartext HTTP is refused outright,
 for every target including a trusted host. An instance that serves release assets from a
