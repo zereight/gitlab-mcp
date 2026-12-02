@@ -102,12 +102,13 @@ test("cookie file loads on the first request and reloads when it changes or disa
   assert.deepEqual(messages(), ["Loading cookie file"], "unchanged mtime does not reload");
   assert.equal(userHits, 1);
 
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tdef456\n");
   const later = new Date(Date.now() + 10_000);
   await utimes(cookiePath, later, later);
   await store.ensureSessionForRequest();
   assert.equal(messages().at(-1), "Cookie file changed, reloading");
   assert.equal(userHits, 2, "a reload runs the warmup again");
-  assert.equal(lastCookieHeader, "session=abc123", "the reloaded jar sends the session cookie");
+  assert.equal(lastCookieHeader, "session=def456", "the reloaded jar sends the new cookie");
 
   await unlink(cookiePath);
   await store.ensureSessionForRequest();
