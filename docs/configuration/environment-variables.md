@@ -288,6 +288,14 @@ The token is acquired lazily on the first tool call (not at startup). If no
 stored token exists, the browser opens then; transient refresh failures fail
 that call instead of opening a browser.
 
+Requests to GitLab's OAuth endpoints (`/oauth/token`, `/oauth/revoke`,
+`/oauth/authorize_device`) carry the client secret, codes or refresh tokens in the
+body, so they do not follow redirects; this applies to the local flow, the device
+flow, and `GITLAB_MCP_OAUTH`. A redirect fails the request with an error that
+names the target host. Set `GITLAB_API_URL` to the address that serves `/oauth`
+directly, for example its `https://` URL rather than an `http://` URL that
+redirects to it.
+
 ### `GITLAB_OAUTH_CLIENT_ID`
 
 Client ID for local OAuth2 authentication.

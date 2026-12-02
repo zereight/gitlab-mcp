@@ -275,6 +275,16 @@ If you see a "redirect URI mismatch" error:
 1. Verify that the redirect URI in your GitLab OAuth application exactly matches the one in your configuration
 2. Make sure to include the `/callback` path
 
+### "GitLab redirected the request to ..."
+
+Requests to GitLab's OAuth endpoints carry the client secret, codes or refresh tokens, so
+the server does not follow a redirect from them. If the token exchange or refresh fails
+with this message:
+
+1. Set `GITLAB_API_URL` to the address that serves `/oauth` directly, for example
+   `https://gitlab.example.com` instead of an `http://` URL that redirects to it
+2. Check that no proxy in front of GitLab redirects `/oauth/token`
+
 ### Token file permissions
 
 If you see permissions errors:
