@@ -29,7 +29,7 @@ The controls below are implemented in this repository and described in the linke
 
 ### Permission mode
 
-`GITLAB_PERMISSION_MODE` chooses the exposed tool surface. The values are `readonly`, `modify`, and `full`. The default is `full`. `readonly` exposes read tools. `modify` allows create and update, and blocks delete and teardown tools, including destructive mutations sent through `execute_graphql`. An invalid value fails startup.
+`GITLAB_PERMISSION_MODE` chooses the exposed tool surface. The values are `readonly`, `modify`, and `full`. The default is `full`. `readonly` exposes read tools. `modify` allows create and update, and blocks delete and teardown tools, including destructive mutations sent through `execute_graphql`. It also rejects `push_files` `delete` and `move` actions. It only partly covers `gitlab_api_request` in the opt-in `api` toolset: in `modify` that tool rejects HTTP `DELETE` but still allows `POST`, `PUT`, and `PATCH` requests, including teardown endpoints such as pipeline cancel and environment stop. Do not enable `api` if you rely on `modify` to block teardown. An invalid value fails startup.
 
 See [`GITLAB_PERMISSION_MODE`](docs/configuration/environment-variables.md#gitlab_permission_mode).
 
