@@ -96,6 +96,15 @@ describe("When reading an MCP resource", () => {
       assert.equal(readText(PERMISSION_MODES_URI).includes("full"), true);
     });
 
+    it("should name gitlab_api_request as the modify exception", () => {
+      assert.equal(
+        readText(PERMISSION_MODES_URI).includes(
+          "except gitlab_api_request in the opt-in api toolset, which still allows POST, PUT, and PATCH"
+        ),
+        true
+      );
+    });
+
     it("should echo the requested uri", () => {
       const content = readMcpResource(PERMISSION_MODES_URI).contents[0];
       assert.ok(content);

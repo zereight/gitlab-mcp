@@ -37,16 +37,22 @@ let server: http.Server;
 let dir: string;
 let cookiePath: string;
 let userHits = 0;
+let lastCookieHeader: string | undefined;
 let store: SessionStore;
 
 before(async () => {
   server = http.createServer((req, res) => {
-    if (req.url?.endsWith("/user")) userHits++;
+    if (req.url?.endsWith("/user")) {
+      userHits++;
+      lastCookieHeader = req.headers.cookie;
+    }
     res.writeHead(401).end();
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  // No host: listen on every local address, so "localhost" connects over IPv4 or IPv6.
+  await new Promise<void>(resolve => server.listen(0, resolve));
   const { port } = server.address() as AddressInfo;
-  const apiUrl = `http://127.0.0.1:${port}/api/v4`;
+  // Same host as the cookie domain below, so the jar sends the cookie with the warmup.
+  const apiUrl = `http://localhost:${port}/api/v4`;
 
   dir = await mkdtemp(path.join(tmpdir(), "session-store-"));
   cookiePath = path.join(dir, "cookies.txt");
@@ -89,17 +95,20 @@ test("cookie file loads on the first request and reloads when it changes or disa
   await store.ensureSessionForRequest();
   assert.deepEqual(messages(), ["Loading cookie file"]);
   assert.equal(userHits, 1, "first load runs one warmup request");
+  assert.equal(lastCookieHeader, "session=abc123", "the warmup sends the session cookie");
   assert.notEqual(store.fetch, initialFetch, "fetch is swapped for the cookie-aware one");
 
   await store.ensureSessionForRequest();
   assert.deepEqual(messages(), ["Loading cookie file"], "unchanged mtime does not reload");
   assert.equal(userHits, 1);
 
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tdef456\n");
   const later = new Date(Date.now() + 10_000);
   await utimes(cookiePath, later, later);
   await store.ensureSessionForRequest();
   assert.equal(messages().at(-1), "Cookie file changed, reloading");
   assert.equal(userHits, 2, "a reload runs the warmup again");
+  assert.equal(lastCookieHeader, "session=def456", "the reloaded jar sends the new cookie");
 
   await unlink(cookiePath);
   await store.ensureSessionForRequest();

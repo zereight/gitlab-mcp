@@ -12,9 +12,10 @@ import os from "node:os";
 import path from "node:path";
 import fetchCookie from "fetch-cookie";
 import type { Logger } from "pino";
-import { CookieJar, parse as parseCookie } from "tough-cookie";
+import { CookieJar } from "tough-cookie";
 import { fetch as undiciFetch } from "undici";
 import { GITLAB_AUTH_COOKIE_PATH, USE_OAUTH } from "../config.js";
+import { loadNetscapeCookies } from "../utils/netscape-cookie-jar.js";
 import { wrapWithAuthRetry, type FetchFn } from "../auth-retry.js";
 import { ensureOAuthToken, type GitLabOAuth } from "../oauth.js";
 import {
@@ -34,7 +35,8 @@ let logger!: Logger;
 // binding: importers read the current value at call time.
 export let fetch: FetchFn;
 
-// Loaded from the OAuth token state; set by index.ts at startup (setOAuthClient).
+// OAuth token, written by the lazy refresh (ensureValidOAuthToken) and by the auth retry
+// (onTokenRefreshed). index.ts only hands over the client at startup (setOAuthClient).
 let OAUTH_ACCESS_TOKEN: string | null = null;
 let oauthClient: GitLabOAuth | null = null;
 
@@ -82,38 +84,7 @@ const createCookieJar = async (): Promise<CookieJar | null> => {
   }
 
   const jar = new CookieJar();
-  for (let line of cookieContent.split("\n")) {
-    // Handle #HttpOnly_ prefix
-    if (line.startsWith("#HttpOnly_")) {
-      line = line.slice(10);
-    }
-    // Skip comments and empty lines
-    if (line.startsWith("#") || !line.trim()) {
-      continue;
-    }
-
-    // Parse Netscape format: domain, flag, path, secure, expires, name, value
-    const parts = line.split("\t");
-    if (parts.length >= 7) {
-      const [domain, , cookiePath, secure, expires, name, value] = parts;
-
-      // Build cookie string in standard format
-      const secureFlag = secure === "TRUE" ? "; Secure" : "";
-      const expiresFlag =
-        expires === "0"
-          ? ""
-          : `; Expires=${new Date(Number.parseInt(expires, 10) * 1000).toUTCString()}`;
-      const cookieStr = `${name}=${value}; Domain=${domain}; Path=${cookiePath}${secureFlag}${expiresFlag}`;
-
-      // Use tough-cookie's parse function for robust parsing
-      const cookie = parseCookie(cookieStr);
-      if (cookie) {
-        const url = `${secure === "TRUE" ? "https" : "http"}://${domain.startsWith(".") ? domain.slice(1) : domain}`;
-        jar.setCookieSync(cookie, url);
-      }
-    }
-  }
-
+  loadNetscapeCookies(cookieContent, jar, logger);
   return jar;
 };
 

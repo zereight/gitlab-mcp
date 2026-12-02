@@ -1761,6 +1761,8 @@ export const GitLabMergeRequestSchema = z.object({
   id: z.coerce.string(),
   iid: z.coerce.string(),
   project_id: z.coerce.string(),
+  source_project_id: z.coerce.string().nullable().optional(),
+  target_project_id: z.coerce.string().nullable().optional(),
   title: z.string(),
   description: z.string().nullable(),
   state: z.string(),
@@ -4078,7 +4080,11 @@ export const GitLabMarkdownUploadSchema = z.object({
 
 export const MarkdownUploadSchema = z.object({
   project_id: z.string().describe("Project ID or URL-encoded path of the project"),
-  file_path: z.string().describe("Path to the file to upload"),
+  file_path: z
+    .string()
+    .describe(
+      "Path to the file to upload, relative to the MCP server's working directory. Absolute paths and '..' are rejected."
+    ),
 });
 
 export const MarkdownUploadRemoteSchema = z.object({
