@@ -346,17 +346,30 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
    * Store a session's credential and bind the session to the credential's owner
    * (`options.owner` when the caller already resolved it). A credential of another
    * user than the bound owner is refused as "foreign".
+   *
+   * `authData.allowedProjectIds` is the scope the request asked for. It is bound
+   * against the session record as stored at write time, so a request that omits
+   * the header keeps a scope another request bound meanwhile, and a different
+   * scope is refused as "scope-mismatch".
    */
   const storeValidatedSessionAuth = async (
     targetSessionId: string,
     authData: AuthData,
     publicBaseUrl?: string,
-    existing?: AuthData,
     options?: { skipIfUnchanged?: boolean; owner?: string }
-  ): Promise<"stored" | "unchanged" | "invalid" | "foreign"> => {
+  ): Promise<"stored" | "unchanged" | "invalid" | "foreign" | "scope-mismatch"> => {
     const current = authBySession[targetSessionId];
     if (options?.skipIfUnchanged && current && sessionAuthTokensMatch(current, authData)) {
-      authBySession[targetSessionId].lastUsed = Date.now();
+      // Same token: keep the stored auth but let an unscoped session narrow.
+      const allowedProjectIds = bindSessionProjectScope(
+        authData.allowedProjectIds,
+        current.allowedProjectIds
+      );
+      if (allowedProjectIds === null) {
+        return "scope-mismatch";
+      }
+      current.allowedProjectIds = allowedProjectIds;
+      current.lastUsed = Date.now();
       updateSessionPublicBaseUrl(targetSessionId, publicBaseUrl);
       setAuthTimeout(targetSessionId);
       return "unchanged";
@@ -370,11 +383,19 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     if (boundOwner !== undefined && boundOwner !== owner) {
       return "foreign";
     }
+    const latest = authBySession[targetSessionId];
+    const allowedProjectIds = bindSessionProjectScope(
+      authData.allowedProjectIds,
+      latest?.allowedProjectIds
+    );
+    if (allowedProjectIds === null) {
+      return "scope-mismatch";
+    }
     sessionOwners[targetSessionId] = owner;
     authBySession[targetSessionId] = withPublicBaseUrl(
-      authData,
+      { ...authData, allowedProjectIds },
       publicBaseUrl,
-      existing ?? current
+      latest
     );
     setAuthTimeout(targetSessionId);
     return "stored";
@@ -1153,13 +1174,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
           }
           // Store auth only when provided. Public discovery intentionally leaves the session unauthenticated.
           if (authData) {
-            const result = await storeValidatedSessionAuth(
-              sessionId,
-              authData,
-              publicBaseUrl,
-              undefined,
-              { owner: res.locals.sessionOwner }
-            );
+            const result = await storeValidatedSessionAuth(sessionId, authData, publicBaseUrl, {
+              owner: res.locals.sessionOwner,
+            });
             if (result === "invalid") {
               metrics.authFailures++;
               res.status(401).json({
@@ -1173,6 +1190,11 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
               res.status(404).json({ error: "Session not found" });
               return;
             }
+            if (result === "scope-mismatch") {
+              metrics.authFailures++;
+              res.status(401).json(SESSION_PROJECT_SCOPE_MISMATCH);
+              return;
+            }
             if (result === "stored") {
               logger.info(
                 `Session ${redactSessionIdForLog(sessionId)}: stored ${authData.header} header`
@@ -1183,22 +1205,10 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             setAuthTimeout(sessionId);
           }
         } else if (sessionId && authData) {
-          const allowedProjectIds = bindSessionProjectScope(
-            authData.allowedProjectIds,
-            authBySession[sessionId].allowedProjectIds
-          );
-          if (allowedProjectIds === null) {
-            metrics.authFailures++;
-            res.status(401).json(SESSION_PROJECT_SCOPE_MISMATCH);
-            return;
-          }
-          const result = await storeValidatedSessionAuth(
-            sessionId,
-            { ...authData, allowedProjectIds },
-            publicBaseUrl,
-            authBySession[sessionId],
-            { skipIfUnchanged: true, owner: res.locals.sessionOwner }
-          );
+          const result = await storeValidatedSessionAuth(sessionId, authData, publicBaseUrl, {
+            skipIfUnchanged: true,
+            owner: res.locals.sessionOwner,
+          });
           if (result === "invalid") {
             metrics.authFailures++;
             res.status(401).json({
@@ -1212,13 +1222,15 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             res.status(404).json({ error: "Session not found" });
             return;
           }
+          if (result === "scope-mismatch") {
+            metrics.authFailures++;
+            res.status(401).json(SESSION_PROJECT_SCOPE_MISMATCH);
+            return;
+          }
           if (result === "stored") {
             logger.debug(
               `Session ${redactSessionIdForLog(sessionId)}: updated ${authData.header} header`
             );
-          } else {
-            // Same token: keep the stored auth but let an unscoped session narrow.
-            authBySession[sessionId].allowedProjectIds = allowedProjectIds;
           }
         } else if (sessionId && authBySession[sessionId]) {
           // Existing session with stored auth: update last used time and reset timeout
