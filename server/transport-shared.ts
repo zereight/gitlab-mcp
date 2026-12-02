@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import type { Express, NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -35,14 +34,3 @@ export interface TransportDeps {
  */
 export const colorGreen = "\x1b[32m";
 export const colorReset = "\x1b[0m";
-
-export function isConstantTimeSecretMatch(
-  provided: string | undefined,
-  expected: string | undefined
-): boolean {
-  if (!provided || !expected || provided.length !== expected.length) {
-    return false;
-  }
-
-  return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
-}

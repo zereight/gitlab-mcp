@@ -14,16 +14,12 @@ import {
 } from "../config.js";
 import { getForwardedRequestHost } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
+import { isConstantTimeSecretMatch } from "../utils/secret-match.js";
 import { createHttpErrorHandler } from "./http-error-handler.js";
 import { loadRemoteHttpStack } from "./remote-http-stack.js";
 import { redactSessionIdForLog } from "./request-helpers.js";
 import { TransportMode } from "./transport-mode.js";
-import {
-  colorGreen,
-  colorReset,
-  isConstantTimeSecretMatch,
-  type TransportDeps,
-} from "./transport-shared.js";
+import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
 import { SERVER_VERSION } from "./version.js";
 
 /**

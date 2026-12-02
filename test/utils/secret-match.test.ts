@@ -25,6 +25,14 @@ describe("isConstantTimeSecretMatch", () => {
     assert.equal(isConstantTimeSecretMatch("éé", "ab"), false);
     assert.equal(isConstantTimeSecretMatch("éé", "éé"), true);
   });
+
+  test("rejects a value whose UTF-8 byte length differs at the same string length", () => {
+    // "é" is one UTF-16 code unit but two UTF-8 bytes.
+    assert.equal("tokén".length, "token".length);
+    assert.doesNotThrow(() => isConstantTimeSecretMatch("tokén", "token"));
+    assert.equal(isConstantTimeSecretMatch("tokén", "token"), false);
+    assert.equal(isConstantTimeSecretMatch("e", "é"), false);
+  });
 });
 
 describe("sessionAuthTokensMatch", () => {
@@ -48,6 +56,16 @@ describe("sessionAuthTokensMatch", () => {
 
   test("rejects empty tokens even when both sides are empty", () => {
     assert.equal(sessionAuthTokensMatch({ ...base, token: "" }, { ...base, token: "" }), false);
+  });
+
+  test("rejects a token whose UTF-8 byte length differs at the same string length", () => {
+    assert.doesNotThrow(() =>
+      sessionAuthTokensMatch(base, { ...base, token: "cached-session-valué-1234" })
+    );
+    assert.equal(
+      sessionAuthTokensMatch(base, { ...base, token: "cached-session-valué-1234" }),
+      false
+    );
   });
 
   test("rejects mismatched header or apiUrl even when tokens match", () => {

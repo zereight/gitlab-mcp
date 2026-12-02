@@ -48,6 +48,7 @@ import { parseAllowedRedirectUris } from "../oauth-consent.js";
 import { getForwardedPublicBaseUrl } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
 import { redactUrlSecretsInText } from "../utils/redact-url.js";
+import { isConstantTimeSecretMatch, sessionAuthTokensMatch } from "../utils/secret-match.js";
 import {
   looksLikeStatelessSessionId,
   mintSessionId,
@@ -66,12 +67,7 @@ import {
   readMcpSessionIdHeader,
   redactSessionIdForLog,
 } from "./request-helpers.js";
-import {
-  colorGreen,
-  colorReset,
-  isConstantTimeSecretMatch,
-  type TransportDeps,
-} from "./transport-shared.js";
+import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
 import { SERVER_VERSION } from "./version.js";
 
 /**
@@ -345,9 +341,6 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       },
     };
   };
-
-  const sessionAuthTokensMatch = (left: AuthData, right: AuthData): boolean =>
-    left.header === right.header && left.token === right.token && left.apiUrl === right.apiUrl;
 
   /**
    * Store a session's credential and bind the session to the credential's owner
