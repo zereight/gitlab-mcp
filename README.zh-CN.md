@@ -319,9 +319,9 @@ CLI 参数优先于环境变量。
 > 破坏性的拆除（teardown）工具（`cancel_pipeline`、`cancel_pipeline_job`、`stop_environment`、
 > `stop_stale_environments`、`unprotect_branch`、`unprotect_tag`）（包括通过 `execute_graphql` 的破坏性 mutation
 > —— 删除与拆除动词 —— 以及 `push_files` 的 `delete`/`move`），或使用
-> `GITLAB_PERMISSION_MODE=readonly` 只读运行。`modify` 不覆盖可选启用的 `api` 工具集中的
-> `gitlab_api_request`：该工具只拒绝 `DELETE`，因此 `POST`、`PUT`、`PATCH` 调用（包括拆除类端点）
-> 仍会执行（见下方警告）。还可以用
+> `GITLAB_PERMISSION_MODE=readonly` 只读运行。`modify` 仅部分覆盖可选启用的 `api` 工具集中的
+> `gitlab_api_request`：在 `modify` 下该工具会拒绝 `DELETE`，但仍允许 `POST`、`PUT`、`PATCH` 调用，
+> 包括拆除类端点（见下方警告）。还可以用
 > `GITLAB_TOOLSETS=<group,…>` 启用工具分组，用 `GITLAB_TOOLS=<tool,…>` 白名单启用单个工具
 > （例如：只读分组 + 少数几个写工具），用 `GITLAB_DENIED_TOOLS_REGEX` 按正则屏蔽工具。
 > 旧版 `USE_GITLAB_WIKI` / `USE_MILESTONE` / `USE_PIPELINE` 已在 v3.0.0 中移除。

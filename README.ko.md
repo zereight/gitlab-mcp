@@ -320,9 +320,9 @@ CLI 인자는 환경 변수보다 우선합니다.
 > `stop_stale_environments`, `unprotect_branch`, `unprotect_tag`)를 차단하거나(`execute_graphql`을 통한 파괴적
 > mutation — 삭제·중단 동사 — 과 `push_files`의 `delete`/`move` 포함),
 > `GITLAB_PERMISSION_MODE=readonly`로 읽기 전용으로 운영할 수
-> 있습니다. `modify`는 opt-in `api` 툴셋의 `gitlab_api_request`에는 적용되지 않습니다. 이 도구는
-> `DELETE`만 거부하므로 중단(teardown) 엔드포인트를 포함한 `POST`, `PUT`, `PATCH` 호출은 그대로
-> 실행됩니다(아래 주의 참고). 또한
+> 있습니다. `modify`는 opt-in `api` 툴셋의 `gitlab_api_request`를 일부만 제한합니다. `modify`에서
+> 이 도구는 `DELETE`는 거부하지만 중단(teardown) 엔드포인트를 포함한 `POST`, `PUT`, `PATCH` 호출은
+> 여전히 허용합니다(아래 주의 참고). 또한
 > `GITLAB_TOOLSETS=<group,…>`로 도구 그룹을 활성화하고, `GITLAB_TOOLS=<tool,…>`로 개별 도구만
 > 허용하며(예: 읽기 도구 + 특정 쓰기 도구 몇 개), `GITLAB_DENIED_TOOLS_REGEX`로 패턴 차단할 수
 > 있습니다. 레거시 `USE_GITLAB_WIKI` / `USE_MILESTONE` / `USE_PIPELINE` 플래그는

@@ -321,9 +321,9 @@ O mesmo binário também é uma CLI do GitLab no estilo `gh` (`tool <name>` ou f
 > `unprotect_tag`) —
 > incluindo mutations destrutivas (verbos de exclusão e teardown) por meio de `execute_graphql` e
 > ações `delete`/`move` do `push_files` — ou use `GITLAB_PERMISSION_MODE=readonly` para acesso somente leitura.
-> O `modify` não cobre `gitlab_api_request` (toolset opt-in `api`): ele rejeita apenas `DELETE`, então
-> chamadas `POST`, `PUT` e `PATCH`, inclusive endpoints de teardown, continuam sendo executadas (veja o
-> aviso abaixo).
+> O `modify` cobre o `gitlab_api_request` (toolset opt-in `api`) apenas em parte: no `modify`, a ferramenta
+> rejeita `DELETE`, mas ainda permite chamadas `POST`, `PUT` e `PATCH`, inclusive endpoints de teardown
+> (veja o aviso abaixo).
 > Também é possível habilitar grupos de ferramentas com `GITLAB_TOOLSETS=<group,…>`, permitir ferramentas individuais com
 > `GITLAB_TOOLS=<tool,…>` (por exemplo, grupos somente leitura mais algumas ferramentas específicas de escrita) e
 > bloquear por padrão usando `GITLAB_DENIED_TOOLS_REGEX`. As flags legadas `USE_GITLAB_WIKI` /
