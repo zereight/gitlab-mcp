@@ -9,6 +9,8 @@ import {
 
 const SECRET = "s3cr3t-cookie-value-must-not-be-logged-7f2a9c";
 const PUBLIC_SUFFIX_ERROR = /Cookie has domain set to a public suffix/;
+// `http://127.1` has the host 127.0.0.1, which does not match `Domain=127.1`.
+const HOST_MISMATCH_ERROR = /Cookie not in this host's domain/;
 // An unbracketed IPv6 domain builds `https://::1`, which `new URL` rejects.
 const INVALID_URL_ERROR = { name: "TypeError", code: "ERR_INVALID_URL" };
 // The warning must not say that every IPv6 entry is stored: only bracketed ones are.
@@ -112,9 +114,20 @@ describe("isIpCookieDomain", () => {
     assert.equal(isIpCookieDomain("[gitlab.example.com]"), false);
   });
 
-  test("does not detect short IPv4 forms (documented scope)", () => {
-    assert.equal(isIpCookieDomain("127.1"), false);
-    assert.equal(isIpCookieDomain("0x7f000001"), false);
+  test("detects IPv4 short forms that the URL parser normalizes to a dotted quad", () => {
+    assert.equal(isIpCookieDomain("127.1"), true);
+    assert.equal(isIpCookieDomain(".127.1"), true);
+    assert.equal(isIpCookieDomain("0x7f000001"), true);
+    assert.equal(isIpCookieDomain("0177.0.0.1"), true);
+    assert.equal(isIpCookieDomain("2130706433"), true);
+  });
+
+  test("returns false for hostnames with numeric labels and for invalid hosts", () => {
+    assert.equal(isIpCookieDomain("example.com"), false);
+    assert.equal(isIpCookieDomain("1.example"), false);
+    // `new URL` rejects these, so they count as hostnames.
+    assert.equal(isIpCookieDomain("999.1"), false);
+    assert.equal(isIpCookieDomain("gitlab.123"), false);
   });
 });
 
@@ -175,6 +188,41 @@ describe("loadNetscapeCookies", () => {
         assert.equal(log.calls.length, 1);
         assert.deepEqual(log.calls[0].obj, { cookieName: "_gitlab_session", domain });
         assert.match(log.calls[0].msg, /IP address/);
+        assertSecretNotLogged(log.calls);
+        assert.equal(cookieShape(jar).length, 0);
+      });
+    }
+  });
+
+  describe("with a short-form IPv4 domain", () => {
+    for (const domain of ["127.1", ".127.1"]) {
+      test(`throws like main and warns with name and domain for ${domain}`, () => {
+        const content = netscapeLine(domain, "_gitlab_session", SECRET);
+        const jar = new CookieJar();
+        const log = fakeLogger();
+
+        assert.throws(() => loadNetscapeCookies(content, jar, log), HOST_MISMATCH_ERROR);
+        assert.throws(() => loadLikeMain(content, new CookieJar()), HOST_MISMATCH_ERROR);
+
+        assert.equal(log.calls.length, 1);
+        assert.deepEqual(log.calls[0].obj, { cookieName: "_gitlab_session", domain });
+        assert.match(log.calls[0].msg, OUTCOME_WORDING);
+        assertSecretNotLogged(log.calls);
+        assert.equal(cookieShape(jar).length, 0);
+      });
+    }
+
+    for (const domain of ["0x7f000001", "0177.0.0.1", "2130706433"]) {
+      test(`throws like main and warns with name and domain for ${domain}`, () => {
+        const content = netscapeLine(domain, "_gitlab_session", SECRET);
+        const jar = new CookieJar();
+        const log = fakeLogger();
+
+        assert.throws(() => loadNetscapeCookies(content, jar, log), PUBLIC_SUFFIX_ERROR);
+        assert.throws(() => loadLikeMain(content, new CookieJar()), PUBLIC_SUFFIX_ERROR);
+
+        assert.equal(log.calls.length, 1);
+        assert.deepEqual(log.calls[0].obj, { cookieName: "_gitlab_session", domain });
         assertSecretNotLogged(log.calls);
         assert.equal(cookieShape(jar).length, 0);
       });

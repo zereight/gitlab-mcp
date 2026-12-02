@@ -1,7 +1,8 @@
 /**
  * Live E2E for the IP cookie domain warning (#1121). A GITLAB_AUTH_COOKIE_PATH entry
  * whose domain is an IP address is never used. An IPv4 domain or an IPv6 domain
- * without brackets makes tough-cookie throw, so the cookie file fails to load. A
+ * without brackets makes tough-cookie throw, so the cookie file fails to load. That
+ * includes shorthand IPv4 such as `127.1`, whose URL host is 127.0.0.1. A
  * bracketed IPv6 domain is stored but never sent. The server logs one warning per
  * such entry with the cookie name and domain, never the value, and the warning does
  * not say that every IPv6 entry is stored.
@@ -73,6 +74,7 @@ const CASES = [
   { domain: "[::1]", outcome: "bracketed IPv6, stored but never sent" },
   { domain: "::1", outcome: "IPv6 without brackets, Invalid URL stops the load" },
   { domain: "127.0.0.1", outcome: "IPv4, public suffix error stops the load" },
+  { domain: "127.1", outcome: "shorthand IPv4, host mismatch error stops the load" },
 ] as const;
 
 function cookieEntry(domain: string, name = COOKIE_NAME): string {

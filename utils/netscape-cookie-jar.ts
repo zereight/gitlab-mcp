@@ -7,26 +7,37 @@ export interface CookieJarWarnLogger {
 
 /**
  * True when a Netscape cookie domain is an IPv4 or IPv6 address.
- * Accepts a leading `.` and IPv6 with or without wrapping brackets. IPv4 means
- * dotted-quad only: short forms such as `127.1` or `0x7f000001` are not detected.
+ * Accepts a leading `.` and IPv6 with or without wrapping brackets. IPv4 short
+ * forms such as `127.1`, `0x7f000001`, `0177.0.0.1`, or `2130706433` are detected
+ * too: the loader's `http://<domain>` URL normalizes them to a dotted quad. A
+ * domain that is not a valid URL host counts as a hostname.
  */
 export function isIpCookieDomain(domain: string): boolean {
   let host = domain.startsWith(".") ? domain.slice(1) : domain;
   if (host.startsWith("[") && host.endsWith("]")) {
     host = host.slice(1, -1);
   }
-  return isIP(host) !== 0;
+  if (isIP(host) !== 0) {
+    return true;
+  }
+  try {
+    return isIP(new URL(`http://${host}`).hostname) !== 0;
+  } catch {
+    // Not a valid URL host, so not an IP address.
+    return false;
+  }
 }
 
 /**
  * Load Netscape cookie file content into `jar`.
  *
  * Each cookie is set with `Domain=<domain>`. tough-cookie throws on an IPv4
- * domain (public suffix) and on an IPv6 domain without brackets (the URL
- * `https://::1` is invalid), which stops the load. A bracketed IPv6 domain
- * (`[::1]`) is stored but never returned. Every such entry is logged as a warning
- * with the cookie name and domain (never the value) before any cookie is passed to
- * the jar, so an entry that stops the load does not hide later IP entries.
+ * domain (public suffix, or for `127.1` a host mismatch because the URL host is
+ * `127.0.0.1`) and on an IPv6 domain without brackets (the URL `https://::1` is
+ * invalid), which stops the load. A bracketed IPv6 domain (`[::1]`) is stored but
+ * never returned. Every such entry is logged as a warning with the cookie name and
+ * domain (never the value) before any cookie is passed to the jar, so an entry that
+ * stops the load does not hide later IP entries.
  */
 export function loadNetscapeCookies(
   content: string,
