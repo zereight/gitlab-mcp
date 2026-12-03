@@ -261,6 +261,8 @@ import {
   UpdateIssueSchema,
   UpdateIssueDescriptionPatchSchema,
   ReorderIssueSchema,
+  SetTimeEstimateSchema,
+  AddSpentTimeSchema,
   UpdateLabelSchema,
   UpdateProjectSchema,
   UpdateMergeRequestDiscussionNoteSchema,
@@ -1803,6 +1805,17 @@ export const allTools = withLazyInputSchemas([
     description: "Rebase the source branch of a merge request onto its target branch",
     inputSchema: lazyJSONSchema(RebaseMergeRequestSchema),
   },
+  {
+    name: "set_time_estimate",
+    description:
+      "Set the time estimate of an issue or merge request, or remove it with reset: true",
+    inputSchema: lazyJSONSchema(SetTimeEstimateSchema),
+  },
+  {
+    name: "add_spent_time",
+    description: "Add spent time to an issue or merge request, with an optional summary",
+    inputSchema: lazyJSONSchema(AddSpentTimeSchema),
+  },
   // --- Explicit opt-in raw API. Not in `all` and not activatable via discover_tools. ---
   {
     name: "gitlab_api_request",
@@ -2220,6 +2233,8 @@ export const TOOLSET_DEFINITIONS: readonly ToolsetDefinition[] = [
       "list_merge_request_versions",
       "get_merge_request_version",
       "update_merge_request",
+      "set_time_estimate",
+      "add_spent_time",
       "create_merge_request",
       "list_merge_requests",
       "list_group_merge_requests",
@@ -2262,6 +2277,8 @@ export const TOOLSET_DEFINITIONS: readonly ToolsetDefinition[] = [
       "update_issue",
       "update_issue_description_patch",
       "reorder_issue",
+      "set_time_estimate",
+      "add_spent_time",
       "delete_issue",
       "list_todos",
       "mark_todo_done",

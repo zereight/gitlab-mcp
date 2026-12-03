@@ -8,8 +8,8 @@ and GitLab's official MCP server.
 | | @zereight/mcp-gitlab | GitLab MCP A |
 |---|----------------------|--------------|
 | **Best for** | AI agent workflows (MR review, pipelines, issues) | Enterprise platform teams (multi-instance, CQRS tooling) |
-| **Tool model** | 291 tools: 288 in toolsets + `execute_graphql` + `discover_tools` + `help` | CQRS-style grouped tools with action parameters |
-| **Token budget** | Default ~40 tools (~11k schema tokens). `GITLAB_TOOLSETS=all` is ~65k — prefer `discover_tools` or Skill + CLI | Fewer listed tools by default |
+| **Tool model** | 293 tools: 290 in toolsets + `execute_graphql` + `discover_tools` + `help` | CQRS-style grouped tools with action parameters |
+| **Token budget** | Default ~40 tools (~11k schema tokens). `GITLAB_TOOLSETS=all` is ~66k — prefer `discover_tools` or Skill + CLI | Fewer listed tools by default |
 | **Node.js** | >=20 | Typically >=24 |
 | **License** | MIT | Varies (often Apache-2.0) |
 | **Multi-instance** | Planned ([design doc](../configuration/multi-instance-design.md)) | Supported in some variants |
