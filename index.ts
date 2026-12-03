@@ -403,6 +403,7 @@ import { configureVariableTools, handleVariableToolCall } from "./tools/variable
 import { configureWebhookTools, handleWebhookToolCall } from "./tools/webhooks.js";
 import { configureSnippetTools, handleSnippetToolCall } from "./tools/snippets.js";
 import { configureTodoTools, handleTodoToolCall } from "./tools/todos.js";
+import { configureTimeTrackingTools, handleTimeTrackingToolCall } from "./tools/time-tracking.js";
 import { configureOrbitTools, handleOrbitToolCall } from "./tools/orbit.js";
 import {
   configureDependencyProxyTools,
@@ -1555,7 +1556,7 @@ configureGitLabRequestContext({
   getOAuthAccessToken,
 });
 
-// The wiki, milestone, label, tag, variable, webhook, snippet, todo, and orbit handlers call back into the fetch,
+// The wiki, milestone, label, tag, variable, webhook, snippet, todo, orbit, and time tracking handlers call back into the fetch,
 // error handling, and project scope helpers below; fetch is read at call time because the cookie
 // reload replaces it.
 configureWikiTools({
@@ -1607,6 +1608,11 @@ configureOrbitTools({
   getFetch: () => fetch,
   handleGitLabError,
   rejectIfStrictProjectScope,
+});
+configureTimeTrackingTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
 });
 
 // Auth retry helpers — extracted to auth-retry.ts for testability (no side effects)
@@ -10824,6 +10830,10 @@ async function handleToolCall(params: any, context: ToolCallContext) {
       case "mark_todo_done":
       case "mark_all_todos_done":
         return await handleTodoToolCall(params);
+
+      case "set_time_estimate":
+      case "add_spent_time":
+        return await handleTimeTrackingToolCall(params);
 
       case "get_merge_request": {
         const args = GetMergeRequestSchema.parse(params.arguments);

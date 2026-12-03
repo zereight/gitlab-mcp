@@ -14,6 +14,8 @@ Issue CRUD, links, discussions and notes, todos, and emoji reactions.
 - [`update_issue`](#update_issue) — ✏️ Writes
 - [`update_issue_description_patch`](#update_issue_description_patch) — ✏️ Writes
 - [`reorder_issue`](#reorder_issue) — ✏️ Writes
+- [`set_time_estimate`](#set_time_estimate) — ✏️ Writes
+- [`add_spent_time`](#add_spent_time) — ✏️ Writes
 - [`delete_issue`](#delete_issue) — ✏️ Writes
 - [`list_todos`](#list_todos) — 📖 Read-only
 - [`mark_todo_done`](#mark_todo_done) — ✏️ Writes
@@ -183,6 +185,38 @@ Move an issue within the manual sort order shown on issue boards. move_after_id 
 | `issue_iid` | string | ✓ | The internal ID of the project issue |
 | `move_after_id` | integer |  | Global issue id (the `id` field, not the project-scoped `iid`) of the issue that should come after this one |
 | `move_before_id` | integer |  | Global issue id (the `id` field, not the project-scoped `iid`) of the issue that should come before this one |
+
+### `set_time_estimate`
+
+*✏️ Writes*
+
+Set the time estimate of an issue or merge request, or remove it with reset: true. The new estimate replaces the old one. Use `add_spent_time` to log time worked. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values.
+
+**Parameters**
+
+| Parameter | Type | Required | Description |
+|---|---|:-:|---|
+| `project_id` | string | ✓ | Project ID or URL-encoded path |
+| `noteable_type` | enum (`issue` \| `merge_request`) | ✓ | Type of the target: issue or merge_request |
+| `noteable_iid` | string | ✓ | IID of the issue or merge request |
+| `duration` | string |  | New estimate in GitLab's time format, e.g. 3h30m, 1h 30m, 1.5h, 1w 2d. Units: mo, w, d, h, m, s. With GitLab's default settings 1d = 8h, 1w = 5d, 1mo = 4w. A number without a unit is read as hours. Replaces the current estimate. Omit when reset is true. |
+| `reset` | boolean |  | If true, remove the estimate (set it to 0) instead of setting a duration |
+
+### `add_spent_time`
+
+*✏️ Writes*
+
+Add spent time to an issue or merge request, with an optional summary. A negative `duration` such as `-30m` subtracts; GitLab rejects a total below zero. Use `set_time_estimate` for the estimate. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values.
+
+**Parameters**
+
+| Parameter | Type | Required | Description |
+|---|---|:-:|---|
+| `project_id` | string | ✓ | Project ID or URL-encoded path |
+| `noteable_type` | enum (`issue` \| `merge_request`) | ✓ | Type of the target: issue or merge_request |
+| `noteable_iid` | string | ✓ | IID of the issue or merge request |
+| `duration` | string | ✓ | Time to add in GitLab's time format, e.g. 1h, 30m, 1h 30m, 1d. Units: mo, w, d, h, m, s. With GitLab's default settings 1d = 8h, 1w = 5d, 1mo = 4w. A number without a unit is read as hours. A negative duration such as -30m subtracts time; GitLab rejects a result below zero. |
+| `summary` | string |  | Optional summary for the time log entry |
 
 ### `delete_issue`
 

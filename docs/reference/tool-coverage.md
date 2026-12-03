@@ -8,9 +8,9 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 | | |
 | --- | ---: |
-| Tools | 291 |
-| Invoked | 195 |
-| Coverage | 67.0% |
+| Tools | 293 |
+| Invoked | 197 |
+| Coverage | 67.2% |
 
 ## By toolset
 
@@ -20,8 +20,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Projects & Files](#repositories) | 7 | 8 | 87.5% |
 | [Branches & Commits](#branches) | 7 | 16 | 43.8% |
 | [Groups](#groups) | 1 | 1 | 100.0% |
-| [Merge Requests](#merge_requests) | 16 | 46 | 34.8% |
-| [Issues](#issues) | 16 | 27 | 59.3% |
+| [Merge Requests](#merge_requests) | 18 | 48 | 37.5% |
+| [Issues](#issues) | 18 | 29 | 62.1% |
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
@@ -127,6 +127,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [ ] [`list_merge_request_versions`](../tools/merge-requests.md#list_merge_request_versions)
 - [ ] [`get_merge_request_version`](../tools/merge-requests.md#get_merge_request_version)
 - [ ] [`update_merge_request`](../tools/merge-requests.md#update_merge_request)
+- [x] [`set_time_estimate`](../tools/merge-requests.md#set_time_estimate) — `test/test-time-tracking.ts`
+- [x] [`add_spent_time`](../tools/merge-requests.md#add_spent_time) — `test/test-time-tracking.ts`
 - [x] [`create_merge_request`](../tools/merge-requests.md#create_merge_request) — `test/allowed-project-target-scope.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/response-masking.test.ts`
 - [x] [`list_merge_requests`](../tools/merge-requests.md#list_merge_requests) — `test/compact-replay-quoting.test.ts`, `test/remote-auth-tests.ts`, `test/response-masking.test.ts`, `test/test-all-transport-server.ts`, `test/test-list-merge-requests.ts`, `test/test-merge-request-approvals.ts`
 - [x] [`list_group_merge_requests`](../tools/merge-requests.md#list_group_merge_requests) — `test/response-masking.test.ts`, `test/test-list-group-merge-requests.ts`
@@ -168,6 +170,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`update_issue`](../tools/issues.md#update_issue) — `test/test-update-issue-slim.ts`
 - [x] [`update_issue_description_patch`](../tools/issues.md#update_issue_description_patch) — `test/test-issue-description-patch.ts`
 - [x] [`reorder_issue`](../tools/issues.md#reorder_issue) — `test/test-reorder-issue.ts`
+- [x] [`set_time_estimate`](../tools/issues.md#set_time_estimate) — `test/test-time-tracking.ts`
+- [x] [`add_spent_time`](../tools/issues.md#add_spent_time) — `test/test-time-tracking.ts`
 - [x] [`delete_issue`](../tools/issues.md#delete_issue) — `test/test-permission-mode.ts`
 - [x] [`list_todos`](../tools/issues.md#list_todos) — `test/test-dynamic-project-scope.ts`, `test/test-todos.ts`
 - [x] [`mark_todo_done`](../tools/issues.md#mark_todo_done) — `test/test-todos.ts`

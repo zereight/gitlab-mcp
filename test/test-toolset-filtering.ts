@@ -421,6 +421,8 @@ describe("Toolset Filtering", { concurrency: 1 }, () => {
       "update_issue",
       "update_issue_description_patch",
       "reorder_issue",
+      "set_time_estimate",
+      "add_spent_time",
       "delete_issue",
       "mark_todo_done",
       "mark_all_todos_done",
