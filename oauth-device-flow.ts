@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OAUTH_FORM_REDIRECT, oauthRedirectNote } from "./utils/oauth-form-redirect.js";
 
 const DEFAULT_POLL_INTERVAL_SECONDS = 5;
 const SLOW_DOWN_INCREMENT_SECONDS = 5;
@@ -215,6 +216,7 @@ export async function runDeviceAuthorizationGrantAsync(
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body: authorizeParams.toString(),
+    redirect: OAUTH_FORM_REDIRECT,
   });
 
   if (authorizeResponse.status === 404) {
@@ -235,7 +237,10 @@ export async function runDeviceAuthorizationGrantAsync(
     if (authorizeResponse.status >= 400 && authorizeResponse.status < 500) {
       throw new Error(unsupportedDeviceFlowMessage(authorizeResponse.status));
     }
-    throw new Error(`Device authorization request failed (HTTP ${authorizeResponse.status}).`);
+    throw new Error(
+      `Device authorization request failed (HTTP ${authorizeResponse.status}).` +
+        oauthRedirectNote(authorizeResponse, `${origin}/oauth/authorize_device`)
+    );
   }
 
   const authorization = DeviceAuthorizationSchema.safeParse(authorizeBody);
@@ -281,6 +286,7 @@ export async function runDeviceAuthorizationGrantAsync(
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: tokenParams.toString(),
+      redirect: OAUTH_FORM_REDIRECT,
     });
 
     const tokenBody = await readJsonBodyAsync(tokenResponse);
@@ -333,7 +339,10 @@ export async function runDeviceAuthorizationGrantAsync(
       );
     }
 
-    throw new Error(`Device token request failed (HTTP ${tokenResponse.status}).`);
+    throw new Error(
+      `Device token request failed (HTTP ${tokenResponse.status}).` +
+        oauthRedirectNote(tokenResponse, tokenUrl)
+    );
   }
 
   throw new Error("Device code expired before authorization completed. Run `auth` again.");

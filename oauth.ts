@@ -11,6 +11,7 @@ import open from "open";
 import pkceChallenge from "pkce-challenge";
 import { createLogger } from "./utils/logger.js";
 import { redactUrlSecretsInText } from "./utils/redact-url.js";
+import { OAUTH_FORM_REDIRECT, oauthRedirectNote } from "./utils/oauth-form-redirect.js";
 import { GITLAB_PERMISSION_MODE, type GitLabPermissionMode } from "./config.js";
 import {
   formatOAuthScopes,
@@ -352,11 +353,14 @@ export class GitLabOAuth {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: params.toString(),
+      redirect: OAUTH_FORM_REDIRECT,
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Token exchange failed: ${response.status} ${errorText}`);
+      throw new Error(
+        `Token exchange failed: ${response.status} ${errorText}${oauthRedirectNote(response, tokenUrl)}`
+      );
     }
 
     const body: unknown = await response.json();
@@ -404,14 +408,18 @@ export class GitLabOAuth {
       },
       body: params.toString(),
       signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
+      redirect: OAUTH_FORM_REDIRECT,
     });
 
     if (!response.ok) {
       const bodyText = await response.text();
       const authInvalid = isAuthInvalidTokenResponse(response.status, bodyText);
-      throw Object.assign(new Error(`Token refresh failed: ${response.status} ${bodyText}`), {
-        authInvalid,
-      });
+      throw Object.assign(
+        new Error(
+          `Token refresh failed: ${response.status} ${bodyText}${oauthRedirectNote(response, tokenUrl)}`
+        ),
+        { authInvalid }
+      );
     }
 
     const body: unknown = await response.json();
