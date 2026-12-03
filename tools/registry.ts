@@ -1,5 +1,5 @@
 import { lazyJSONSchema, withLazyInputSchemas } from "../utils/schema.js";
-import { IS_REMOTE } from "../config.js";
+import { GITLAB_PERMISSION_MODE, IS_REMOTE, type GitLabPermissionMode } from "../config.js";
 import { getToolDescription } from "./tool-descriptions.js";
 import {
   ApproveMergeRequestSchema,
@@ -2000,10 +2000,13 @@ const LOCAL_FILE_WRITE_TOOLS = new Set(
   IS_REMOTE ? [] : ["download_attachment", "download_job_artifacts"]
 );
 
-export function advertisesReadOnly(toolName: string): boolean {
+export function advertisesReadOnly(
+  toolName: string,
+  mode: GitLabPermissionMode = GITLAB_PERMISSION_MODE
+): boolean {
   return (
     readOnlyTools.has(toolName) &&
-    !MIXED_ACCESS_TOOLS.has(toolName) &&
+    (mode === "readonly" || !MIXED_ACCESS_TOOLS.has(toolName)) &&
     !LOCAL_FILE_WRITE_TOOLS.has(toolName)
   );
 }
