@@ -2009,8 +2009,7 @@ const LOCAL_FILE_WRITE_TOOLS = new Set(
 export function advertisesReadOnly(
   toolName: string,
   mode: GitLabPermissionMode = GITLAB_PERMISSION_MODE
-  
-): boolean { 
+): boolean {
   // In readonly mode execute_graphql alone among the mixed-access tools may
   // advertise: every other mixed-access tool stays hidden in all modes.
   const isReadonlyModeException = mode === "readonly" && READONLY_MODE_HINT_EXCEPTION.has(toolName);
