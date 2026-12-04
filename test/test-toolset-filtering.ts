@@ -696,7 +696,9 @@ describe("Toolset Filtering", { concurrency: 1 }, () => {
   describe("When advertising a read-only hint", () => {
     describe("with execute_graphql", () => {
       test("should not advertise read-only", () => {
-        assert.strictEqual(advertisesReadOnly("execute_graphql"), false);
+        // Pin the mode: with the default mode this depends on the ambient
+        // GITLAB_PERMISSION_MODE (readonly advertises the hint for this tool).
+        assert.strictEqual(advertisesReadOnly("execute_graphql", "modify"), false);
       });
     });
 
