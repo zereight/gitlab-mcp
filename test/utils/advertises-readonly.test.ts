@@ -7,9 +7,15 @@ const MODES: readonly GitLabPermissionMode[] = ["readonly", "modify", "full"];
 
 describe("advertisesReadOnly", () => {
   describe("in readonly mode", () => {
-    it("advertises the hint for mixed-access tools, whose handlers reject writes", () => {
+    it("advertises the hint for execute_graphql, whose handler only runs read-only GraphQL", () => {
       assert.equal(advertisesReadOnly("execute_graphql", "readonly"), true);
-      assert.equal(advertisesReadOnly("gitlab_api_request", "readonly"), true);
+    });
+    
+    it("never advertises the hint for gitlab_api_request, which is a destructive tool", () => {
+      // gitlab_api_request is in destructiveTools (it can DELETE and bypasses
+      // group/project restrictions), so it must never carry readOnlyHint —
+      // see the invariant in test/utils/tool-annotations.test.ts.
+      assert.equal(advertisesReadOnly("gitlab_api_request", "readonly"), false);
     });
 
     it("advertises the hint for pure read tools", () => {
@@ -42,6 +48,8 @@ describe("advertisesReadOnly", () => {
     it("matches the process permission mode", () => {
       // The default is the mode the module initialized with, not necessarily "full".
       assert.equal(advertisesReadOnly("execute_graphql"), GITLAB_PERMISSION_MODE === "readonly");
+      // gitlab_api_request never advertises, in any mode.
+      assert.equal(advertisesReadOnly("gitlab_api_request"), false);
       assert.equal(advertisesReadOnly("get_issue"), true);
     });
   });
