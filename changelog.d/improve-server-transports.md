@@ -1,3 +1,9 @@
+### Fixed
+
+- With `GITLAB_AUTH_COOKIE_PATH`, a cookie file that exists but cannot be read
+  (for example without read permission) is read again on the next request.
+  Before, the server sent no cookies until the file changed again.
+
 ### Security
 
 - With `REMOTE_AUTHORIZATION` and `ENABLE_DYNAMIC_PROJECT_SCOPE`, two requests
