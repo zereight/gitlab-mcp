@@ -1,5 +1,5 @@
 import { lazyJSONSchema, withLazyInputSchemas } from "../utils/schema.js";
-import { IS_REMOTE } from "../config.js";
+import { GITLAB_PERMISSION_MODE, IS_REMOTE, type GitLabPermissionMode } from "../config.js";
 import { getToolDescription } from "./tool-descriptions.js";
 import {
   ApproveMergeRequestSchema,
@@ -1992,6 +1992,12 @@ export const readOnlyTools = new Set([
 // Stays in readOnlyTools so readonly mode can still run queries, but mutations
 // are allowed in other permission modes and rejected only at call time.
 const MIXED_ACCESS_TOOLS = new Set(["execute_graphql", "gitlab_api_request"]);
+// In readonly mode only execute_graphql advertises readOnlyHint: its handler only
+// ever runs read-only GraphQL. gitlab_api_request must never carry the hint — it
+// is in destructiveTools (it can DELETE and bypasses group/project restrictions),
+// so advertising it would break the destructive/readOnly invariant enforced in
+// test/utils/tool-annotations.test.ts.
+const READONLY_MODE_HINT_EXCEPTION = new Set(["execute_graphql"]);
 
 // Read-only on GitLab, but in stdio mode they save files to the local disk. They stay
 // listed in readonly mode, where the handlers refuse anything that would write a file
@@ -2000,10 +2006,16 @@ const LOCAL_FILE_WRITE_TOOLS = new Set(
   IS_REMOTE ? [] : ["download_attachment", "download_job_artifacts"]
 );
 
-export function advertisesReadOnly(toolName: string): boolean {
+export function advertisesReadOnly(
+  toolName: string,
+  mode: GitLabPermissionMode = GITLAB_PERMISSION_MODE
+): boolean {
+  // In readonly mode execute_graphql alone among the mixed-access tools may
+  // advertise: every other mixed-access tool stays hidden in all modes.
+  const isReadonlyModeException = mode === "readonly" && READONLY_MODE_HINT_EXCEPTION.has(toolName);
   return (
     readOnlyTools.has(toolName) &&
-    !MIXED_ACCESS_TOOLS.has(toolName) &&
+    (!MIXED_ACCESS_TOOLS.has(toolName) || isReadonlyModeException) &&
     !LOCAL_FILE_WRITE_TOOLS.has(toolName)
   );
 }
