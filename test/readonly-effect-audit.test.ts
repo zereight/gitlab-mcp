@@ -21,6 +21,8 @@
  * - Fixtures are generic and the fake answers with generic shapes. A handler that writes
  *   only on a branch the fake's answers never take (for example after reading a specific
  *   state) is not exercised. UNEXERCISED_TOOLS lists the tools that sent nothing at all.
+ * - Optional arguments are tried only until one variant reaches GitLab, with booleans set
+ *   to false. BRANCH_FIXTURES adds the documented options known to send other requests.
  * - Only the stdio transport and the two toolset configurations below are audited, with no
  *   default project, allowlists, OAuth, or discover_tools activation.
  * - Only traffic to the configured GitLab URL is recorded.
@@ -37,6 +39,7 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { ALL_TOOLSET_IDS, allTools } from "../tools/registry.js";
 import {
   auditToolTraffic,
@@ -53,6 +56,7 @@ import {
   unusedRuleIds,
   WRITE_VERBS,
   type FixtureSchema,
+  type FixtureVariant,
   type KnownViolation,
   type ReadOnlyPostRule,
   type RecordedRequest,
@@ -106,6 +110,21 @@ const UNEXERCISED_TOOLS: Readonly<Record<string, string>> = {
   help: "Returns a static workflow guide and never contacts GitLab.",
   download_job_artifacts:
     "Over stdio in readonly mode it refuses before any request, because it would save the archive to disk.",
+};
+
+/**
+ * Documented options that make a tool send other requests, which the sweep never sets:
+ * auditTool stops at the first variant that reaches GitLab, and fixture booleans are false.
+ * Each call runs after the tool's sweep, is audited the same way, and must reach a method
+ * and path the sweep did not, or the suite fails.
+ */
+const BRANCH_FIXTURES: Readonly<Record<string, readonly FixtureVariant[]>> = {
+  get_merge_request: [
+    {
+      label: "include_summaries=true",
+      args: { project_id: "123", merge_request_iid: "1", include_summaries: true },
+    },
+  ],
 };
 
 /**
@@ -241,6 +260,8 @@ class RecordingGitLab {
   }
 
   // `status: "success"` lets wait_for_pipeline and wait_for_job finish on the first poll.
+  // The merge request fields (branches, merged_at, ...) let get_merge_request parse its
+  // answer and go on to its summaries.
   private fixtureObject(): Record<string, unknown> {
     const webUrl = `${this.origin}/group/project`;
     return {
@@ -258,6 +279,11 @@ class RecordingGitLab {
       status: "success",
       sha: FIXTURE_SHA,
       ref: "main",
+      source_branch: "fixture",
+      target_branch: "main",
+      merged_at: null,
+      closed_at: null,
+      merge_commit_sha: null,
       web_url: webUrl,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
@@ -276,7 +302,11 @@ interface ListedTool {
 }
 
 interface CallOutcome {
-  readonly kind: "ok" | "tool-error" | "rpc-error";
+  /**
+   * tool-error: the server returned isError. rpc-error: the server answered with a JSON-RPC
+   * error. no-answer: the call timed out, the connection closed, or the client threw.
+   */
+  readonly kind: "ok" | "tool-error" | "rpc-error" | "no-answer";
   readonly text: string;
 }
 
@@ -291,6 +321,9 @@ interface ToolAudit {
   readonly tool: string;
   /** Every call made for the tool; the last is the first that reached GitLab, if any did. */
   readonly attempts: readonly ToolAttempt[];
+  /** One call per BRANCH_FIXTURES entry for the tool, made after the attempts. */
+  readonly branches: readonly ToolAttempt[];
+  /** Requests of the attempts and the branches. */
   readonly requests: readonly WindowRequest[];
 }
 
@@ -348,8 +381,20 @@ async function callTool(
       text: content.map(part => part.text ?? "").join(""),
     };
   } catch (error) {
-    return { kind: "rpc-error", text: error instanceof Error ? error.message : String(error) };
+    const answered =
+      error instanceof McpError &&
+      error.code !== ErrorCode.RequestTimeout &&
+      error.code !== ErrorCode.ConnectionClosed;
+    return {
+      kind: answered ? "rpc-error" : "no-answer",
+      text: error instanceof Error ? error.message : String(error),
+    };
   }
+}
+
+/** True when the server refused the call itself, not when the call timed out or broke. */
+function serverRejected(outcome: CallOutcome): boolean {
+  return outcome.kind === "tool-error" || outcome.kind === "rpc-error";
 }
 
 async function recordCall(
@@ -361,17 +406,36 @@ async function recordCall(
   return { outcome: value, requests };
 }
 
-/** Tries the fixture variants in order until one reaches GitLab; every attempt is audited. */
+async function attemptCall(
+  client: Client,
+  name: string,
+  variant: FixtureVariant
+): Promise<ToolAttempt> {
+  const started = performance.now();
+  const { outcome, requests } = await recordCall(client, name, variant.args);
+  return { label: variant.label, outcome, requests, elapsedMs: performance.now() - started };
+}
+
+/**
+ * Tries the fixture variants in order until one reaches GitLab, then calls the tool's
+ * BRANCH_FIXTURES. Every call is audited.
+ */
 async function auditTool(client: Client, tool: ListedTool): Promise<ToolAudit> {
   const attempts: ToolAttempt[] = [];
   for (const variant of buildFixtureVariants(tool.inputSchema)) {
-    const started = performance.now();
-    const { outcome, requests } = await recordCall(client, tool.name, variant.args);
-    const elapsedMs = performance.now() - started;
-    attempts.push({ label: variant.label, outcome, requests, elapsedMs });
-    if (requests.length > 0) break;
+    const attempt = await attemptCall(client, tool.name, variant);
+    attempts.push(attempt);
+    if (attempt.requests.length > 0) break;
   }
-  return { tool: tool.name, attempts, requests: attempts.flatMap(attempt => attempt.requests) };
+  const branches: ToolAttempt[] = [];
+  const branchVariants = Object.hasOwn(BRANCH_FIXTURES, tool.name)
+    ? BRANCH_FIXTURES[tool.name]
+    : [];
+  for (const variant of branchVariants) {
+    branches.push(await attemptCall(client, tool.name, variant));
+  }
+  const requests = [...attempts, ...branches].flatMap(attempt => attempt.requests);
+  return { tool: tool.name, attempts, branches, requests };
 }
 
 function describeRequest(request: RecordedRequest): string {
@@ -412,18 +476,26 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
     gitlab = new RecordingGitLab();
     await gitlab.start();
 
+    // The short-lived clients close even when a call rejects, so their children cannot keep
+    // the test process alive after the failure is reported.
     const fullClient = await connect(FULL_EVERY);
-    fullTools = await listTools(fullClient);
-    await fullClient.close();
+    try {
+      fullTools = await listTools(fullClient);
+    } finally {
+      await fullClient.close();
+    }
     endPhase("full list");
 
     // Pass 1: GITLAB_TOOLSETS=all. Every listed tool is called.
     const allClient = await connect(READONLY_ALL);
-    readonlyAllTools = await listTools(allClient);
-    for (const tool of readonlyAllTools) {
-      audits.push(await auditTool(allClient, tool));
+    try {
+      readonlyAllTools = await listTools(allClient);
+      for (const tool of readonlyAllTools) {
+        audits.push(await auditTool(allClient, tool));
+      }
+    } finally {
+      await allClient.close();
     }
-    await allClient.close();
     endPhase("pass 1");
 
     // Pass 2: every toolset by name. Only tools pass 1 did not list are called again.
@@ -451,13 +523,9 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
   /** Request lines behind each violation, for messages that the owner can act on. */
   function evidence(violations: readonly TrafficViolation[]): string {
     return violations
-      .map(violation => {
-        const audit = audits.find(candidate => candidate.tool === violation.tool);
-        const request = audit?.requests.find(
-          candidate => candidate.method === violation.method && candidate.path === violation.path
-        );
-        return `  ${formatViolation(violation)}\n    ${request ? describeRequest(request) : ""}`;
-      })
+      .map(
+        violation => `  ${formatViolation(violation)}\n    ${describeRequest(violation.request)}`
+      )
       .join("\n");
   }
 
@@ -520,6 +588,28 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
       [],
       "no listed tool sent these allowlisted POSTs; remove the stale rules"
     );
+  });
+
+  it("should reach a new method and path from every BRANCH_FIXTURES call", () => {
+    const key = (request: RecordedRequest): string => `${request.method} ${request.path}`;
+    const failures: string[] = [];
+    for (const tool of Object.keys(BRANCH_FIXTURES)) {
+      const audit = audits.find(candidate => candidate.tool === tool);
+      if (audit === undefined) {
+        failures.push(`${tool}: not listed in readonly mode; remove its BRANCH_FIXTURES entry`);
+        continue;
+      }
+      const swept = new Set(audit.attempts.flatMap(attempt => attempt.requests).map(key));
+      for (const branch of audit.branches) {
+        if (!branch.requests.some(request => !swept.has(key(request)))) {
+          failures.push(
+            `${tool} ${branch.label}: sent nothing the sweep did not ` +
+              `(${branch.outcome.kind}: ${branch.outcome.text.slice(0, 200)})`
+          );
+        }
+      }
+    }
+    assert.deepEqual(failures, [], failures.join("\n"));
   });
 
   it("should reach GitLab from most listed tools and document the rest", t => {
@@ -620,7 +710,12 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
             "gitlab_api_request",
             args
           );
-          if (outcome.kind === "ok") failures.push(`${JSON.stringify(args)}: call succeeded`);
+          // A timeout or a closed pipe also sends nothing, so only a server refusal counts.
+          if (!serverRejected(outcome)) {
+            failures.push(
+              `${JSON.stringify(args)}: not refused by the server (${outcome.kind}): ${outcome.text}`
+            );
+          }
           for (const request of requests) {
             failures.push(`${JSON.stringify(args)}: reached GitLab: ${describeRequest(request)}`);
           }
@@ -664,7 +759,10 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
         const { outcome, requests } = await recordCall(readonlyClient, "execute_graphql", {
           query,
         });
-        assert.notEqual(outcome.kind, "ok", `the document was accepted: ${outcome.text}`);
+        assert.ok(
+          serverRejected(outcome),
+          `the server did not refuse the document (${outcome.kind}): ${outcome.text}`
+        );
         assert.deepEqual(requests.map(describeRequest), []);
       });
     }
@@ -672,13 +770,18 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
 
   it("should not list tools whose names start with a write verb", () => {
     const listed = [...names(readonlyEveryTools)];
+    const writeNamed = namesWithWriteVerb(listed);
+    // An exception covers a listed write-verb name in both checks; its verb stays a write.
+    const excepted = new Set(writeNamed.filter(name => name in WRITE_VERB_NAME_EXCEPTIONS));
     assert.deepEqual(
-      namesWithWriteVerb(listed).filter(name => !(name in WRITE_VERB_NAME_EXCEPTIONS)),
+      writeNamed.filter(name => !excepted.has(name)),
       [],
       "readonly lists tools named like writes; check their traffic and their classification"
     );
     assert.deepEqual(
-      listed.filter(name => !(leadingVerb(name) in READ_LEADING_WORDS)).sort(),
+      listed
+        .filter(name => !excepted.has(name) && !(leadingVerb(name) in READ_LEADING_WORDS))
+        .sort(),
       [],
       "readonly lists tools with an unreviewed leading word; add it to READ_LEADING_WORDS or WRITE_VERBS"
     );
@@ -701,6 +804,11 @@ describe("When GITLAB_PERMISSION_MODE=readonly is audited by recorded GitLab tra
       Object.keys(WRITE_VERB_NAME_EXCEPTIONS).filter(name => !listed.has(name)),
       [],
       "these WRITE_VERB_NAME_EXCEPTIONS are not listed; remove them"
+    );
+    assert.deepEqual(
+      Object.keys(WRITE_VERB_NAME_EXCEPTIONS).filter(name => !WRITE_VERBS.has(leadingVerb(name))),
+      [],
+      "these WRITE_VERB_NAME_EXCEPTIONS do not start with a write verb; remove them"
     );
     // Informational: unlisted tools whose verb WRITE_VERBS does not know yet.
     const unknown = fullTools

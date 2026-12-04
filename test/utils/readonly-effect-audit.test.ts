@@ -124,6 +124,15 @@ describe("When fixture arguments are generated from an input schema", () => {
     assert.equal(buildFixtureValue("nullable", { type: ["null", "integer"] }), 1);
   });
 
+  it("should pick a number inside a fractional interval and keep integers on integer steps", () => {
+    const fraction = { exclusiveMinimum: 0, exclusiveMaximum: 1 };
+    assert.equal(buildFixtureValue("ratio", { type: "number", ...fraction }), 0.5);
+    const mixed = { minimum: 0.25, exclusiveMaximum: 0.75 };
+    assert.equal(buildFixtureValue("ratio", { type: "number", ...mixed }), 0.5);
+    assert.equal(buildFixtureValue("page", { type: "integer", exclusiveMinimum: 4 }), 5);
+    assert.equal(buildFixtureValue("page", { type: "number", exclusiveMinimum: 4 }), 5);
+  });
+
   it("should try required, then each optional property, then all optional properties", () => {
     const variants = buildFixtureVariants({
       type: "object",
@@ -254,6 +263,10 @@ describe("When recorded GitLab requests are classified", () => {
         ["[]", "GraphQL body has no operation"],
         ['{"query":1}', "GraphQL body has no query string"],
         ["null", "GraphQL body has no query string"],
+        // A document with no operation runs nothing, so it is not a read either.
+        ['{"query":""}', "GraphQL document has no query operation"],
+        ['{"query":"  # query { a }\\n"}', "GraphQL document has no query operation"],
+        ['{"query":"fragment F on Query { a }"}', "GraphQL document has no query operation"],
         // The keyword scan judges a document by its top-level words, even a broken one.
         ['{"query":"mutation {"}', "GraphQL document has a top-level mutation definition"],
         ['{"query":"please create a note"}', "GraphQL document has a top-level please definition"],
@@ -328,6 +341,15 @@ describe("When a tool's traffic is audited", () => {
     });
   });
 
+  it("should attach the rejected request itself, not another one to the same path", () => {
+    const query = graphql("query { a }");
+    const mutation = graphql("mutation { b }");
+    const { violations } = auditToolTraffic("get_issue", [query, mutation], RULES);
+
+    assert.equal(violations.length, 1);
+    assert.equal(violations[0].request, mutation);
+  });
+
   it("should name rules no request hit", () => {
     assert.deepEqual(unusedRuleIds(RULES, ["graphql-query"]), ["ci-lint"]);
     assert.deepEqual(unusedRuleIds(RULES, ["graphql-query", "ci-lint"]), []);
@@ -340,12 +362,14 @@ describe("When observed violations are reconciled with KNOWN_VIOLATIONS", () => 
     method: "PUT",
     path: "/api/v4/projects/1/issues/2",
     reason: "PUT is a write method",
+    request: request("PUT", "/api/v4/projects/1/issues/2"),
   };
   const deleteBranch: TrafficViolation = {
     tool: "list_branches",
     method: "DELETE",
     path: "/api/v4/projects/1/repository/branches/main",
     reason: "DELETE is a write method",
+    request: request("DELETE", "/api/v4/projects/1/repository/branches/main"),
   };
   const table: KnownViolation[] = [
     { tool: "get_issue", method: "put", path: /\/issues\/\d+$/, why: "w", fix: "f" },

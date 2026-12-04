@@ -80,7 +80,16 @@ function stringFixture(name: string, schema: FixtureSchema): string {
   return value;
 }
 
-function numberFixture(schema: FixtureSchema): number {
+function withinBounds(value: number, schema: FixtureSchema): boolean {
+  return (
+    (schema.minimum === undefined || value >= schema.minimum) &&
+    (schema.exclusiveMinimum === undefined || value > schema.exclusiveMinimum) &&
+    (schema.maximum === undefined || value <= schema.maximum) &&
+    (schema.exclusiveMaximum === undefined || value < schema.exclusiveMaximum)
+  );
+}
+
+function numberFixture(schema: FixtureSchema, integer: boolean): number {
   let value = 1;
   if (schema.minimum !== undefined && value < schema.minimum) {
     value = schema.minimum;
@@ -94,7 +103,14 @@ function numberFixture(schema: FixtureSchema): number {
   if (schema.exclusiveMaximum !== undefined && value >= schema.exclusiveMaximum) {
     value = Math.ceil(schema.exclusiveMaximum) - 1;
   }
-  return value;
+  if (integer || withinBounds(value, schema)) {
+    return value;
+  }
+  // The integer steps can leave a fractional interval such as (0, 1): take its midpoint.
+  // Only reached with both a lower and an upper bound, so both ends are finite.
+  const low = Math.max(schema.minimum ?? -Infinity, schema.exclusiveMinimum ?? -Infinity);
+  const high = Math.min(schema.maximum ?? Infinity, schema.exclusiveMaximum ?? Infinity);
+  return (low + high) / 2;
 }
 
 /**
@@ -119,8 +135,9 @@ export function buildFixtureValue(name: string, schema: FixtureSchema): unknown 
     case "boolean":
       return false;
     case "integer":
+      return numberFixture(schema, true);
     case "number":
-      return numberFixture(schema);
+      return numberFixture(schema, false);
     case "array": {
       const count = Math.max(1, schema.minItems ?? 0);
       return Array.from({ length: count }, () => buildFixtureValue(name, schema.items ?? {}));
@@ -290,11 +307,17 @@ export function graphqlBodyViolation(body: string): string | undefined {
     }
     // The independent scan runs first so each layer has its own verdict to test; the repo
     // parser then rejects what the scan cannot judge, such as an unbalanced document.
-    const writes = topLevelGraphQLKeywords(document).filter(
+    const keywords = topLevelGraphQLKeywords(document);
+    const writes = keywords.filter(
       keyword => keyword !== "{" && keyword !== "query" && keyword !== "fragment"
     );
     if (writes.length > 0) {
       return `GraphQL document has a top-level ${writes.join(", ")} definition`;
+    }
+    // Like an empty batch above: an empty or fragment-only document runs nothing, so it
+    // must not count as a read (or as a hit on the graphql-query rule).
+    if (!keywords.some(keyword => keyword === "{" || keyword === "query")) {
+      return "GraphQL document has no query operation";
     }
     if (graphqlQueryContainsWriteOperation(document)) {
       return "GraphQL document contains a mutation or subscription, or cannot be parsed";
@@ -330,6 +353,8 @@ export interface TrafficViolation {
   readonly method: string;
   readonly path: string;
   readonly reason: string;
+  /** The request the classifier rejected, so a report shows its query and body. */
+  readonly request: RecordedRequest;
 }
 
 export function formatViolation(violation: TrafficViolation): string {
@@ -347,7 +372,13 @@ export function auditToolTraffic(
   for (const request of requests) {
     const verdict = classifyRequest(request, rules);
     if (verdict.kind === "violation") {
-      violations.push({ tool, method: request.method, path: request.path, reason: verdict.reason });
+      violations.push({
+        tool,
+        method: request.method,
+        path: request.path,
+        reason: verdict.reason,
+        request,
+      });
     } else if (verdict.kind === "allowlisted") {
       ruleHits.push(verdict.ruleId);
     }
