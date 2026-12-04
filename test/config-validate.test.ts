@@ -24,6 +24,8 @@ const ENV_KEYS = [
   "MAX_REQUESTS_PER_MINUTE",
   "OAUTH_REGISTER_RATE_LIMIT_PER_HOUR",
   "PORT",
+  "GITLAB_COMMIT_FILES_PER_PAGE",
+  "GITLAB_POOL_MAX_SIZE",
   "GITLAB_API_URL",
   "GITLAB_ALLOWED_HOSTS",
   "MCP_ALLOWED_HOSTS",
@@ -133,6 +135,30 @@ describe("validateConfiguration", () => {
       "  - OAUTH_REGISTER_RATE_LIMIT_PER_HOUR must be an integer between 1 and 1000, got: 1.5",
       "  - PORT must be between 1 and 65535, got: 70000",
     ]);
+  });
+
+  it("rejects GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values that are not positive integers", () => {
+    for (const value of ["abc", "0", "-5", "20abc", "2.5", "0x10", "1e2", "9".repeat(309)]) {
+      process.env.GITLAB_COMMIT_FILES_PER_PAGE = value;
+      process.env.GITLAB_POOL_MAX_SIZE = value;
+      const out = runValidation();
+      assert.equal(out.exitCode, 1, `value ${value}`);
+      assert.deepEqual(out.error.slice(1), [
+        `  - GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${value}`,
+        `  - GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${value}`,
+      ]);
+    }
+    process.env.GITLAB_COMMIT_FILES_PER_PAGE = "101";
+    delete process.env.GITLAB_POOL_MAX_SIZE;
+    assert.equal(runValidation().exitCode, 1);
+  });
+
+  it("accepts valid GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values", () => {
+    process.env.GITLAB_COMMIT_FILES_PER_PAGE = "100";
+    process.env.GITLAB_POOL_MAX_SIZE = "1";
+    const out = runValidation();
+    assert.equal(out.exitCode, undefined);
+    assert.deepEqual(out.info, ["Configuration validation passed"]);
   });
 
   it("warns, but does not fail, for a timeout below 60 seconds", () => {
