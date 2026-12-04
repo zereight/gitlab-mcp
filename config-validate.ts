@@ -88,10 +88,14 @@ export function validateConfiguration({
   }
 
   // config.ts reads the next two settings with Number.parseInt, which accepts
-  // "20abc", "2.5" or "0x10" as 20, 2 or 0. Only plain decimal digits pass here,
-  // so the value checked is the value used.
-  const parseDecimalInt = (value: string): number =>
-    /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+  // "20abc", "2.5" or "0x10" as 20, 2 or 0. Only plain decimal digits that fit a
+  // safe integer pass here (a long run of digits would become Infinity), so the
+  // value checked is the value used.
+  const parseDecimalInt = (value: string): number => {
+    const trimmed = value.trim();
+    const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+    return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
+  };
 
   // Validate GITLAB_COMMIT_FILES_PER_PAGE. A value that is not a positive integer
   // parses to NaN or 0, so `diffs.length < limit` never holds and get_commit_diff
