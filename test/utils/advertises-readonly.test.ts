@@ -10,7 +10,7 @@ describe("advertisesReadOnly", () => {
     it("advertises the hint for execute_graphql, whose handler only runs read-only GraphQL", () => {
       assert.equal(advertisesReadOnly("execute_graphql", "readonly"), true);
     });
-    
+
     it("never advertises the hint for gitlab_api_request, which is a destructive tool", () => {
       // gitlab_api_request is in destructiveTools (it can DELETE and bypasses
       // group/project restrictions), so it must never carry readOnlyHint —
