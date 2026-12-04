@@ -87,12 +87,18 @@ export function validateConfiguration({
     }
   }
 
+  // config.ts reads the next two settings with Number.parseInt, which accepts
+  // "20abc", "2.5" or "0x10" as 20, 2 or 0. Only plain decimal digits pass here,
+  // so the value checked is the value used.
+  const parseDecimalInt = (value: string): number =>
+    /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+
   // Validate GITLAB_COMMIT_FILES_PER_PAGE. A value that is not a positive integer
   // parses to NaN or 0, so `diffs.length < limit` never holds and get_commit_diff
   // with full_diff keeps requesting pages.
   const commitFilesPerPageStr = process.env.GITLAB_COMMIT_FILES_PER_PAGE;
   if (commitFilesPerPageStr) {
-    const perPage = Number.parseInt(commitFilesPerPageStr, 10);
+    const perPage = parseDecimalInt(commitFilesPerPageStr);
     if (Number.isNaN(perPage) || perPage < 1 || perPage > 100) {
       errors.push(
         `GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${commitFilesPerPageStr}`
@@ -104,7 +110,7 @@ export function validateConfiguration({
   // negative value rejects every request for a new GitLab instance.
   const poolMaxSizeStr = getConfig("pool-max-size", "GITLAB_POOL_MAX_SIZE");
   if (poolMaxSizeStr) {
-    const poolMaxSize = Number.parseInt(poolMaxSizeStr, 10);
+    const poolMaxSize = parseDecimalInt(poolMaxSizeStr);
     if (Number.isNaN(poolMaxSize) || poolMaxSize < 1) {
       errors.push(`GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${poolMaxSizeStr}`);
     }

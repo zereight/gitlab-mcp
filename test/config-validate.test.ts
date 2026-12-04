@@ -138,7 +138,7 @@ describe("validateConfiguration", () => {
   });
 
   it("rejects GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values that are not positive integers", () => {
-    for (const value of ["abc", "0", "-5"]) {
+    for (const value of ["abc", "0", "-5", "20abc", "2.5", "0x10", "1e2"]) {
       process.env.GITLAB_COMMIT_FILES_PER_PAGE = value;
       process.env.GITLAB_POOL_MAX_SIZE = value;
       const out = runValidation();
