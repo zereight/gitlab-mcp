@@ -927,6 +927,8 @@ Stop threshold for `get_commit_diff` when `full_diff` is set. Pagination stops
 when a page returns fewer diffs than this value. Default `20`, matching GitLab's
 default commit-diff page size. The request does not send `per_page`.
 
+Must be an integer from 1 to 100. Startup fails on any other value.
+
 There is no CLI flag; the server reads this name from the environment directly.
 
 ### `GITLAB_PROJECT_ID`
@@ -1485,6 +1487,8 @@ Optional custom CA certificate path.
 ### `GITLAB_POOL_MAX_SIZE`
 
 Maximum GitLab client pool size.
+
+Must be a positive integer. Startup fails on any other value.
 
 ## Recommended Starting Sets
 

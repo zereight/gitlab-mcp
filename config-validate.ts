@@ -87,6 +87,29 @@ export function validateConfiguration({
     }
   }
 
+  // Validate GITLAB_COMMIT_FILES_PER_PAGE. A value that is not a positive integer
+  // parses to NaN or 0, so `diffs.length < limit` never holds and get_commit_diff
+  // with full_diff keeps requesting pages.
+  const commitFilesPerPageStr = process.env.GITLAB_COMMIT_FILES_PER_PAGE;
+  if (commitFilesPerPageStr) {
+    const perPage = Number.parseInt(commitFilesPerPageStr, 10);
+    if (Number.isNaN(perPage) || perPage < 1 || perPage > 100) {
+      errors.push(
+        `GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${commitFilesPerPageStr}`
+      );
+    }
+  }
+
+  // Validate GITLAB_POOL_MAX_SIZE. NaN turns the pool limit off silently; 0 or a
+  // negative value rejects every request for a new GitLab instance.
+  const poolMaxSizeStr = getConfig("pool-max-size", "GITLAB_POOL_MAX_SIZE");
+  if (poolMaxSizeStr) {
+    const poolMaxSize = Number.parseInt(poolMaxSizeStr, 10);
+    if (Number.isNaN(poolMaxSize) || poolMaxSize < 1) {
+      errors.push(`GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${poolMaxSizeStr}`);
+    }
+  }
+
   errors.push(...configuredGitLabApiUrlErrors());
 
   // No entry is echoed: a comma inside a password splits these lists too.
