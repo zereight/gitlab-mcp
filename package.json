@@ -1,6 +1,6 @@
 {
   "name": "@zereight/mcp-gitlab",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "mcpName": "io.github.zereight/gitlab-mcp",
   "description": "GitLab MCP server for projects, merge requests, issues, pipelines, wiki, releases, and more",
   "keywords": [
@@ -65,6 +65,8 @@
     "test:list-merge-requests": "npm run build && tsx test/test-list-merge-requests.ts",
     "test:approvals": "npm run build && tsx test/test-merge-request-approvals.ts",
     "test:tools-list:update": "npm run build && UPDATE_TOOLS_LIST_GOLDEN=1 node --import tsx/esm --test --experimental-test-isolation=none test/tools-list-golden.test.ts",
+    "test:token-budget": "npm run build && node --import tsx/esm --test --experimental-test-isolation=none --test-concurrency=1 test/utils/token-budget.test.ts test/tools-list-budget.test.ts",
+    "test:token-budget:update": "npm run build && UPDATE_TOKEN_BUDGET=1 node --import tsx/esm --test --experimental-test-isolation=none test/tools-list-budget.test.ts",
     "lint": "eslint .",
     "check:runtime-deps": "node scripts/check-runtime-deps.mjs",
     "check:skill-sync": "tsx scripts/check-skill-sync.ts",
@@ -107,6 +109,7 @@
     "dotenv": "^17.2.2",
     "eslint": "^9.18.0",
     "fast-check": "^4.10.2",
+    "gpt-tokenizer": "^4.1.2",
     "prettier": "^3.4.2",
     "ts-node": "^10.9.2",
     "tsx": "^4.20.5",

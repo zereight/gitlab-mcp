@@ -1,6 +1,7 @@
 /**
- * Cookie jar lifecycle and OAuth token refresh in auth/session-store.ts, driven through
- * the injected logger and a local HTTP stub standing in for GitLab's /user endpoint.
+ * Cookie jar lifecycle, redirect handling and OAuth token refresh in auth/session-store.ts,
+ * driven through the injected logger and a local HTTP stub standing in for GitLab's /user
+ * endpoint.
  *
  * config.ts reads the environment when it is first imported, so GITLAB_AUTH_COOKIE_PATH
  * is set before the dynamic imports below.
@@ -15,6 +16,7 @@ import { after, before, test } from "node:test";
 import type { Logger } from "pino";
 import { getGlobalDispatcher } from "undici";
 import type { GitLabOAuth } from "../../oauth.js";
+import { UnsafeRedirectError } from "../../utils/safe-redirect-fetch.js";
 
 type SessionStore = typeof import("../../auth/session-store.js");
 type RequestContext = typeof import("../../server/gitlab-request-context.js");
@@ -40,11 +42,32 @@ let userHits = 0;
 let lastCookieHeader: string | undefined;
 let store: SessionStore;
 
+// Another origin that /redirect-out on the GitLab stub sends requests to, recording the
+// headers of each request it receives.
+let otherOrigin: http.Server;
+let otherHost = "";
+const otherOriginRequests: http.IncomingHttpHeaders[] = [];
+// The hosts the injected predicate trusts; a test adds otherHost after startup.
+const trustedHosts = new Set<string>();
+// The client built at each place the store sets `fetch`, probed by the redirect test.
+const builtClients = new Map<string, SessionStore["fetch"]>();
+
 before(async () => {
+  otherOrigin = http.createServer((req, res) => {
+    otherOriginRequests.push(req.headers);
+    res.writeHead(200).end("other origin");
+  });
+  await new Promise<void>(resolve => otherOrigin.listen(0, "127.0.0.1", resolve));
+  otherHost = `127.0.0.1:${(otherOrigin.address() as AddressInfo).port}`;
+
   server = http.createServer((req, res) => {
     if (req.url?.endsWith("/user")) {
       userHits++;
       lastCookieHeader = req.headers.cookie;
+    }
+    if (req.url?.endsWith("/redirect-out")) {
+      res.writeHead(302, { location: `http://${otherHost}/landing` }).end();
+      return;
     }
     res.writeHead(401).end();
   });
@@ -77,11 +100,12 @@ before(async () => {
     getDispatcherForUrl: () => getGlobalDispatcher(),
     getOAuthAccessToken: () => null,
   });
-  store.configureSessionStore({ logger });
+  store.configureSessionStore({ logger, isTrustedRedirectHost: host => trustedHosts.has(host) });
 });
 
 after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()));
+  await new Promise<void>(resolve => otherOrigin.close(() => resolve()));
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -90,6 +114,7 @@ test("cookie file loads on the first request and reloads when it changes or disa
   // reload swallows that error, so the jar would stay empty and no warmup would run.
   await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tabc123\n");
   const initialFetch = store.fetch;
+  builtClients.set("startup", initialFetch);
   logs.length = 0;
 
   await store.ensureSessionForRequest();
@@ -97,6 +122,7 @@ test("cookie file loads on the first request and reloads when it changes or disa
   assert.equal(userHits, 1, "first load runs one warmup request");
   assert.equal(lastCookieHeader, "session=abc123", "the warmup sends the session cookie");
   assert.notEqual(store.fetch, initialFetch, "fetch is swapped for the cookie-aware one");
+  builtClients.set("cookie load", store.fetch);
 
   await store.ensureSessionForRequest();
   assert.deepEqual(messages(), ["Loading cookie file"], "unchanged mtime does not reload");
@@ -109,11 +135,48 @@ test("cookie file loads on the first request and reloads when it changes or disa
   assert.equal(messages().at(-1), "Cookie file changed, reloading");
   assert.equal(userHits, 2, "a reload runs the warmup again");
   assert.equal(lastCookieHeader, "session=def456", "the reloaded jar sends the new cookie");
+  builtClients.set("cookie reload", store.fetch);
 
   await unlink(cookiePath);
   await store.ensureSessionForRequest();
   assert.equal(messages().at(-1), "Cookie file removed, clearing cached cookies");
   assert.equal(userHits, 2, "no jar, no warmup");
+  assert.notEqual(store.fetch, builtClients.get("cookie reload"), "the jar client is dropped");
+  builtClients.set("cookie removal", store.fetch);
+});
+
+test("every client the store builds checks redirect targets against the injected trusted hosts", async () => {
+  assert.deepEqual(
+    [...builtClients.keys()],
+    ["startup", "cookie load", "cookie reload", "cookie removal"],
+    "the cookie test above recorded the client from each place that sets fetch"
+  );
+  const { port } = server.address() as AddressInfo;
+  const url = `http://localhost:${port}/api/v4/redirect-out`;
+  const init = { headers: { "Private-Token": "pat-probe" } };
+  for (const [site, client] of builtClients) {
+    trustedHosts.clear();
+    otherOriginRequests.length = 0;
+    await assert.rejects(
+      client(url, init),
+      UnsafeRedirectError,
+      `${site}: a redirect to an untrusted loopback host is refused`
+    );
+    assert.equal(otherOriginRequests.length, 0, `${site}: nothing reaches the other origin`);
+
+    // Added after configureSessionStore(): the store reads the predicate on each hop.
+    trustedHosts.add(otherHost);
+    const response = await client(url, init);
+    assert.equal(response.status, 200, `${site}: a trusted host is followed`);
+    assert.equal(await response.text(), "other origin");
+    assert.equal(otherOriginRequests.length, 1);
+    assert.equal(
+      otherOriginRequests[0]["private-token"],
+      "pat-probe",
+      `${site}: a trusted host still receives the credential headers`
+    );
+  }
+  trustedHosts.clear();
 });
 
 test("ensureValidOAuthToken stores the refreshed token, and logs and rethrows a refresh failure", async () => {

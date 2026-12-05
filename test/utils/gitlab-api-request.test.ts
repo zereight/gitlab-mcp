@@ -395,7 +395,7 @@ describe("When executing gitlab_api_request", () => {
       const seen = { method: "", body: "" };
       const fetchImpl: ValidatedRedirectFetch = async (_input, init) => {
         seen.method = init?.method ?? "";
-        seen.body = init?.body ?? "";
+        seen.body = typeof init?.body === "string" ? init.body : "";
         return new UndiciResponse(JSON.stringify({ id: 1 }), {
           status: 201,
           statusText: "Created",
@@ -444,7 +444,7 @@ describe("When executing gitlab_api_request", () => {
         calls.push({
           url: String(input),
           method: init?.method ?? "",
-          body: init?.body,
+          body: typeof init?.body === "string" ? init.body : undefined,
           headers: { ...(init?.headers ?? {}) },
         });
         if (calls.length === 1) {
@@ -801,7 +801,10 @@ describe("When executing gitlab_api_request", () => {
     it("should follow PUT as GET and drop the body", async () => {
       const calls: Array<{ readonly method: string; readonly body?: string }> = [];
       const fetchImpl: ValidatedRedirectFetch = async (_input, init) => {
-        calls.push({ method: init?.method ?? "", body: init?.body });
+        calls.push({
+          method: init?.method ?? "",
+          body: typeof init?.body === "string" ? init.body : undefined,
+        });
         if (calls.length === 1) {
           return new UndiciResponse(null, {
             status: 303,
@@ -830,7 +833,10 @@ describe("When executing gitlab_api_request", () => {
     it("should keep the POST method and body", async () => {
       const calls: Array<{ readonly method: string; readonly body?: string }> = [];
       const fetchImpl: ValidatedRedirectFetch = async (_input, init) => {
-        calls.push({ method: init?.method ?? "", body: init?.body });
+        calls.push({
+          method: init?.method ?? "",
+          body: typeof init?.body === "string" ? init.body : undefined,
+        });
         if (calls.length === 1) {
           return new UndiciResponse(null, {
             status: 307,

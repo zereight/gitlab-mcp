@@ -1,10 +1,21 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { fetch as undiciFetch, type Dispatcher } from "undici";
+import {
+  fetch as undiciFetch,
+  Headers as UndiciHeaders,
+  type Dispatcher,
+  type RequestInit as UndiciRequestInit,
+} from "undici";
 import { redactUrlSecretsInText } from "./redact-url.js";
 
 /** Maximum number of redirect hops an outbound download request may follow. */
 export const DEFAULT_MAX_REDIRECTS = 5;
+
+/**
+ * Redirect limit for the REST client. undici's own default, so a chain the client
+ * followed before this wrapper existed stays followable.
+ */
+const REST_MAX_REDIRECTS = 20;
 
 /**
  * Request headers that carry GitLab credentials. They are sent to the origin the
@@ -33,6 +44,7 @@ export class UnsafeRedirectError extends Error {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 type FetchResponse = Awaited<ReturnType<typeof undiciFetch>>;
+type FetchFn = typeof undiciFetch;
 
 /** Splits a dotted-quad into its four octets, or null when it is not one. */
 function parseIpv4Octets(value: string): number[] | null {
@@ -186,7 +198,7 @@ export type ValidatedRedirectFetch = (
   init?: {
     method?: string;
     headers?: Record<string, string>;
-    body?: string;
+    body?: UndiciRequestInit["body"];
     dispatcher?: Dispatcher;
     signal?: AbortSignal;
     redirect?: "manual";
@@ -198,7 +210,7 @@ export interface FetchWithValidatedRedirectsOptions {
   dispatcher?: Dispatcher;
   signal?: AbortSignal;
   method?: string;
-  body?: string;
+  body?: UndiciRequestInit["body"];
   /** Client used while the request still carries the credentials. Defaults to undici's. */
   fetchImpl?: ValidatedRedirectFetch;
   /**
@@ -283,7 +295,10 @@ async function assertRedirectTargetAllowed(
   const host = target.hostname.replace(/^\[/, "").replace(/\]$/, "");
   if (isIP(host)) {
     if (isNonPublicAddress(host)) {
-      throw new UnsafeRedirectError(`Refusing to follow redirect to non-public address: ${host}`);
+      throw new UnsafeRedirectError(
+        `Refusing to follow redirect to non-public address: ${host}. ` +
+          "Add the host to GITLAB_ALLOWED_HOSTS if the redirect target is trusted."
+      );
     }
     return;
   }
@@ -337,7 +352,9 @@ function methodAfterRedirect(
  * later hop, including a hop to a trusted host or back to the initial origin: the
  * caller reads that response as the downloaded file, so an authenticated request there
  * would be one the redirect target chose. A hop that would downgrade HTTPS to cleartext HTTP
- * is refused before the credentials are considered at all.
+ * is refused before the credentials are considered at all. A redirect that keeps the request
+ * body (a 307 or 308, or a 301 or 302 after a method other than POST) is refused when the
+ * next hop would not get the credentials: the body is sent only where they would be.
  *
  * Residual risk: the destination host is resolved twice — once for the check and
  * again when the connection is opened — so a DNS name with a short TTL can answer
@@ -443,9 +460,72 @@ export async function fetchWithValidatedRedirects(
       currentBody = undefined;
     }
 
+    // A 307 or 308, and a 301 or 302 after anything but a POST, keep the method and body.
+    // The body can carry secrets of its own (a CI/CD variable value, a trigger or webhook
+    // token), so it goes only where the credentials go: never to a hop that has them withheld.
+    if (credentialsWithheld && currentBody != null) {
+      throw new UnsafeRedirectError(
+        `Refusing to resend the request body to ${target.host} after a ${response.status} redirect. ` +
+          "Add the host to GITLAB_ALLOWED_HOSTS if the redirect target is trusted."
+      );
+    }
+
     currentUrl = target.toString();
     currentProtocol = target.protocol;
   }
 
   throw new UnsafeRedirectError(`Too many redirects (limit ${maxRedirects})`);
+}
+
+export interface ValidatedRedirectClientOptions {
+  /**
+   * Client for the hops whose credentials were withheld. Plain undici, never a client that
+   * adds credentials itself: a cookie jar or an OAuth retry there would put them back on the
+   * hop they were withheld from. See {@link FetchWithValidatedRedirectsOptions}.
+   */
+  unauthenticatedFetch: FetchFn;
+  /** Whether a redirect host keeps the credentials; see {@link FetchWithValidatedRedirectsOptions}. */
+  isTrustedRedirectHost: (host: string) => boolean;
+}
+
+/**
+ * The request headers as a plain record. Accepts every `HeadersInit` form; names come back
+ * lowercase, which HTTP treats as the same header.
+ */
+function headersRecord(headers: UndiciRequestInit["headers"]): Record<string, string> {
+  return Object.fromEntries(new UndiciHeaders(headers));
+}
+
+/**
+ * Wraps a client so that a request which follows redirects (the default, or an explicit
+ * `"follow"`) goes through {@link fetchWithValidatedRedirects}: credential headers are
+ * withheld from a cross-origin hop unless its host is trusted, and every hop is checked.
+ *
+ * A request with `redirect: "manual"` or `"error"` goes to `authenticatedFetch` unchanged.
+ * The helper itself relies on this: it calls its `fetchImpl` with `"manual"` on every hop,
+ * so a client wrapped here can be passed as `fetchImpl` without nesting two redirect loops.
+ */
+export function wrapWithValidatedRedirects(
+  authenticatedFetch: FetchFn,
+  options: ValidatedRedirectClientOptions
+): FetchFn {
+  return async (input, init) => {
+    if (init?.redirect !== undefined && init.redirect !== "follow") {
+      return authenticatedFetch(input, init);
+    }
+    if (typeof input !== "string" && !(input instanceof URL)) {
+      throw new TypeError("A redirect-following request needs its URL as a string or URL");
+    }
+    return fetchWithValidatedRedirects(String(input), {
+      method: init?.method,
+      headers: headersRecord(init?.headers),
+      body: init?.body,
+      dispatcher: init?.dispatcher,
+      signal: init?.signal ?? undefined,
+      fetchImpl: authenticatedFetch,
+      unauthenticatedFetchImpl: options.unauthenticatedFetch,
+      isTrustedRedirectHost: options.isTrustedRedirectHost,
+      maxRedirects: REST_MAX_REDIRECTS,
+    });
+  };
 }
