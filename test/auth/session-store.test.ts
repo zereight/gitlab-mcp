@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm, unlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -197,4 +197,50 @@ test("ensureValidOAuthToken stores the refreshed token, and logs and rethrows a 
   await assert.rejects(store.ensureValidOAuthToken(), /refresh denied/);
   assert.ok(messages().includes("Failed to refresh OAuth token"));
   assert.equal(store.getOAuthAccessToken(), "token-1", "a failed refresh keeps the old token");
+});
+
+test("a cookie file that cannot be read is read again on the next request", async () => {
+  // A directory at the cookie path: stat succeeds and the read fails, for every user
+  // (root reads a mode-000 file).
+  const first = new Date("2026-01-02T03:04:05Z");
+  const second = new Date("2026-01-02T03:05:00Z");
+  const hits = userHits;
+
+  // The directory and the file that replaces it have the same mtime, so the file
+  // loads only because the failed read was not recorded.
+  await mkdir(cookiePath);
+  await utimes(cookiePath, first, first);
+  logs.length = 0;
+  await store.ensureSessionForRequest();
+  assert.deepEqual(messages(), ["Loading cookie file", "Failed to read cookie file"]);
+  assert.equal(userHits, hits, "no jar, no warmup");
+  await store.ensureSessionForRequest();
+  assert.deepEqual(
+    messages().slice(2),
+    ["Loading cookie file", "Failed to read cookie file"],
+    "the next request reads the file again"
+  );
+  await rmdir(cookiePath);
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tghi789\n");
+  await utimes(cookiePath, first, first);
+  await store.ensureSessionForRequest();
+  assert.equal(userHits, hits + 1, "the readable file loads and runs the warmup");
+  assert.equal(lastCookieHeader, "session=ghi789", "the warmup sends the cookie from the file");
+
+  // A loaded file turns unreadable, then comes back with the mtime of the jar that was
+  // loaded before (a copy that keeps its mtime): it loads again.
+  await unlink(cookiePath);
+  await mkdir(cookiePath);
+  await utimes(cookiePath, second, second);
+  logs.length = 0;
+  await store.ensureSessionForRequest();
+  assert.deepEqual(messages(), ["Cookie file changed, reloading", "Failed to read cookie file"]);
+  await rmdir(cookiePath);
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tjkl012\n");
+  await utimes(cookiePath, first, first);
+  await store.ensureSessionForRequest();
+  assert.equal(userHits, hits + 2, "the restored file loads and runs the warmup");
+  assert.equal(lastCookieHeader, "session=jkl012");
+
+  await unlink(cookiePath);
 });

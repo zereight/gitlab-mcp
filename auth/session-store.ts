@@ -158,8 +158,10 @@ async function reloadCookiesIfChanged(): Promise<void> {
           { oldMtime: lastCookieMtime, newMtime: mtime },
           lastCookieMtime === 0 ? "Loading cookie file" : "Cookie file changed, reloading"
         );
-        lastCookieMtime = mtime;
         const newJar = await createCookieJar();
+        // Record the mtime only once the file was read: after a failed read the next
+        // request reads it again instead of waiting for the file to change.
+        lastCookieMtime = newJar ? mtime : 0;
         cookieJar = newJar;
         fetch = buildSharedFetch(newJar ? fetchCookie(undiciFetch, newJar) : undiciFetch);
         initialSessionRequestMade = false;

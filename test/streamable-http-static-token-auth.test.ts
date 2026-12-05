@@ -177,6 +177,10 @@ describe("Streamable HTTP static server token auth", () => {
 
     const authenticated = await postMcp(port, "mcp_static_secret");
     assert.equal(authenticated.status, 200);
+
+    // Same string length, one more UTF-8 byte: refused, not a 500 from timingSafeEqual.
+    const multiByte = await postMcp(port, "mcp_static_secrét");
+    assert.equal(multiByte.status, 401);
   });
 
   test("allows startup with PAT when GITLAB_MCP_OAUTH is enabled", async () => {
