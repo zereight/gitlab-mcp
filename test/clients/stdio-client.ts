@@ -5,8 +5,17 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
-import type { ServerCapabilities } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, ServerCapabilities } from "@modelcontextprotocol/sdk/types.js";
 import { MCPClientInterface, MCPConnectionError, MCPToolCallError } from "./client.js";
+
+export interface StdioConnectOptions {
+  /**
+   * Called with every message the server sends, including the initialize
+   * response, before the SDK client handles it. Results keep the server's
+   * keys; the SDK's per-method result schemas have not stripped them yet.
+   */
+  onServerMessage?: (message: JSONRPCMessage) => void;
+}
 
 export class StdioTestClient implements MCPClientInterface {
   private client: Client;
@@ -19,7 +28,11 @@ export class StdioTestClient implements MCPClientInterface {
   /**
    * Connect to MCP server via stdio
    */
-  async connect(serverPath: string, env?: Record<string, string>): Promise<void> {
+  async connect(
+    serverPath: string,
+    env?: Record<string, string>,
+    options: StdioConnectOptions = {}
+  ): Promise<void> {
     if (this.transport) {
       throw new MCPConnectionError('Client is already connected');
     }
@@ -48,6 +61,11 @@ export class StdioTestClient implements MCPClientInterface {
         args,
         env: serverEnv
       });
+
+      // Client.connect() keeps a handler that is already set and calls it first.
+      if (options.onServerMessage) {
+        this.transport.onmessage = options.onServerMessage;
+      }
 
       await this.client.connect(this.transport);
     } catch (error) {
