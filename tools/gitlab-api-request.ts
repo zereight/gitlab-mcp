@@ -1,6 +1,7 @@
 import type { RequestInit as UndiciRequestInit } from "undici";
 import { z } from "zod";
 
+import { withRecoveryHint } from "../utils/error-hints.js";
 import {
   redactSensitiveGitLabFields,
   redactSensitiveGitLabText,
@@ -48,6 +49,12 @@ export const GitLabApiRequestSchema = z.object({
     .unknown()
     .optional()
     .describe("JSON request body for POST, PUT, PATCH, and DELETE. Rejected on GET."),
+  response_encoding: z
+    .enum(["text", "base64"])
+    .optional()
+    .describe(
+      'Response encoding. Defaults to text. Use \'base64\' only for GET requests with response masking disabled. In Base64 mode, a successful response returns `{"content":"<base64>","encoding":"base64"}` in a text block. This mode rejects bodies that parse as JSON or would be changed by credential redaction.'
+    ),
 });
 
 export type GitLabApiRequestArgs = z.infer<typeof GitLabApiRequestSchema>;
@@ -88,6 +95,7 @@ export interface ExecuteGitLabApiRequestInput {
   readonly apiBaseUrl: string;
   readonly permissionMode: string;
   readonly allowedProjectIds: readonly string[];
+  readonly responseMaskingEnabled?: boolean;
   readonly fetchImpl: ValidatedRedirectFetch;
   readonly unauthenticatedFetchImpl?: ValidatedRedirectFetch;
   /**
@@ -103,6 +111,7 @@ export interface GitLabApiRequestToolResult {
 }
 
 const REQUEST_TIMEOUT_MS = 45_000;
+const TEXT_RESPONSE_HINT = 'omit response_encoding or set it to "text".';
 
 export function assertGitLabApiRequestMethodAllowed(
   method: GitLabApiRequestMethod,
@@ -300,12 +309,7 @@ function formatHttpError(status: number, statusText: string, rawBody: string): s
   }
 }
 
-function formatSuccessBody(bytes: Buffer): string {
-  const utf8Body = bytes.toString("utf8");
-  let rawBody = utf8Body;
-  if (utf8Body.charCodeAt(0) === 0xfeff) {
-    rawBody = utf8Body.slice(utf8Body.charCodeAt(1) === 0xfeff ? 2 : 1);
-  }
+function formatSuccessBody(rawBody: string): string {
   const trimmed = rawBody.trim();
   if (trimmed.length === 0) {
     return "";
@@ -315,12 +319,31 @@ function formatSuccessBody(bytes: Buffer): string {
     redactSensitiveGitLabFields(parsed);
     return JSON.stringify(parsed, null, 2);
   } catch {
-    const redactedBody = redactSensitiveGitLabText(rawBody);
-    if (redactedBody !== rawBody || Buffer.from(utf8Body, "utf8").equals(bytes)) {
-      return redactedBody;
-    }
-    return JSON.stringify({ content: bytes.toString("base64"), encoding: "base64" });
+    return redactSensitiveGitLabText(rawBody);
   }
+}
+
+function parsesAsJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function formatBase64Body(bytes: Buffer): string {
+  const text = bytes.toString("utf8").replace(/^\uFEFF+/, "");
+  // Raw JSON bytes can contain credentials that the text formatter removes.
+  if (parsesAsJson(text) || redactSensitiveGitLabText(text) !== text) {
+    throw new GitLabApiRequestInputError(
+      withRecoveryHint(
+        "GitLab returned a successful response, but gitlab_api_request cannot return JSON or text requiring credential redaction as Base64.",
+        TEXT_RESPONSE_HINT
+      )
+    );
+  }
+  return JSON.stringify({ content: bytes.toString("base64"), encoding: "base64" });
 }
 
 export async function executeGitLabApiRequestAsync(
@@ -330,6 +353,20 @@ export async function executeGitLabApiRequestAsync(
   const method = args.method ?? "GET";
   assertGitLabApiRequestMethodAllowed(method, input.permissionMode);
   assertBodyAllowed(method, args.body);
+  const returnBase64 = args.response_encoding === "base64";
+  if (returnBase64 && method !== "GET") {
+    throw new GitLabApiRequestInputError(
+      'gitlab_api_request allows response_encoding="base64" only for GET requests.'
+    );
+  }
+  if (returnBase64 && input.responseMaskingEnabled) {
+    throw new GitLabApiRequestInputError(
+      withRecoveryHint(
+        'gitlab_api_request does not allow response_encoding="base64" when response masking is enabled.',
+        TEXT_RESPONSE_HINT
+      )
+    );
+  }
 
   let url: URL;
   let relative: string;
@@ -376,7 +413,9 @@ export async function executeGitLabApiRequestAsync(
       );
     }
 
-    const text = formatSuccessBody(Buffer.from(await response.arrayBuffer()));
+    const text = returnBase64
+      ? formatBase64Body(Buffer.from(await response.arrayBuffer()))
+      : formatSuccessBody(await response.text());
     return { content: [{ type: "text", text }] };
   } catch (error) {
     if (error instanceof UnsafeRedirectError) {

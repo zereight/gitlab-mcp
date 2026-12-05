@@ -216,7 +216,7 @@ describe("When the api toolset is listed", { timeout: 180_000 }, () => {
         const result = readToolText(
           await client.callTool({
             name: "gitlab_api_request",
-            arguments: { path: "/projects/5/avatar" },
+            arguments: { path: "/projects/5/avatar", response_encoding: "base64" },
           })
         );
         assert.equal(result.isError, false);
@@ -234,7 +234,11 @@ describe("When the api toolset is listed", { timeout: 180_000 }, () => {
         const text = "Привет, 世界";
         for (const [requestPath, body, expected] of [
           ["/projects/5/text", text, text],
-          ["/projects/5/json", `\uFEFF${JSON.stringify({ text })}`, JSON.stringify({ text }, null, 2)],
+          [
+            "/projects/5/json",
+            `\uFEFF${JSON.stringify({ text })}`,
+            JSON.stringify({ text }, null, 2),
+          ],
           ["/projects/5/empty", "", ""],
         ]) {
           mock.addMockHandler("get", requestPath, (_req, res) => {

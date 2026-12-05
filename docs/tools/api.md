@@ -30,3 +30,4 @@ DANGER: bypasses group and project restrictions, tool allowlists (GITLAB_TOOLS a
 | `path` | string | ✓ | Path relative to /api/v4, such as projects/1 or /projects/1/issues. Absolute URLs are rejected. |
 | `query` | object |  | Query string parameters. Arrays are repeated as separate keys. |
 | `body` | any |  | JSON request body for POST, PUT, PATCH, and DELETE. Rejected on GET. |
+| `response_encoding` | enum (`text` \| `base64`) |  | Response encoding. Defaults to text. Use 'base64' only for GET requests with response masking disabled. In Base64 mode, a successful response returns `{"content":"<base64>","encoding":"base64"}` in a text block. This mode rejects bodies that parse as JSON or would be changed by credential redaction. |
