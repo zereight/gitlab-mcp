@@ -5,11 +5,12 @@ export const GROUP_NOT_FOUND_HINT =
   "check group_id (numeric ID or URL-encoded path such as parent%2Fchild) and that the token can read the group.";
 
 // Shared with the lookups that already know a project was not found (see withRecoveryHint).
+// A namespace lookup that fails with "404 Group Not Found" (group:<path>, or a missing project
+// path that falls back to a group lookup) gets it too: that caller has no iid to check.
 export const PROJECT_NOT_FOUND_HINT =
   "check project_id (numeric ID or group%2Fproject) and that the token can read the project.";
 
-// The generic 404 hint. Namespace tools (project_id) get it for any 404, including a
-// group:<path> lookup that GitLab answers with "404 Group Not Found".
+// The generic 404 hint, for a 404 whose body does not name the missing resource.
 export const PROJECT_ID_NOT_FOUND_HINT =
   "check project_id (numeric ID or group%2Fproject) and the resource iid.";
 
