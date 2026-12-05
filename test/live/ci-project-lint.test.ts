@@ -5,7 +5,10 @@
  * The test asks the MCP server over stdio, in readonly mode with the allowlist set to the
  * test project, and checks that GitLab's verdict and expanded configuration come back.
  *
- * The test project needs a .gitlab-ci.yml on its default branch. Lint creates nothing, so
+ * The test project needs a self-contained .gitlab-ci.yml on its default branch: it must not
+ * include files from other projects. The server only expands includes from allowlisted
+ * projects, so such an include would make merged_yaml null, drop jobs, and add a scope_note,
+ * which this test would report as a failure. Lint creates nothing, so
  * there is nothing to clean up. Skips without a token or a project ID. The project comes
  * from TEST_PROJECT_ID, or from GITLAB_PROJECT_ID.
  */

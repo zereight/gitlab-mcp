@@ -150,44 +150,43 @@ async function scopeCiLintResultToAllowlist(
   return scopeCiLintResult(result, isProjectAllowed);
 }
 
-async function validateCiLint(
+// Both lint endpoints share project resolution, URL encoding, HTTP error handling, and scoping.
+// Only the request differs: POST with a body, or GET with the filter query parameters.
+async function requestProjectCiLint(
   projectId: string,
-  options: Omit<ValidateCiLintOptions, "project_id">
+  buildRequest: (url: URL) => { method?: string; body?: string }
 ): Promise<GitLabCiLintResult & { scope_note?: string }> {
   projectId = decodeURIComponent(projectId);
   const url = new URL(
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/ci/lint`
   );
+  const init = buildRequest(url);
 
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify(options),
-  });
+  const response = await fetch(url.toString(), { ...getFetchConfig(), ...init });
 
   await handleGitLabError(response);
   const data = await response.json();
   return scopeCiLintResultToAllowlist(GitLabCiLintResultSchema.parse(data));
 }
 
+async function validateCiLint(
+  projectId: string,
+  options: Omit<ValidateCiLintOptions, "project_id">
+): Promise<GitLabCiLintResult & { scope_note?: string }> {
+  return requestProjectCiLint(projectId, () => ({
+    method: "POST",
+    body: JSON.stringify(options),
+  }));
+}
+
 async function validateProjectCiLint(
   projectId: string,
   options: Omit<ValidateProjectCiLintOptions, "project_id">
 ): Promise<GitLabCiLintResult & { scope_note?: string }> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/ci/lint`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
+  return requestProjectCiLint(projectId, url => {
+    appendFilterParams(url.searchParams, options);
+    return {};
   });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return scopeCiLintResultToAllowlist(GitLabCiLintResultSchema.parse(data));
 }
 
 function ciCatalogProjectDenied(
