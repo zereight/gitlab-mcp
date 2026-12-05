@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 291 |
-| Invoked | 193 |
-| Coverage | 66.3% |
+| Invoked | 195 |
+| Coverage | 67.0% |
 
 ## By toolset
 
@@ -21,7 +21,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Branches & Commits](#branches) | 7 | 16 | 43.8% |
 | [Groups](#groups) | 1 | 1 | 100.0% |
 | [Merge Requests](#merge_requests) | 16 | 46 | 34.8% |
-| [Issues](#issues) | 14 | 27 | 51.9% |
+| [Issues](#issues) | 16 | 27 | 59.3% |
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
@@ -45,7 +45,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="projects"></a>
 
-- [x] [`get_project`](../tools/projects.md#get_project) — `test/allowed-project-access-denied.test.ts`, `test/dynamic-routing-tests.ts`, `test/live/api-url-comma-credentials.test.ts`, `test/multi-server-test.ts`, `test/project-response-redaction.test.ts`, `test/remote-auth-tests.ts`, `test/streamable-http-session-binding.test.ts`, `test/streamable-http-unauthenticated-discovery.test.ts`, `test/test-all-transport-server.ts`, `test/test-audit-log.ts`, `test/test-dynamic-project-scope.ts`, `test/test-geteffectiveprojectid.ts`
+- [x] [`get_project`](../tools/projects.md#get_project) — `test/allowed-project-access-denied.test.ts`, `test/credential-headers-cross-origin-redirect.test.ts`, `test/dynamic-routing-tests.ts`, `test/live/api-url-comma-credentials.test.ts`, `test/live/cookie-ip-domain-warning.test.ts`, `test/live/project-not-found-hint.test.ts`, `test/multi-server-test.ts`, `test/project-response-redaction.test.ts`, `test/remote-auth-tests.ts`, `test/streamable-http-session-binding.test.ts`, `test/streamable-http-unauthenticated-discovery.test.ts`, `test/test-all-transport-server.ts`, `test/test-audit-log.ts`, `test/test-dynamic-project-scope.ts`, `test/test-geteffectiveprojectid.ts`
 - [x] [`list_projects`](../tools/projects.md#list_projects) — `test/client-pool-test.ts`, `test/no-proxy-integration-test.ts`, `test/test-dynamic-project-scope.ts`
 - [x] [`update_project`](../tools/projects.md#update_project) — `test/project-response-redaction.test.ts`, `test/test-update-project.ts`
 - [x] [`list_project_members`](../tools/projects.md#list_project_members) — `test/test-list-project-members.ts`
@@ -72,7 +72,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 - [x] [`search_repositories`](../tools/repositories.md#search_repositories) — `test/test-dynamic-project-scope.ts`
 - [x] [`create_repository`](../tools/repositories.md#create_repository) — `test/test-create-repository.ts`, `test/test-geteffectiveprojectid.ts`
-- [x] [`get_file_contents`](../tools/repositories.md#get_file_contents) — `test/gitlab-api-tool-errors.test.ts`, `test/response-masking.test.ts`, `test/streamable-http-concurrent-session.test.ts`, `test/test-get-file-contents.ts`
+- [x] [`get_file_contents`](../tools/repositories.md#get_file_contents) — `test/gitlab-api-tool-errors.test.ts`, `test/live/get-file-contents-line-range.test.ts`, `test/response-masking.test.ts`, `test/streamable-http-concurrent-session.test.ts`, `test/test-get-file-contents.ts`
 - [x] [`push_files`](../tools/repositories.md#push_files) — `test/test-permission-mode.ts`
 - [ ] [`create_or_update_file`](../tools/repositories.md#create_or_update_file)
 - [x] [`update_file_patch`](../tools/repositories.md#update_file_patch) — `test/live/update-file-patch.test.ts`, `test/test-update-file-patch.ts`
@@ -174,11 +174,11 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`mark_all_todos_done`](../tools/issues.md#mark_all_todos_done) — `test/test-todos.ts`
 - [ ] [`create_issue_note`](../tools/issues.md#create_issue_note)
 - [ ] [`update_issue_note`](../tools/issues.md#update_issue_note)
-- [ ] [`list_issue_links`](../tools/issues.md#list_issue_links)
+- [x] [`list_issue_links`](../tools/issues.md#list_issue_links) — `test/live/list-issue-links-summary.test.ts`
 - [ ] [`list_issue_discussions`](../tools/issues.md#list_issue_discussions)
 - [x] [`list_issue_label_events`](../tools/issues.md#list_issue_label_events) — `test/test-issue-resource-events.ts`
 - [x] [`list_issue_state_events`](../tools/issues.md#list_issue_state_events) — `test/test-issue-resource-events.ts`
-- [ ] [`get_issue_link`](../tools/issues.md#get_issue_link)
+- [x] [`get_issue_link`](../tools/issues.md#get_issue_link) — `test/live/list-issue-links-summary.test.ts`
 - [x] [`create_issue_link`](../tools/issues.md#create_issue_link) — `test/allowed-project-target-scope.test.ts`
 - [ ] [`delete_issue_link`](../tools/issues.md#delete_issue_link)
 - [ ] [`create_note`](../tools/issues.md#create_note)
@@ -289,7 +289,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [ ] [`wait_for_pipeline`](../tools/pipelines.md#wait_for_pipeline)
 - [ ] [`wait_for_job`](../tools/pipelines.md#wait_for_job)
 - [x] [`list_job_artifacts`](../tools/pipelines.md#list_job_artifacts) — `test/api-url-credentials.test.ts`, `test/test-blank-filters.ts`, `test/test-job-artifacts.ts`
-- [x] [`download_job_artifacts`](../tools/pipelines.md#download_job_artifacts) — `test/oauth-download-url.test.ts`, `test/test-job-artifacts.ts`, `test/test-remote-downloads.ts`
+- [x] [`download_job_artifacts`](../tools/pipelines.md#download_job_artifacts) — `test/live/shared-fetch-artifact-redirect.test.ts`, `test/oauth-download-url.test.ts`, `test/test-job-artifacts.ts`, `test/test-remote-downloads.ts`
 - [x] [`get_job_artifact_file`](../tools/pipelines.md#get_job_artifact_file) — `test/api-url-credentials.test.ts`, `test/test-job-artifacts.ts`
 - [x] [`list_project_runners`](../tools/pipelines.md#list_project_runners) — `test/test-runners.ts`
 - [x] [`get_runner`](../tools/pipelines.md#get_runner) — `test/test-runners.ts`
@@ -363,10 +363,10 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 - [ ] [`get_users`](../tools/users.md#get_users)
 - [ ] [`get_user`](../tools/users.md#get_user)
-- [x] [`whoami`](../tools/users.md#whoami) — `test/test-health-check.ts`
+- [x] [`whoami`](../tools/users.md#whoami) — `test/live/shared-fetch-authenticated-call.test.ts`, `test/test-health-check.ts`
 - [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
 - [ ] [`get_project_events`](../tools/users.md#get_project_events)
-- [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
+- [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
 - [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
 
 ## Variables
@@ -434,11 +434,11 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="snippets"></a>
 
-- [x] [`list_snippets`](../tools/snippets.md#list_snippets) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`get_snippet`](../tools/snippets.md#get_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`create_snippet`](../tools/snippets.md#create_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`update_snippet`](../tools/snippets.md#update_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
-- [x] [`delete_snippet`](../tools/snippets.md#delete_snippet) — `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`list_snippets`](../tools/snippets.md#list_snippets) — `test/live/snippet-default-project-masking.test.ts`, `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`get_snippet`](../tools/snippets.md#get_snippet) — `test/live/snippet-default-project-masking.test.ts`, `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`create_snippet`](../tools/snippets.md#create_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`update_snippet`](../tools/snippets.md#update_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
+- [x] [`delete_snippet`](../tools/snippets.md#delete_snippet) — `test/snippet-default-project-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-snippets.ts`
 
 ## Raw API
 

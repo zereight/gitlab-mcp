@@ -17,12 +17,12 @@
     "url": "https://github.com/zereight/gitlab-mcp",
     "source": "github"
   },
-  "version": "3.0.0",
+  "version": "3.1.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@zereight/mcp-gitlab",
-      "version": "3.0.0",
+      "version": "3.1.2",
       "transport": {
         "type": "stdio"
       },
@@ -93,7 +93,7 @@
         },
         {
           "name": "GITLAB_PERMISSION_MODE",
-          "description": "Tool exposure. Allowed values are readonly, modify, and full. Unset uses full. readonly keeps read-only tools. modify blocks delete and teardown tools.",
+          "description": "Tool exposure. Allowed values are readonly, modify, and full. Unset uses full. readonly keeps read-only tools. modify blocks delete and teardown tools, except that the opt-in gitlab_api_request still allows POST, PUT, and PATCH.",
           "isRequired": false,
           "isSecret": false,
           "format": "string",
@@ -185,7 +185,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/zereight050/gitlab-mcp:3.0.0",
+      "identifier": "docker.io/zereight050/gitlab-mcp:3.1.2",
       "transport": {
         "type": "stdio"
       },
@@ -256,7 +256,7 @@
         },
         {
           "name": "GITLAB_PERMISSION_MODE",
-          "description": "Tool exposure. Allowed values are readonly, modify, and full. Unset uses full. readonly keeps read-only tools. modify blocks delete and teardown tools.",
+          "description": "Tool exposure. Allowed values are readonly, modify, and full. Unset uses full. readonly keeps read-only tools. modify blocks delete and teardown tools, except that the opt-in gitlab_api_request still allows POST, PUT, and PATCH.",
           "isRequired": false,
           "isSecret": false,
           "format": "string",

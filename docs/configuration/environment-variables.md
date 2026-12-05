@@ -9,6 +9,19 @@ Use an API URL, not the GitLab web root:
 
 ## Compact MCP results
 
+`GITLAB_MCP_COMPACT_RESULTS`, `GITLAB_MCP_COMPACT_TOOLS`, and
+[`GITLAB_MCP_LIST_SUMMARY_DEFAULT`](#gitlab_mcp_list_summary_default) are off by
+default, so existing clients keep full replies. To shrink MCP replies, the
+recommended opt-in pair is list summaries plus per-tool compaction for the large
+read tools:
+
+```bash
+export GITLAB_MCP_LIST_SUMMARY_DEFAULT=true
+export GITLAB_MCP_COMPACT_TOOLS=get_merge_request_diffs,get_file_contents,get_pipeline_job_output
+```
+
+CLI: `--list-summary-default=true --compact-tools=get_merge_request_diffs,get_file_contents,get_pipeline_job_output`
+
 ### `GITLAB_MCP_COMPACT_RESULTS`
 
 Optional. Set to `true` to replace oversized MCP tool replies with a JSON preview
@@ -25,15 +38,15 @@ compact mode and by `GITLAB_MCP_COMPACT_TOOLS`.
 
 ### `GITLAB_MCP_COMPACT_TOOLS`
 
-Optional. Comma-separated tool names whose oversized replies are compacted even
-when `GITLAB_MCP_COMPACT_RESULTS` is off. Replies at or under the character
-threshold stay intact. Unset means no extra tools are compacted, so existing
-clients keep full payloads.
+Optional, recommended opt-in. Comma-separated tool names whose oversized replies
+are compacted even when `GITLAB_MCP_COMPACT_RESULTS` is off. Replies at or under
+the character threshold stay intact. Unset means no extra tools are compacted, so
+existing clients keep full payloads.
 
 Example for the large read tools:
 
 ```bash
-GITLAB_MCP_COMPACT_TOOLS=get_merge_request_diffs,get_file_contents,get_pipeline_job_output
+export GITLAB_MCP_COMPACT_TOOLS=get_merge_request_diffs,get_file_contents,get_pipeline_job_output
 ```
 
 CLI: `--compact-tools`
@@ -60,12 +73,15 @@ is unchanged.
 
 ### `GITLAB_MCP_LIST_SUMMARY_DEFAULT`
 
-Optional. Set to `true` so `list_*` tools and `mr_discussions` treat an omitted
-`summary` argument as `true`. Use it on shared servers where you cannot teach
-every client to pass `summary: true`. A client that passes `summary: false`
-still gets the full GitLab JSON, and the `summary` description in `tools/list`
-says the server defaults to `true`. A `jmespath` filter runs on the summarized
-reply, so pass `summary: false` when it needs other fields.
+Optional, recommended opt-in. Set to `true` so `list_*` tools and
+`mr_discussions` treat an omitted `summary` argument as `true`. Use it on shared
+servers where you cannot teach every client to pass `summary: true`. A client
+that passes `summary: false` skips the summary and gets the unsummarized GitLab
+JSON, and the `summary` description in `tools/list` says the server defaults to
+`true`. If that tool is also listed in `GITLAB_MCP_COMPACT_TOOLS` or
+`GITLAB_MCP_COMPACT_RESULTS` is on, an oversized reply is still compacted to a
+preview. A `jmespath` filter runs on the summarized reply, so pass
+`summary: false` when it needs other fields.
 `list_webhook_events` keeps its own `summary` flag. Default `false` leaves list
 replies unchanged.
 
@@ -82,8 +98,7 @@ summary would drop the content they return or does not read their reply shape:
 `list_project_vulnerabilities`, `list_dependency_proxy_blobs`,
 `list_ci_catalog_resources`, `list_work_item_notes`,
 `list_custom_field_definitions`, and `list_work_item_statuses`. These also keep the full reply, because the summary
-would drop an id or type that other tools need: `list_issue_links`
-(`issue_link_id`, `link_type`), `list_pipeline_trigger_jobs`
+would drop an id or type that other tools need: `list_pipeline_trigger_jobs`
 (`downstream_pipeline.id`), `list_project_variables` and `list_group_variables`
 (`environment_scope`), `list_merge_request_changed_files` (`old_path` and the
 new/deleted/renamed flags), `list_work_items` (`type`), and `list_namespaces`
@@ -210,6 +225,16 @@ and Streamable HTTP modes, including stateless HTTP requests.
 Plain text outputs preserve their formatting. For JSON text responses, only
 string values are rewritten; numeric values and JSON formatting are preserved.
 
+`get_file_contents` with `offset` or `limit` masks the whole file once and
+then cuts the line range, so a range cannot split a secret that a rule would
+match, and the range is not masked again. A `jmespath` expression's output is
+masked, except that strings taken over unchanged from the masked result get only
+the field rules (such as an `aws_secret_access_key` field), not the text rules
+again. Its `offset`, `returned_lines`, and
+`total_lines` count lines of the masked text: a masked PEM private key block is
+one line, and a custom rule whose replacement adds or removes line breaks
+shifts later line numbers against the file in GitLab.
+
 This release does not inspect files returned through download URLs, local files,
 image or other binary content, or base64-encoded payloads. Treat those outputs
 as outside the masking boundary.
@@ -262,6 +287,14 @@ Set to `true` to enable local browser-based OAuth2 authentication.
 The token is acquired lazily on the first tool call (not at startup). If no
 stored token exists, the browser opens then; transient refresh failures fail
 that call instead of opening a browser.
+
+Requests to GitLab's OAuth endpoints (`/oauth/token`, `/oauth/revoke`,
+`/oauth/authorize_device`) carry the client secret, codes or refresh tokens in the
+body, so they do not follow redirects; this applies to the local flow, the device
+flow, and `GITLAB_MCP_OAUTH`. A redirect fails the request with an error that
+names the target host. Set `GITLAB_API_URL` to the address that serves `/oauth`
+directly, for example its `https://` URL rather than an `http://` URL that
+redirects to it.
 
 ### `GITLAB_OAUTH_CLIENT_ID`
 
@@ -692,22 +725,33 @@ beyond those already listed in `GITLAB_API_URL`; do not repeat `GITLAB_API_URL`
 hosts here. Examples: `gitlab.example.com,https://gitlab.company.com:8443/api/v4`.
 
 Hosts listed here (and in `GITLAB_API_URL`) are also trusted as redirect targets for
-downloads — release assets, job artifacts, job artifact files and uploaded attachments.
-Downloads follow upstream redirects only when the destination
-is one of these hosts, or when it resolves to a public address; redirects to loopback,
-private, link-local (for example `169.254.169.254`) or otherwise non-public addresses
-are refused, including when they are written as an equivalent IPv6 form such as
-`[::ffff:169.254.169.254]`. Self-hosted instances whose downloads redirect to another
+every GitLab request: REST calls, and downloads of release assets, job artifacts, job
+artifact files and uploaded attachments. Requests follow upstream redirects only when the
+destination is one of these hosts, or when it resolves to a public address; redirects to
+loopback, private, link-local (for example `169.254.169.254`) or otherwise non-public
+addresses are refused, including when they are written as an equivalent IPv6 form such as
+`[::ffff:169.254.169.254]`. Self-hosted instances whose requests or downloads redirect to another
 host on a private network must list that host here.
 
 Entries are matched exactly, including a non-default port: list `minio.internal:9000`
 to trust that host and port. Requests keep the GitLab credential headers
-(`Authorization`, `Private-Token`, `JOB-TOKEN`) only towards the host the request
-started on and towards these trusted hosts; any other redirect target, such as object
-storage, is fetched without them. Once they have been withheld they stay off every later
-hop, including a hop to a trusted host or back to the host the request started on: the
-caller reads that response as the downloaded file, so an authenticated request there
-would be one the redirect target chose.
+(`Authorization`, `Private-Token`, `JOB-TOKEN`) and the cookies from
+`GITLAB_AUTH_COOKIE_PATH` only towards the host the request started on and towards these
+trusted hosts; any other redirect target, such as object storage, is fetched without them.
+Once they have been withheld they stay off every later hop, including a hop to a trusted
+host or back to the host the request started on: the caller reads that response as the
+downloaded file, so an authenticated request there would be one the redirect target chose.
+
+A `307` or `308` redirect repeats the request with its method and body, and so does a
+`301` or `302` after a `PUT`, `PATCH` or `DELETE`. A body can hold values of its own, such
+as a CI/CD variable or a trigger token, so it is sent only where the credentials go: such
+a redirect towards a host that would get the request without them is refused. A `303`, and
+a `301` or `302` after a `POST`, is still followed as a `GET` without the body.
+
+If GitLab sits behind a single sign-on proxy whose sign-in page is on another host, a
+request that the proxy bounces to that page reaches it without the cookies, so the
+sign-in does not complete. Listing the sign-in host here keeps the cookies on that hop,
+and also sends it the GitLab credential headers, so list it only if you trust it with them.
 
 A redirect that would downgrade an HTTPS request to cleartext HTTP is refused outright,
 for every target including a trusted host. An instance that serves release assets from a
@@ -942,7 +986,8 @@ CLI: `--permission-mode`
 Behavior:
 
 - `readonly` exposes read-only tools and rejects writes in mixed tools.
-- `modify` blocks delete and teardown tools: it hides all `delete_*` tools plus
+- `modify` blocks delete and teardown tools (`gitlab_api_request` is the exception; see
+  below): it hides all `delete_*` tools plus
   `erase_pipeline_job`, `purge_dependency_proxy_cache`, and the destructive teardown verbs
   `cancel_pipeline`, `cancel_pipeline_job`, `stop_environment`, `stop_stale_environments`,
   `unprotect_branch`, and `unprotect_tag` from `tools/list`, rejects them when called directly, and rejects
@@ -952,7 +997,9 @@ Behavior:
   `purge`, `erase`) or a teardown verb (`revoke`, `cancel`, `stop`, `terminate`, `unprotect`,
   `disable`, `deactivate`, `drop`, `unschedule`)
 - `gitlab_api_request`, when the `api` toolset is explicitly enabled, stays listed in `readonly`
-  and `modify`. The handler allows only `GET` in `readonly` and rejects `DELETE` in `modify`
+  and `modify`. The handler allows only `GET` in `readonly` and rejects `DELETE` in `modify`,
+  so `POST`, `PUT`, and `PATCH` still run in `modify`, including teardown endpoints such as
+  pipeline cancel and environment stop
 - `download_attachment` and `download_job_artifacts` stay listed in `readonly`, but in stdio
   mode they never write to disk there: `download_attachment` returns images inline and rejects
   other files and any `local_path`, and `download_job_artifacts` is rejected

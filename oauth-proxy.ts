@@ -87,6 +87,7 @@ import type { StatelessKeyMaterial } from "./stateless/index.js";
 import { ConsentGate, DEFAULT_ALLOWED_REDIRECT_URIS, RedirectUriPolicy } from "./oauth-consent.js";
 import { createLogger } from "./utils/logger.js";
 import { redactUrlSecretsInText } from "./utils/redact-url.js";
+import { OAUTH_FORM_REDIRECT, oauthRedirectNote } from "./utils/oauth-form-redirect.js";
 
 const logger = createLogger("gitlab-mcp-oauth-proxy");
 
@@ -742,11 +743,14 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: params.toString(),
+          redirect: OAUTH_FORM_REDIRECT,
         });
 
         if (!response.ok) {
           const body = await response.text();
-          logger.error(`Token exchange failed (${response.status}): ${body}`);
+          logger.error(
+            `Token exchange failed (${response.status}): ${body}${oauthRedirectNote(response, `${this._gitlabBaseUrl}/oauth/token`)}`
+          );
           throw tokenEndpointError("Token exchange", response.status, body);
         }
 
@@ -882,6 +886,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: params.toString(),
+        redirect: OAUTH_FORM_REDIRECT,
       });
     } catch {
       // Fetch errors may contain request URLs or credentials. Do not expose them.
@@ -897,7 +902,10 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
         logger.error({ status: response.status }, "GitLab token refresh response unavailable");
         throw new ServerError(`Token refresh failed: ${response.status}`);
       }
-      logger.error({ status: response.status }, "GitLab token refresh rejected");
+      logger.error(
+        { status: response.status },
+        `GitLab token refresh rejected${oauthRedirectNote(response, `${this._gitlabBaseUrl}/oauth/token`)}`
+      );
       throw tokenEndpointError("Token refresh", response.status, body);
     }
 
@@ -1062,11 +1070,14 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: tokenParams.toString(),
+        redirect: OAUTH_FORM_REDIRECT,
       });
 
       if (!tokenResponse.ok) {
         const body = await tokenResponse.text();
-        logger.error(`Callback token exchange failed (${tokenResponse.status}): ${body}`);
+        logger.error(
+          `Callback token exchange failed (${tokenResponse.status}): ${body}${oauthRedirectNote(tokenResponse, `${this._gitlabBaseUrl}/oauth/token`)}`
+        );
         res.status(502).send("Token exchange with GitLab failed");
         return;
       }
@@ -1136,9 +1147,12 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: params.toString(),
+      redirect: OAUTH_FORM_REDIRECT,
     });
 
     if (!response.ok) {
+      const note = oauthRedirectNote(response, `${this._gitlabBaseUrl}/oauth/revoke`);
+      if (note) logger.error({ status: response.status }, `GitLab token revocation failed.${note}`);
       throw new ServerError(`Token revocation failed: ${response.status}`);
     }
 

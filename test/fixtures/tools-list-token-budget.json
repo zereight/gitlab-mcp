@@ -1,0 +1,98 @@
+{
+  "$comment": "Startup handshake budget for test/tools-list-budget.test.ts. Token counts use cl100k_base (gpt-tokenizer) on the compact JSON of each raw JSON-RPC result: initialize, tools/list, resources/list, resources/templates/list, prompts/list. instructions is part of initialize and is not added to total again. `npm run test:token-budget:update` rewrites `measured` only; edit `ceiling` by hand and give the reason in the PR.",
+  "tokenizer": "cl100k_base",
+  "profiles": {
+    "default": {
+      "measured": {
+        "date": "2026-12-04",
+        "toolCount": 40,
+        "toolsListBytes": 48809,
+        "tokens": {
+          "initialize": 340,
+          "instructions": 233,
+          "toolsList": 10588,
+          "resourcesList": 105,
+          "resourceTemplatesList": 5,
+          "promptsList": 171,
+          "total": 11209
+        }
+      },
+      "ceiling": {
+        "toolCountMin": 30,
+        "toolCountMax": 50,
+        "toolsListBytes": 54000,
+        "toolsListTokens": 11900,
+        "totalTokens": 12600
+      }
+    },
+    "slim": {
+      "measured": {
+        "date": "2026-12-04",
+        "toolCount": 39,
+        "toolsListBytes": 47801,
+        "tokens": {
+          "initialize": 340,
+          "instructions": 233,
+          "toolsList": 10371,
+          "resourcesList": 105,
+          "resourceTemplatesList": 5,
+          "promptsList": 171,
+          "total": 10992
+        }
+      },
+      "ceiling": {
+        "toolCountMin": 25,
+        "toolCountMax": 50,
+        "toolsListBytes": 53000,
+        "toolsListTokens": 11700,
+        "totalTokens": 12400
+      }
+    },
+    "readonly": {
+      "measured": {
+        "date": "2026-12-04",
+        "toolCount": 32,
+        "toolsListBytes": 34373,
+        "tokens": {
+          "initialize": 340,
+          "instructions": 233,
+          "toolsList": 7462,
+          "resourcesList": 105,
+          "resourceTemplatesList": 5,
+          "promptsList": 171,
+          "total": 8083
+        }
+      },
+      "ceiling": {
+        "toolCountMin": 20,
+        "toolCountMax": 45,
+        "toolsListBytes": 38500,
+        "toolsListTokens": 8400,
+        "totalTokens": 9100
+      }
+    },
+    "all": {
+      "measured": {
+        "date": "2026-12-04",
+        "toolCount": 289,
+        "toolsListBytes": 300952,
+        "tokens": {
+          "initialize": 340,
+          "instructions": 233,
+          "toolsList": 64883,
+          "resourcesList": 105,
+          "resourceTemplatesList": 5,
+          "promptsList": 171,
+          "total": 65504
+        }
+      },
+      "ceiling": {
+        "toolCountMin": 250,
+        "toolCountMax": 300,
+        "toolsListBytes": 320000,
+        "toolsListTokens": 72700,
+        "totalTokens": 73400
+      }
+    }
+  }
+}
