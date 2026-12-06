@@ -53,7 +53,7 @@ export const GitLabApiRequestSchema = z.object({
     .enum(["text", "base64"])
     .optional()
     .describe(
-      'Response encoding. Defaults to text. Use \'base64\' only for GET requests with response masking disabled. In Base64 mode, a successful response returns `{"content":"<base64>","encoding":"base64"}` in a text block. This mode rejects bodies that parse as JSON or would be changed by credential redaction.'
+      'Response encoding. Defaults to text. Use \'base64\' only for GET requests with response masking disabled. In Base64 mode, a successful response returns `{"content":"<base64>","encoding":"base64"}` in a text block. This mode rejects bodies that parse as JSON or would be changed by credential redaction. If `GITLAB_MCP_COMPACT_RESULTS` is enabled or `gitlab_api_request` is listed in `GITLAB_MCP_COMPACT_TOOLS`, oversized Base64 replies are compacted to a preview.'
     ),
 });
 
@@ -359,11 +359,11 @@ export async function executeGitLabApiRequestAsync(
       'gitlab_api_request allows response_encoding="base64" only for GET requests.'
     );
   }
-  if (returnBase64 && input.responseMaskingEnabled) {
+  if (returnBase64 && input.responseMaskingEnabled !== false) {
     throw new GitLabApiRequestInputError(
       withRecoveryHint(
-        'gitlab_api_request does not allow response_encoding="base64" when response masking is enabled.',
-        TEXT_RESPONSE_HINT
+        'gitlab_api_request allows response_encoding="base64" only when response masking is disabled.',
+        `for text responses, ${TEXT_RESPONSE_HINT} Use download_attachment for attachments or download_job_artifacts for job artifacts, if the tool is available.`
       )
     );
   }

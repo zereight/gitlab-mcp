@@ -1,8 +1,9 @@
 /**
  * Live E2E for gitlab_api_request. Downloads the test project's avatar over
- * REST and through MCP stdio, then compares the decoded bytes. Readonly and
- * creates nothing. Skips without a token or TEST_PROJECT_ID; the test project
- * must have an avatar.
+ * REST and through MCP stdio, then compares the decoded bytes. The test only
+ * downloads the avatar.
+ *
+ * Skips without a token or TEST_PROJECT_ID, or when the avatar endpoint returns 404.
  */
 
 import assert from "node:assert/strict";
@@ -38,6 +39,10 @@ test(
         headers: { Authorization: `Bearer ${GITLAB_TOKEN}` },
       })
     );
+    if (response.status === 404) {
+      t.skip("avatar not found; upload an avatar to the project selected by TEST_PROJECT_ID");
+      return;
+    }
     assert.ok(
       response.ok,
       `Could not read the avatar for TEST_PROJECT_ID (HTTP ${response.status}).`

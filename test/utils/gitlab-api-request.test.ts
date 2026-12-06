@@ -211,6 +211,25 @@ describe("When executing gitlab_api_request", () => {
     });
   });
 
+  describe("with base64 encoding and no response masking setting", () => {
+    it("should reject before fetch", async () => {
+      await assert.rejects(
+        () =>
+          executeGitLabApiRequestAsync({
+            args: { path: "projects/5/avatar", response_encoding: "base64" },
+            apiBaseUrl: API_BASE,
+            permissionMode: "full",
+            allowedProjectIds: [],
+            fetchConfig: () => ({ headers: {} }),
+            fetchImpl: async () => {
+              throw new Error("fetch should not run");
+            },
+          }),
+        /only when response masking is disabled/
+      );
+    });
+  });
+
   describe("with a project outside the allowlist", () => {
     it("should reject before fetch", async () => {
       await assert.rejects(
