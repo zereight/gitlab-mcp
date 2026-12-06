@@ -8926,7 +8926,8 @@ async function getCommitDiff(
       break;
     }
 
-    if (diffs.length < GITLAB_COMMIT_FILES_PER_PAGE) {
+    // Stop on an empty page even when GITLAB_COMMIT_FILES_PER_PAGE is NaN (e.g. CLI path).
+    if (diffs.length === 0 || diffs.length < GITLAB_COMMIT_FILES_PER_PAGE) {
       break;
     }
 
