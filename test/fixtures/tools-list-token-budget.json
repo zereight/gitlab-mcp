@@ -4,7 +4,7 @@
   "profiles": {
     "default": {
       "measured": {
-        "date": "2026-12-04",
+        "date": "2026-12-06",
         "toolCount": 40,
         "toolsListBytes": 48809,
         "tokens": {
@@ -27,7 +27,7 @@
     },
     "slim": {
       "measured": {
-        "date": "2026-12-04",
+        "date": "2026-12-06",
         "toolCount": 39,
         "toolsListBytes": 47801,
         "tokens": {
@@ -50,7 +50,7 @@
     },
     "readonly": {
       "measured": {
-        "date": "2026-12-04",
+        "date": "2026-12-06",
         "toolCount": 32,
         "toolsListBytes": 34373,
         "tokens": {
@@ -73,17 +73,17 @@
     },
     "all": {
       "measured": {
-        "date": "2026-12-04",
-        "toolCount": 289,
-        "toolsListBytes": 300952,
+        "date": "2026-12-06",
+        "toolCount": 291,
+        "toolsListBytes": 303566,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 64883,
+          "toolsList": 65561,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 65504
+          "total": 66182
         }
       },
       "ceiling": {
