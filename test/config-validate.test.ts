@@ -138,7 +138,7 @@ describe("validateConfiguration", () => {
   });
 
   it("rejects GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values that are not positive integers", () => {
-    for (const value of ["abc", "0", "-5", "20abc", "2.5", "0x10", "1e2", "9".repeat(309)]) {
+    for (const value of ["abc", "0", "-5", "20abc", "2.5", "0x10", "1e2", "9".repeat(309), "   "]) {
       process.env.GITLAB_COMMIT_FILES_PER_PAGE = value;
       process.env.GITLAB_POOL_MAX_SIZE = value;
       const out = runValidation();
@@ -154,11 +154,16 @@ describe("validateConfiguration", () => {
   });
 
   it("accepts valid GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values", () => {
-    process.env.GITLAB_COMMIT_FILES_PER_PAGE = "100";
-    process.env.GITLAB_POOL_MAX_SIZE = "1";
-    const out = runValidation();
-    assert.equal(out.exitCode, undefined);
-    assert.deepEqual(out.info, ["Configuration validation passed"]);
+    for (const [perPage, poolMaxSize] of [
+      ["100", "1"],
+      [" 20 ", " 20 "],
+    ]) {
+      process.env.GITLAB_COMMIT_FILES_PER_PAGE = perPage;
+      process.env.GITLAB_POOL_MAX_SIZE = poolMaxSize;
+      const out = runValidation();
+      assert.equal(out.exitCode, undefined, `perPage=${perPage} poolMaxSize=${poolMaxSize}`);
+      assert.deepEqual(out.info, ["Configuration validation passed"]);
+    }
   });
 
   it("warns, but does not fail, for a timeout below 60 seconds", () => {
