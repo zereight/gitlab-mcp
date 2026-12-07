@@ -633,7 +633,10 @@ describe("When the human CLI runs a tool", () => {
 
       assert.equal(startup.code, 2);
       assert.match(startup.stderr, AMBIGUOUS_COMMA_ERROR);
-      assert.equal(ISSUE_876_CREDENTIAL_PART.test(`${startup.stdout}\n${startup.stderr}`), false);
+      assert.deepEqual(
+        textsWithCredentialPart(`${startup.stdout}\n${startup.stderr}`, ISSUE_876_CREDENTIAL_PART),
+        []
+      );
     });
   });
 });
@@ -646,7 +649,10 @@ describe("When the human CLI runs doctor", () => {
 
       assert.equal(startup.code, 1);
       assert.match(startup.stdout, /fail {2}api_url: GITLAB_API_URL comma 1 of 1 may be inside/);
-      assert.equal(ISSUE_876_CREDENTIAL_PART.test(`${startup.stdout}\n${startup.stderr}`), false);
+      assert.deepEqual(
+        textsWithCredentialPart(`${startup.stdout}\n${startup.stderr}`, ISSUE_876_CREDENTIAL_PART),
+        []
+      );
     });
 
     it("should not probe GitLab", async () => {
@@ -656,7 +662,10 @@ describe("When the human CLI runs doctor", () => {
 
       assert.equal(startup.code, 1);
       assert.match(startup.stdout, /fail {2}gitlab_user: not probed: fix api_url first/);
-      assert.equal(ISSUE_876_CREDENTIAL_PART.test(`${startup.stdout}\n${startup.stderr}`), false);
+      assert.deepEqual(
+        textsWithCredentialPart(`${startup.stdout}\n${startup.stderr}`, ISSUE_876_CREDENTIAL_PART),
+        []
+      );
     });
   });
 });
