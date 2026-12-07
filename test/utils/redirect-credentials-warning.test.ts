@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -253,6 +254,20 @@ describe("credentials withheld on a redirect: warning", () => {
 
     assert.equal(calls.length, 2);
     assert.equal(calls[1].headers["private-token"], undefined);
+  });
+});
+
+describe("credentials withheld on a redirect: docs", () => {
+  test("the environment variable docs quote the current message", () => {
+    // docs/configuration/environment-variables.md shows the line users search their logs for.
+    const docs = fs.readFileSync(
+      path.join(REPO_ROOT, "docs/configuration/environment-variables.md"),
+      "utf8"
+    );
+    assert.ok(
+      docs.includes(withheldCredentialsWarning("sso.example.com")),
+      "update the quoted warning under 'Single sign-on redirects'"
+    );
   });
 });
 
