@@ -14,7 +14,8 @@
   context. A request with a valid authentication header whose
   `X-GitLab-Allowed-Project-Ids` names another scope that the allowlist
   accepts gets the project scope mismatch error. If that header is empty, or
-  names a project outside a non-empty `GITLAB_ALLOWED_PROJECT_IDS`,
+  names a project outside a non-empty `GITLAB_ALLOWED_PROJECT_IDS`, or if
+  `ENABLE_DYNAMIC_API_URL` is on and `X-GitLab-API-URL` is invalid,
   `parseAuthHeaders` returns null and the request counts as one without
   authentication headers: a POST to an existing stateful session continues with
   its stored scope, without the mismatch error. This guarantee does not apply in
