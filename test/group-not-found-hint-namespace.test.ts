@@ -102,6 +102,8 @@ describe(
 
       assert.match(text, /Group Not Found/, text);
       assert.match(text, /Next: check project_id/, text);
+      assert.match(text, /token can read the project/, text);
+      assert.doesNotMatch(text, /resource iid/, text);
       assert.doesNotMatch(text, /group_id/, text);
     });
 
@@ -115,6 +117,8 @@ describe(
       // The fallback group lookup produced the body; the hint still names project_id.
       assert.match(text, /Group Not Found/, text);
       assert.match(text, /Next: check project_id/, text);
+      assert.match(text, /token can read the project/, text);
+      assert.doesNotMatch(text, /resource iid/, text);
       assert.doesNotMatch(text, /group_id/, text);
     });
 

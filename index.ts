@@ -355,7 +355,6 @@ import {
 import {
   appendRecoveryHint,
   GROUP_NOT_FOUND_HINT,
-  PROJECT_ID_NOT_FOUND_HINT,
   PROJECT_NOT_FOUND_HINT,
   withRecoveryHint,
 } from "./utils/error-hints.js";
@@ -3523,7 +3522,9 @@ async function resolveProjectPath(projectId: string): Promise<string> {
 /**
  * Error handling for a /groups/ lookup made by resolveProjectOrGroupPath. GitLab answers a
  * missing group with "404 Group Not Found", which the body-based hint names as group_id. Only
- * group tools take group_id; namespace tools take project_id, so they get the project_id hint.
+ * group tools take group_id; namespace tools take project_id, so they get the project hint. A
+ * namespace lookup that reaches this point has no iid to check, so the project hint is the one
+ * that fits.
  */
 function handleGroupLookupError(
   response: UndiciResponse,
@@ -3531,7 +3532,7 @@ function handleGroupLookupError(
 ): Promise<void> {
   return callerArg === "group_id"
     ? handleGitLabError(response)
-    : handleGitLabErrorWithNotFoundHint(response, PROJECT_ID_NOT_FOUND_HINT);
+    : handleGitLabErrorWithNotFoundHint(response, PROJECT_NOT_FOUND_HINT);
 }
 
 /**
