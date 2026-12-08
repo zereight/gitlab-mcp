@@ -267,10 +267,11 @@ instances that do not accept Bearer PAT authentication. OAuth tokens still use
 `Authorization: Bearer`.
 
 > **Note:** With `GITLAB_IS_OLD=true`, ordinary API requests send the PAT in
-> `Private-Token` and follow redirects without the download path's credential
-> filtering. A cross-origin redirect from the configured GitLab server can
-> therefore expose the PAT. Prefer Bearer auth when your GitLab version
-> supports it.
+> `Private-Token`. Redirects follow the same rules as with Bearer auth: a cross-origin
+> redirect to a host that is neither a `GITLAB_API_URL` host nor listed in
+> [`GITLAB_ALLOWED_HOSTS`](#gitlab_allowed_hosts) goes without the `Private-Token`
+> header (see [Single sign-on redirects](#single-sign-on-redirects)). Prefer Bearer
+> auth when your GitLab version supports it.
 
 ### `GITLAB_JOB_TOKEN`
 
