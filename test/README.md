@@ -19,6 +19,8 @@ Commands are the `scripts` entries in `package.json`.
 | `npm run test:list-merge-requests` | `npm run build`, then `tsx test/test-list-merge-requests.ts` (mock GitLab, `node:test`). `test:mock` also runs this file.                                                                                                                                                                                         |
 | `npm run test:approvals`           | `npm run build`, then `tsx test/test-merge-request-approvals.ts`. Not part of `test:mock`. Needs `GITLAB_PERSONAL_ACCESS_TOKEN` or `GITLAB_TOKEN`, and `GITLAB_PROJECT_ID`. Optional: `MERGE_REQUEST_IID`, `GITLAB_API_URL` (default `https://gitlab.com/api/v4`).                                                |
 | `npm run test:tools-list:update`   | `npm run build`, then rewrites `test/fixtures/tools-list.golden.jsonl` from the server output. See [Golden `tools/list` fixture](#golden-toolslist-fixture).                                                                                                                                                      |
+| `npm run test:token-budget`        | `npm run build`, then `test/utils/token-budget.test.ts` and `test/tools-list-budget.test.ts`. `test:mock` also runs both. See [Startup handshake token budget](#startup-handshake-token-budget).                                                                                                                  |
+| `npm run test:token-budget:update` | `npm run build`, then rewrites the measured numbers in `test/fixtures/tools-list-token-budget.json`. It never changes a ceiling and refuses to run when `CI` or `GITHUB_ACTIONS` is set.                                                                                                                          |
 | `npm run test:consumer-smoke`      | `bash scripts/consumer-install-smoke.sh`. Packs the package, installs it in a temp app, and starts `zereight-mcp-gitlab` with a dummy token. Fails on module-load crashes. Does not compile; `build/` must already exist.                                                                                         |
 
 ### `test:mock` order
@@ -81,9 +83,13 @@ node --import tsx/esm --test --experimental-test-isolation=none --test-concurren
 
 Description edits do not change the fixture. A refactor that moves code without changing behavior should leave it unchanged. If a change is meant to alter `tools/list` (a new parameter, a permission-mode change, a dependency bump that changes the generated schema), run `npm run test:tools-list:update` and commit the fixture with the change.
 
-## Default `tools/list` budget
+## Startup handshake token budget
 
-`test/tools-list-budget.test.ts` (pass 3) starts `build/index.js` over stdio with the default configuration and fails when `JSON.stringify({ tools })` is over `DEFAULT_TOOLS_LIST_MAX_BYTES` (the ceiling is 54,000 bytes; the default list measured 48,173 bytes for 40 tools on 2026-11-20). Clients send this payload to the model in every session. The failure message lists the five largest tools. Raise the ceiling only for an intended change to the default tools, and give the reason in the PR.
+`test/tools-list-budget.test.ts` (pass 3) starts `build/index.js` over stdio for four profiles: default, `GITLAB_TOOL_PROFILE=slim`, `GITLAB_PERMISSION_MODE=readonly`, and `GITLAB_TOOLSETS=all`. It counts the compact JSON of each raw handshake result (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`) with the cl100k_base tokenizer from the `gpt-tokenizer` devDependency. Clients send this payload to the model in every session. The test fails when the handshake total or the `tools/list` tokens are over their ceiling, when the `tools/list` JSON is over its byte ceiling, or when the tool count leaves its band. Ceilings and the last measurement are in `test/fixtures/tools-list-token-budget.json`. The failure message lists the five largest tools.
+
+The test fails closed when the tokenizer cannot load or does not count `"hello world"` as 2 tokens. There is no bytes / 4 fallback. `test/utils/token-budget.test.ts` (pass 1) covers the helper in `test/utils/token-budget.ts`.
+
+Raise a ceiling only for an intended change, and give the reason in the PR. Run `npm run test:token-budget:update` to record the new measurement, then set the ceiling by hand about 10-13% above it. The test rejects a ceiling below the recorded measurement or more than 1.25x it.
 
 ## Mock GitLab server
 
