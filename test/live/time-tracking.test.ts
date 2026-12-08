@@ -111,12 +111,14 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
     return (await gitlabJson("GET", `${issueStatsPath()}/time_stats`)) as unknown as TimeStats;
   }
 
-  // After a failed spent-time restore a failure here is only logged, so the
-  // spent-time error is the one the teardown reports.
+  // After a failed stats read or spent-time restore, a failure here is only
+  // logged, so the earlier error is the one the teardown reports.
+  // `current` is undefined when the teardown could not read the time stats; then
+  // the restore is attempted anyway, since the target does not depend on the read.
   async function restoreIssueEstimate(
-    current: number,
+    current: number | undefined,
     target: number,
-    afterSpentFailure: boolean
+    afterEarlierFailure: boolean
   ): Promise<void> {
     if (current === target) return;
     try {
@@ -126,7 +128,7 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
             duration: durationFor(target),
           }));
     } catch (error) {
-      if (!afterSpentFailure) throw error;
+      if (!afterEarlierFailure) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       process.stderr.write(
         `could not restore the time estimate of issue ${issueIid} (${reason}); set it to ${durationFor(target)} by hand\n`
@@ -208,20 +210,22 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
       try {
         // Put the fixture issue's time stats back even when a test failed midway.
         if (original && !scratchIssuePath) {
-          const now = await readIssueStats();
-          // Either sign: a failed add followed by successful subtractions leaves a deficit.
-          const diff = now.total_time_spent - original.total_time_spent;
-          let spentFailed = true;
+          let now: TimeStats | undefined;
+          let earlierFailed = true;
           try {
+            now = await readIssueStats();
+            // Either sign: a failed add followed by successful subtractions leaves a deficit.
+            const diff = now.total_time_spent - original.total_time_spent;
             if (diff !== 0) {
               await gitlabJson("POST", `${issueStatsPath()}/add_spent_time`, {
                 duration: diff > 0 ? `-${durationFor(diff)}` : durationFor(-diff),
               });
             }
-            spentFailed = false;
+            earlierFailed = false;
           } finally {
-            // Runs even when the spent-time restore threw; that error is the one reported.
-            await restoreIssueEstimate(now.time_estimate, original.time_estimate, spentFailed);
+            // Runs even when the read or the spent-time restore threw; that earlier
+            // error is the one reported.
+            await restoreIssueEstimate(now?.time_estimate, original.time_estimate, earlierFailed);
           }
         }
       } finally {
