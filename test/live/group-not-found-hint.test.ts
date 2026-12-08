@@ -4,9 +4,10 @@
  * with a body that names the group ({"message":"404 Group Not Found"}). The error
  * should then point the caller at group_id, not at project_id, which the tool does
  * not take. A namespace tool (get_work_item with project_id "group:<path>") gets the
- * project_id hint for the same missing group. The test asks the MCP server over stdio,
- * in readonly mode, for group paths that cannot exist and checks the Next: line. It
- * creates nothing, so there is nothing to clean up.
+ * project hint (check project_id and that the token can read the project) for the same
+ * missing group, not the generic one that asks for the resource iid. The test asks the
+ * MCP server over stdio, in readonly mode, for group paths that cannot exist and checks
+ * the Next: line. It creates nothing, so there is nothing to clean up.
  *
  * Skips without a token. The project ID is not needed: the lookup is for a group.
  */
@@ -100,6 +101,8 @@ describe("live: group hint (group-not-found-hint)", { skip: SKIP_REASON }, () =>
     assert.match(text, /404/, text);
     assert.match(text, /Group Not Found/, text);
     assert.match(text, /Next: check project_id/, text);
+    assert.match(text, /token can read the project/, text);
+    assert.doesNotMatch(text, /resource iid/, text);
     assert.doesNotMatch(text, /group_id/, text);
   });
 });

@@ -203,7 +203,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="workitems"></a>
 
-- [x] [`get_work_item`](../tools/workitems.md#get_work_item) — `test/group-not-found-hint-namespace.test.ts`, `test/live/group-not-found-hint.test.ts`, `test/test-work-item-ce-widgets.ts`
+- [x] [`get_work_item`](../tools/workitems.md#get_work_item) — `test/group-not-found-hint-namespace.test.ts`, `test/live/group-not-found-hint.test.ts`, `test/live/namespace-fallback-hint.test.ts`, `test/test-work-item-ce-widgets.ts`
 - [x] [`list_work_items`](../tools/workitems.md#list_work_items) — `test/test-geteffectiveprojectid.ts`, `test/test-work-item-ce-widgets.ts`
 - [x] [`create_work_item`](../tools/workitems.md#create_work_item) — `test/test-geteffectiveprojectid.ts`
 - [x] [`update_work_item`](../tools/workitems.md#update_work_item) — `test/response-masking.test.ts`, `test/test-geteffectiveprojectid.ts`, `test/test-work-item-ce-widgets.ts`, `test/test-work-item-iteration.ts`
@@ -227,7 +227,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 <a id="ci"></a>
 
 - [x] [`validate_ci_lint`](../tools/ci.md#validate_ci_lint) — `test/live/ci-lint-include-scope.test.ts`, `test/test-ci-lint.ts`
-- [x] [`validate_project_ci_lint`](../tools/ci.md#validate_project_ci_lint) — `test/test-ci-lint.ts`
+- [x] [`validate_project_ci_lint`](../tools/ci.md#validate_project_ci_lint) — `test/live/ci-project-lint.test.ts`, `test/test-ci-lint.ts`
 - [x] [`list_ci_catalog_resources`](../tools/ci.md#list_ci_catalog_resources) — `test/test-ci-catalog-scope.ts`, `test/test-ci-catalog.ts`
 - [x] [`get_ci_catalog_resource`](../tools/ci.md#get_ci_catalog_resource) — `test/test-ci-catalog-scope.ts`, `test/test-ci-catalog.ts`
 
