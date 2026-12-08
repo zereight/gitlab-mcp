@@ -111,6 +111,29 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
     return (await gitlabJson("GET", `${issueStatsPath()}/time_stats`)) as unknown as TimeStats;
   }
 
+  // After a failed spent-time restore a failure here is only logged, so the
+  // spent-time error is the one the teardown reports.
+  async function restoreIssueEstimate(
+    current: number,
+    target: number,
+    afterSpentFailure: boolean
+  ): Promise<void> {
+    if (current === target) return;
+    try {
+      await (target === 0
+        ? gitlabJson("POST", `${issueStatsPath()}/reset_time_estimate`)
+        : gitlabJson("POST", `${issueStatsPath()}/time_estimate`, {
+            duration: durationFor(target),
+          }));
+    } catch (error) {
+      if (!afterSpentFailure) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `could not restore the time estimate of issue ${issueIid} (${reason}); set it to ${durationFor(target)} by hand\n`
+      );
+    }
+  }
+
   async function call(tool: string, args: Record<string, unknown>) {
     assert.ok(client, "MCP client should be connected");
     return callToolWithBackoff(client, tool, { project_id: TEST_PROJECT_ID, ...args });
@@ -188,17 +211,17 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
           const now = await readIssueStats();
           // Either sign: a failed add followed by successful subtractions leaves a deficit.
           const diff = now.total_time_spent - original.total_time_spent;
-          if (diff !== 0) {
-            await gitlabJson("POST", `${issueStatsPath()}/add_spent_time`, {
-              duration: diff > 0 ? `-${durationFor(diff)}` : durationFor(-diff),
-            });
-          }
-          if (now.time_estimate !== original.time_estimate) {
-            await (original.time_estimate === 0
-              ? gitlabJson("POST", `${issueStatsPath()}/reset_time_estimate`)
-              : gitlabJson("POST", `${issueStatsPath()}/time_estimate`, {
-                  duration: durationFor(original.time_estimate),
-                }));
+          let spentFailed = true;
+          try {
+            if (diff !== 0) {
+              await gitlabJson("POST", `${issueStatsPath()}/add_spent_time`, {
+                duration: diff > 0 ? `-${durationFor(diff)}` : durationFor(-diff),
+              });
+            }
+            spentFailed = false;
+          } finally {
+            // Runs even when the spent-time restore threw; that error is the one reported.
+            await restoreIssueEstimate(now.time_estimate, original.time_estimate, spentFailed);
           }
         }
       } finally {
