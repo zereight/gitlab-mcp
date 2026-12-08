@@ -61,7 +61,8 @@ async function postTimeTracking(
   body?: Record<string, string>
 ) {
   const { getFetch, handleGitLabError, getEffectiveProjectId } = requireDeps();
-  const effectiveProjectId = getEffectiveProjectId(projectId);
+  // Decode first, like create_note, so group%2Fproject matches an allowlisted group/project.
+  const effectiveProjectId = getEffectiveProjectId(decodeURIComponent(projectId));
   const url =
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}` +
     `/${noteableType}s/${encodeGitLabPathSegment(noteableIid)}/${endpoint}`;

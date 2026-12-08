@@ -25,6 +25,7 @@ import {
 
 const MOCK_TOKEN = "glpat-time-tracking-test-token";
 const TEST_PROJECT_ID = "123";
+const PROJECT_PATH = "my-group/my-project";
 const ENCODED_PROJECT_PATH = "my-group%2Fmy-project";
 const ISSUE_IID = "17";
 const MR_IID = "5";
@@ -384,7 +385,7 @@ describe("time tracking tools", () => {
 
     before(async () => {
       allowlistClient = await connect(
-        await launch({ GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID })
+        await launch({ GITLAB_ALLOWED_PROJECT_IDS: `${TEST_PROJECT_ID},${PROJECT_PATH}` })
       );
     });
 
@@ -396,6 +397,26 @@ describe("time tracking tools", () => {
         duration: "1h",
       });
       assert.notStrictEqual(result.isError, true, resultText(result));
+    });
+
+    // The allowlist holds group/project; the documented group%2Fproject form must match it.
+    test("allows a URL-encoded project path whose decoded form is listed", async () => {
+      const endpoints = { set_time_estimate: "time_estimate", add_spent_time: "add_spent_time" };
+      for (const name of TOOLS) {
+        requests.length = 0;
+        const result = await allowlistClient.callTool(name, {
+          project_id: ENCODED_PROJECT_PATH,
+          noteable_type: "issue",
+          noteable_iid: ISSUE_IID,
+          duration: "1h",
+        });
+        assert.notStrictEqual(result.isError, true, `${name}: ${resultText(result)}`);
+        assert.strictEqual(requests.length, 1, `${name} should call GitLab once`);
+        assert.strictEqual(
+          requests[0].path,
+          `/projects/${ENCODED_PROJECT_PATH}/issues/${ISSUE_IID}/${endpoints[name as keyof typeof endpoints]}`
+        );
+      }
     });
 
     test("denies another project before calling GitLab", async () => {
