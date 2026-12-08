@@ -144,8 +144,8 @@ describe("validateConfiguration", () => {
       const out = runValidation();
       assert.equal(out.exitCode, 1, `value ${value}`);
       assert.deepEqual(out.error.slice(1), [
-        `  - GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${value}`,
-        `  - GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${value}`,
+        `  - GITLAB_COMMIT_FILES_PER_PAGE must be a decimal integer from 1 to 100 (no sign, decimal point, or exponent), got: ${JSON.stringify(value)}`,
+        `  - GITLAB_POOL_MAX_SIZE must be a positive decimal integer (no sign, decimal point, or exponent), got: ${JSON.stringify(value)}`,
       ]);
     }
     process.env.GITLAB_COMMIT_FILES_PER_PAGE = "101";
