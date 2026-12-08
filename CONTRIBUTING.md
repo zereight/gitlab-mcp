@@ -153,6 +153,10 @@ TEST_PROJECT_ID=<sandbox project id> \
 Live tests touch a real GitLab instance — use a throwaway sandbox project,
 not anything you care about.
 
+Upload an avatar to the sandbox project selected by `TEST_PROJECT_ID` before
+running the live suite. The `gitlab_api_request` test compares the decoded
+Base64 response with the original avatar bytes from GitLab.
+
 ## Code style
 
 | Tool             | Command                | Purpose                      |

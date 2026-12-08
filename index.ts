@@ -10034,6 +10034,7 @@ async function handleToolCall(params: any, context: ToolCallContext) {
             apiBaseUrl: getEffectiveApiUrl(),
             permissionMode: GITLAB_PERMISSION_MODE,
             allowedProjectIds: getEffectiveAllowedProjectIds(),
+            responseMaskingEnabled: GITLAB_MASKING_ENABLED,
             fetchImpl: fetch,
             unauthenticatedFetchImpl: undiciFetch,
             isTrustedRedirectHost: isTrustedGitLabRedirectHost,

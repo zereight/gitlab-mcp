@@ -205,6 +205,179 @@ describe("When the api toolset is listed", { timeout: 180_000 }, () => {
     });
   });
 
+  describe("with base64 encoding", () => {
+    it("should preserve the original bytes as base64", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        mock.addMockHandler("get", "/projects/5/avatar", (_req, res) => {
+          res.end(png);
+        });
+
+        const result = readToolText(
+          await client.callTool({
+            name: "gitlab_api_request",
+            arguments: { path: "/projects/5/avatar", response_encoding: "base64" },
+          })
+        );
+        assert.equal(result.isError, false);
+        assert.deepEqual(JSON.parse(result.text), {
+          content: png.toString("base64"),
+          encoding: "base64",
+        });
+      });
+    });
+
+    it("should reject POST before sending a request", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const before = mock.getRequestCount();
+        const result = readToolText(
+          await client.callTool({
+            name: "gitlab_api_request",
+            arguments: {
+              method: "POST",
+              path: "projects/5/issues",
+              body: { title: "demo" },
+              response_encoding: "base64",
+            },
+          })
+        );
+        assert.equal(result.isError, true);
+        assert.match(result.text, /only for GET requests/);
+        assert.equal(mock.getRequestCount(), before);
+      });
+    });
+
+    it("should reject the call before contacting GitLab when masking is enabled", async () => {
+      await withClient(
+        { GITLAB_TOOLSETS: "api", GITLAB_MASKING_ENABLED: "true" },
+        async (client, _stderr, mock) => {
+          const before = mock.getRequestCount();
+          const result = readToolText(
+            await client.callTool({
+              name: "gitlab_api_request",
+              arguments: { path: "projects/5/avatar", response_encoding: "base64" },
+            })
+          );
+          assert.equal(result.isError, true);
+          assert.equal(
+            result.text,
+            'gitlab_api_request allows response_encoding="base64" only when response masking is disabled.\n' +
+              'Next: for text responses, omit response_encoding or set it to "text". Use download_attachment for attachments or download_job_artifacts for job artifacts, if the tool is available.'
+          );
+          assert.equal(mock.getRequestCount(), before);
+        }
+      );
+    });
+
+    it("should reject a JSON response", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        mock.addMockHandler("get", "/projects/5", (_req, res) => {
+          res.json({ id: 5, title: "demo" });
+        });
+        const result = readToolText(
+          await client.callTool({
+            name: "gitlab_api_request",
+            arguments: { path: "/projects/5", response_encoding: "base64" },
+          })
+        );
+        assert.equal(result.isError, true);
+        assert.match(result.text, /cannot return JSON or text requiring credential redaction/);
+      });
+    });
+
+    it("should reject a plain-text response containing a token", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const path = "/projects/5/repository/files/note/raw";
+        mock.addMockHandler("get", path, (_req, res) => {
+          res.end("token: plain-secret\nkeep");
+        });
+        const result = readToolText(
+          await client.callTool({
+            name: "gitlab_api_request",
+            arguments: { path, response_encoding: "base64" },
+          })
+        );
+        assert.equal(result.isError, true);
+        assert.match(result.text, /cannot return JSON or text requiring credential redaction/);
+      });
+    });
+  });
+
+  describe("with text responses", () => {
+    it("should preserve UTF-8 text and empty responses and format JSON with a leading BOM", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const text = "Привет, 世界";
+        for (const [requestPath, body, expected] of [
+          ["/projects/5/text", text, text],
+          [
+            "/projects/5/json",
+            `\uFEFF${JSON.stringify({ text })}`,
+            JSON.stringify({ text }, null, 2),
+          ],
+          ["/projects/5/empty", "", ""],
+        ]) {
+          mock.addMockHandler("get", requestPath, (_req, res) => {
+            res.end(body);
+          });
+          const result = readToolText(
+            await client.callTool({
+              name: "gitlab_api_request",
+              arguments: { path: requestPath },
+            })
+          );
+          assert.equal(result.isError, false);
+          assert.equal(result.text, expected);
+        }
+      });
+    });
+
+    it("should redact JSON credentials after two leading BOMs", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const path = "/projects/5/double-bom";
+        mock.addMockHandler("get", path, (_req, res) => {
+          res.end('\uFEFF\uFEFF{"to\\u006ben":"secret","name":"visible"}');
+        });
+        const result = readToolText(
+          await client.callTool({ name: "gitlab_api_request", arguments: { path } })
+        );
+        assert.equal(result.isError, false);
+        assert.equal(result.text, JSON.stringify({ name: "visible" }, null, 2));
+      });
+    });
+
+    it("should preserve credential redaction for invalid UTF-8", async () => {
+      await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
+        const cases = [
+          {
+            path: "/projects/5/json-token",
+            body: '{"token":"secret","name":"bad\xff"}',
+            expected: JSON.stringify({ name: "bad\uFFFD" }, null, 2),
+          },
+          {
+            path: "/projects/5/duplicate-key",
+            body: '{"data":{"token":"secret"},"data":"bad\xff"}',
+            expected: JSON.stringify({ data: "bad\uFFFD" }, null, 2),
+          },
+          {
+            path: "/projects/5/text-token",
+            body: "token: secret\nbad\xff",
+            expected: "token: [REDACTED]\nbad\uFFFD",
+          },
+        ];
+        for (const { path, body, expected } of cases) {
+          mock.addMockHandler("get", path, (_req, res) => {
+            res.end(Buffer.from(body, "latin1"));
+          });
+          const result = readToolText(
+            await client.callTool({ name: "gitlab_api_request", arguments: { path } })
+          );
+          assert.equal(result.isError, false);
+          assert.equal(result.text, expected);
+        }
+      });
+    });
+  });
+
   describe("with query parameters", () => {
     it("should encode them", async () => {
       await withClient({ GITLAB_TOOLSETS: "api" }, async (client, _stderr, mock) => {
