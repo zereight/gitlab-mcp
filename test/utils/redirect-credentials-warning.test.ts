@@ -158,7 +158,9 @@ describe("credentials withheld on a redirect: warning", () => {
   test("does not log a redirect to a non-public address, which is refused instead", async () => {
     const warnings = captureWarnings();
 
-    await assert.rejects(() => follow(["http://10.0.0.5/oauth2/start"]), UnsafeRedirectError);
+    // HTTPS, like the request it follows: an http:// target would be refused as a downgrade
+    // before the destination check runs, so it would not exercise the non-public guard.
+    await assert.rejects(() => follow(["https://10.0.0.5/oauth2/start"]), UnsafeRedirectError);
 
     assert.deepEqual(warnings, []);
   });

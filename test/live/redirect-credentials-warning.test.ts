@@ -8,7 +8,8 @@
  * calls download_job_artifacts twice in the same process, and checks:
  * - both downloads succeed (the warning does not change the redirect)
  * - stderr has exactly one warn line for the storage host, with the exact wording
- * - stderr holds neither the token nor the query of the signed storage URL
+ * - stderr holds neither the token nor the signed storage URL or its query; each download
+ *   is signed anew, so the query is matched by its parameter names, not the probe's values
  * - stdout carried only JSON-RPC (the client saw no parse error)
  *
  * The job comes from TEST_ARTIFACT_JOB_ID, or else the newest successful job in the test
@@ -89,6 +90,12 @@ interface ArchiveRedirect {
   readonly host: string;
   /** The signed query of the storage URL. Never printed; only checked to be absent. */
   readonly query: string;
+  /**
+   * The parameter names of that query (`X-Goog-Signature`, `Expires`, ...). GitLab signs
+   * every download anew, so the downloads under test get other values than this probe,
+   * but the same names.
+   */
+  readonly queryNames: readonly string[];
 }
 
 /**
@@ -105,7 +112,11 @@ async function archiveRedirect(jobId: string): Promise<ArchiveRedirect | undefin
   if (response.status < 300 || response.status >= 400 || !location) return undefined;
   const target = new URL(location, url);
   if (target.origin === new URL(url).origin) return undefined;
-  return { host: target.host, query: target.search.slice(1) };
+  return {
+    host: target.host,
+    query: target.search.slice(1),
+    queryNames: [...new Set(target.searchParams.keys())].filter(name => name !== ""),
+  };
 }
 
 // Only PATH and HOME come from the parent, so a developer's GITLAB_* settings (for example
@@ -253,6 +264,21 @@ describe("live: credentials withheld on redirect warning (#1150)", { skip: SKIP_
         "stderr has the signed storage query"
       );
     }
+    // The downloads were signed anew, so their query differs from the probe's: look for
+    // what every signed query shares instead, its parameter names and the storage URL.
+    // `?name=` / `&name=`, as in a URL, so a short name cannot match other log text.
+    for (const name of redirect.queryNames) {
+      assert.strictEqual(
+        run.stderr.includes(`?${name}=`) || run.stderr.includes(`&${name}=`),
+        false,
+        `stderr has the signed storage query parameter ${name}`
+      );
+    }
+    assert.strictEqual(
+      run.stderr.includes(`//${redirect.host}/`),
+      false,
+      "stderr has a storage URL"
+    );
 
     const warnings = jsonLogLines(run.stderr).filter(
       line => typeof line.msg === "string" && WITHHELD_WARNING.test(line.msg)
