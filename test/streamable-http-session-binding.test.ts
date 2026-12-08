@@ -775,6 +775,8 @@ describe("When two requests authenticate a REMOTE_AUTHORIZATION session at the s
           REMOTE_AUTHORIZATION: "true",
           GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY: "true",
           ENABLE_DYNAMIC_PROJECT_SCOPE: "true",
+          // No global project allowlist, so the session scope alone decides.
+          GITLAB_ALLOWED_PROJECT_IDS: "",
           GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
         },
       })
