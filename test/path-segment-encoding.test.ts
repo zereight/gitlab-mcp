@@ -20,6 +20,7 @@ const pathBuildingSources = [
   readSource("../tools/search.ts"),
   readSource("../tools/vulnerabilities.ts"),
   readSource("../tools/orbit.ts"),
+  readSource("../tools/ci.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -75,6 +76,7 @@ const serverSources = [
   ["tools/search.ts", "../tools/search.ts"],
   ["tools/vulnerabilities.ts", "../tools/vulnerabilities.ts"],
   ["tools/orbit.ts", "../tools/orbit.ts"],
+  ["tools/ci.ts", "../tools/ci.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
 ] as const;
