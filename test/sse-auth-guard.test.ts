@@ -116,5 +116,12 @@ describe("SSE remote auth guard", () => {
       { method: "POST", headers: { Authorization: "Bearer mcp_sse_secret" } }
     );
     assert.equal(authenticatedMessage.status, 400);
+
+    // Same string length, one more UTF-8 byte: refused, not a 500 from timingSafeEqual.
+    const multiByteMessage = await fetch(`http://${LOOPBACK}:${port}/messages?sessionId=missing`, {
+      method: "POST",
+      headers: { Authorization: "Bearer mcp_sse_secrét" },
+    });
+    assert.equal(multiByteMessage.status, 401);
   });
 });

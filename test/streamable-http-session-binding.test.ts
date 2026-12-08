@@ -710,6 +710,147 @@ describe("When the owner of a REMOTE_AUTHORIZATION session sends another credent
   });
 });
 
+const SCOPE_HEADER = "X-GitLab-Allowed-Project-Ids";
+
+/**
+ * GitLab holds the owner lookups of two tokens until both have arrived, answers the
+ * first right away and the second when the test calls release(). The two requests
+ * then validate their credentials at the same time, and the first one is stored first.
+ */
+function addHeldOwnerLookups(mockGitLab: MockGitLabServer): {
+  hold: (first: string, second: string) => void;
+  release: () => void;
+} {
+  let order: string[] = [];
+  const pending = new Map<string, () => void>();
+  let answerSecond = () => {};
+  mockGitLab.addMockHandler("get", "/user", (req, res) => {
+    const token = headerToken(req.headers);
+    const answer = () => {
+      res.json({ id: OWNERS[token], username: `user_${OWNERS[token]}`, state: "active" });
+    };
+    if (!order.includes(token)) {
+      answer();
+      return;
+    }
+    pending.set(token, answer);
+    const first = pending.get(order[0]);
+    const second = pending.get(order[1]);
+    if (!first || !second) return;
+    order = [];
+    pending.clear();
+    answerSecond = second;
+    first();
+  });
+  return {
+    hold: (first, second) => {
+      order = [first, second];
+    },
+    release: () => answerSecond(),
+  };
+}
+
+describe("When two requests authenticate a REMOTE_AUTHORIZATION session at the same time", () => {
+  let mockGitLab: MockGitLabServer;
+  const servers: ServerInstance[] = [];
+  let mcpUrl = "";
+  let lookups: ReturnType<typeof addHeldOwnerLookups>;
+
+  before(async () => {
+    mockGitLab = new MockGitLabServer({
+      port: await findMockServerPort(),
+      validTokens: Object.keys(OWNERS),
+    });
+    await mockGitLab.start();
+    lookups = addHeldOwnerLookups(mockGitLab);
+
+    const port = await findAvailablePort(3980);
+    servers.push(
+      await launchServer({
+        mode: TransportMode.STREAMABLE_HTTP,
+        port,
+        timeout: 10_000,
+        env: {
+          STREAMABLE_HTTP: "true",
+          REMOTE_AUTHORIZATION: "true",
+          GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY: "true",
+          ENABLE_DYNAMIC_PROJECT_SCOPE: "true",
+          // No global project allowlist, so the session scope alone decides.
+          GITLAB_ALLOWED_PROJECT_IDS: "",
+          GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
+        },
+      })
+    );
+    mcpUrl = `http://${HOST}:${port}/mcp`;
+  });
+
+  after(async () => {
+    cleanupServers(servers);
+    await mockGitLab?.stop();
+  });
+
+  describe("with the project scope header on the first request only", () => {
+    it("should keep the project scope of the first request", async () => {
+      // Given
+      const sid = await initSession(mcpUrl, {});
+      lookups.hold(PAT_A, PAT_A_ROTATED);
+      const scoped = listTools(mcpUrl, {
+        "Private-Token": PAT_A,
+        [SCOPE_HEADER]: "921",
+        "mcp-session-id": sid,
+      });
+      const unscoped = listTools(mcpUrl, { "Private-Token": PAT_A_ROTATED, "mcp-session-id": sid });
+      const scopedResult = await scoped;
+      assert.strictEqual(scopedResult.status, 200, scopedResult.text);
+      lookups.release();
+      const unscopedResult = await unscoped;
+      assert.strictEqual(unscopedResult.status, 200, unscopedResult.text);
+      const outside = watchProject(mockGitLab, "922");
+      const inside = watchProject(mockGitLab, "921");
+
+      // When
+      await getProject(mcpUrl, "922", { "mcp-session-id": sid });
+      await getProject(mcpUrl, "921", { "mcp-session-id": sid });
+
+      // Then
+      assert.deepStrictEqual(outside, []);
+      assert.deepStrictEqual(inside, [PAT_A_ROTATED]);
+    });
+  });
+
+  describe("with a different project scope header on each request", () => {
+    it("should refuse the second request and keep the first credential", async () => {
+      // Given
+      const sid = await initSession(mcpUrl, {});
+      lookups.hold(PAT_A, PAT_A_ROTATED);
+      const first = listTools(mcpUrl, {
+        "Private-Token": PAT_A,
+        [SCOPE_HEADER]: "931",
+        "mcp-session-id": sid,
+      });
+      const second = listTools(mcpUrl, {
+        "Private-Token": PAT_A_ROTATED,
+        [SCOPE_HEADER]: "932",
+        "mcp-session-id": sid,
+      });
+      const firstResult = await first;
+      assert.strictEqual(firstResult.status, 200, firstResult.text);
+
+      // When
+      lookups.release();
+      const secondResult = await second;
+
+      // Then
+      assert.strictEqual(secondResult.status, 401, secondResult.text);
+      assert.match(secondResult.text, /Project scope mismatch/);
+      const tokens = watchProject(mockGitLab, "931");
+      const own = await getProject(mcpUrl, "931", { "mcp-session-id": sid });
+      assert.strictEqual(own.status, 200, own.text);
+      assert.deepStrictEqual(tokens, [PAT_A]);
+    });
+  });
+});
+
 describe("SSE sessions", () => {
   let child: ReturnType<typeof spawn> | null = null;
 

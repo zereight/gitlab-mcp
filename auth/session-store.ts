@@ -138,13 +138,14 @@ export function configureSessionStore(next: SessionStoreDeps): void {
 
 // Cookie jar and fetch - reloaded when cookie file changes
 let cookieJar: CookieJar | null = null;
-let lastCookieMtime = 0;
+// null until a cookie file was read: a file whose mtime is 0 still differs from it.
+let lastCookieMtime: number | null = null;
 let cookieReloadLock: Promise<void> | null = null; // Mutex to prevent parallel reloads
 // Auth proxies may redirect and set cookies on the first request. We make a throwaway
 // request so subsequent requests have the correct cookies. Reset when cookies reload.
 let initialSessionRequestMade = false;
 
-// Cookie jar is loaded on first request via reloadCookiesIfChanged (lastCookieMtime=0 triggers load)
+// Cookie jar is loaded on first request via reloadCookiesIfChanged (lastCookieMtime=null triggers load)
 
 async function reloadCookiesIfChanged(): Promise<void> {
   if (!resolvedCookiePath) return;
@@ -156,10 +157,12 @@ async function reloadCookiesIfChanged(): Promise<void> {
       if (mtime !== lastCookieMtime) {
         logger.info(
           { oldMtime: lastCookieMtime, newMtime: mtime },
-          lastCookieMtime === 0 ? "Loading cookie file" : "Cookie file changed, reloading"
+          lastCookieMtime === null ? "Loading cookie file" : "Cookie file changed, reloading"
         );
-        lastCookieMtime = mtime;
         const newJar = await createCookieJar();
+        // Record the mtime only once the file was read: after a failed read the next
+        // request reads it again instead of waiting for the file to change.
+        lastCookieMtime = newJar ? mtime : null;
         cookieJar = newJar;
         fetch = buildSharedFetch(newJar ? fetchCookie(undiciFetch, newJar) : undiciFetch);
         initialSessionRequestMade = false;
@@ -170,7 +173,7 @@ async function reloadCookiesIfChanged(): Promise<void> {
         logger.info("Cookie file removed, clearing cached cookies");
         cookieJar = null;
         fetch = buildSharedFetch(undiciFetch);
-        lastCookieMtime = 0;
+        lastCookieMtime = null;
         initialSessionRequestMade = false;
       }
     }
