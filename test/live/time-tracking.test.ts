@@ -186,10 +186,11 @@ describe("live: time tracking tools (#1035)", { skip: SKIP_REASON }, () => {
         // Put the fixture issue's time stats back even when a test failed midway.
         if (original && !scratchIssuePath) {
           const now = await readIssueStats();
-          const extra = now.total_time_spent - original.total_time_spent;
-          if (extra > 0) {
+          // Either sign: a failed add followed by successful subtractions leaves a deficit.
+          const diff = now.total_time_spent - original.total_time_spent;
+          if (diff !== 0) {
             await gitlabJson("POST", `${issueStatsPath()}/add_spent_time`, {
-              duration: `-${durationFor(extra)}`,
+              duration: diff > 0 ? `-${durationFor(diff)}` : durationFor(-diff),
             });
           }
           if (now.time_estimate !== original.time_estimate) {
