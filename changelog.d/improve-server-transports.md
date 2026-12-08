@@ -1,8 +1,9 @@
 ### Fixed
 
 - With `GITLAB_AUTH_COOKIE_PATH`, a cookie file that exists but cannot be read
-  (for example without read permission) is read again on the next request.
-  Before, the server sent no cookies until the file changed again.
+  (for example without read permission) is read again on the next tool call,
+  even if the file's mtime is unchanged. `tools/list` does not retry that read.
+  Before, the retry was skipped until the file's mtime changed.
 
 ### Security
 
@@ -11,9 +12,13 @@
   no longer drop the `X-GitLab-Allowed-Project-Ids` scope that one of them
   bound. A request without the header keeps that scope only if the scope was
   bound before this request copied the stored session into its request
-  context. A request with a valid authentication header whose
-  `X-GitLab-Allowed-Project-Ids` names another scope that the allowlist
-  accepts gets the project scope mismatch error. If that header is empty, or
+  context. A POST with a valid authentication header from the session owner
+  whose `X-GitLab-Allowed-Project-Ids` names another scope that the allowlist
+  accepts gets the project scope mismatch error. This check applies only to
+  POST: `DELETE /mcp` from the session owner closes the session and returns
+  204 without comparing project scopes. It also applies only after the
+  credential passes the session-owner check: a credential for a different
+  GitLab user gets 404 before any scope comparison. If that header is empty, or
   names a project outside a non-empty `GITLAB_ALLOWED_PROJECT_IDS`, or if
   `ENABLE_DYNAMIC_API_URL` is on and `X-GitLab-API-URL` is invalid,
   `parseAuthHeaders` returns null and the request counts as one without
