@@ -1,9 +1,13 @@
 ### Fixed
 
-- With `GITLAB_AUTH_COOKIE_PATH`, a cookie file that exists but cannot be read
-  (for example without read permission) is read again on the next tool call,
-  even if the file's mtime is unchanged. `tools/list` does not retry that read.
-  Before, the retry was skipped until the file's mtime changed.
+- With `GITLAB_AUTH_COOKIE_PATH`, when a tool call tries to read the cookie
+  file and the read fails (for example the file exists but cannot be read),
+  the next tool call tries to read it again, even if the file's mtime is
+  unchanged, because the failed read resets the stored mtime. `tools/list`
+  does not retry that read. A cookie file that was loaded successfully is not
+  read again while its mtime is unchanged, even if it has since lost read
+  permission. Before, a failed read also recorded the mtime, so the retry was
+  skipped until the mtime changed.
 
 ### Security
 
