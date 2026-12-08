@@ -244,3 +244,33 @@ test("a cookie file that cannot be read is read again on the next request", asyn
 
   await unlink(cookiePath);
 });
+
+test("a cookie file whose mtime is the epoch loads on the first request", async () => {
+  // Start with no cookie file loaded, whatever the tests above left: with a jar loaded
+  // the missing file clears it, without one the store has not read a file yet.
+  await rm(cookiePath, { recursive: true, force: true });
+  await store.ensureSessionForRequest();
+  const hits = userHits;
+  const epoch = new Date(0);
+
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tepoch1\n");
+  await utimes(cookiePath, epoch, epoch);
+  logs.length = 0;
+  await store.ensureSessionForRequest();
+  assert.deepEqual(messages(), ["Loading cookie file"]);
+  assert.equal(userHits, hits + 1, "the file loads and runs the warmup");
+  assert.equal(lastCookieHeader, "session=epoch1", "the warmup sends the cookie from the file");
+  await store.ensureSessionForRequest();
+  assert.equal(userHits, hits + 1, "an unchanged epoch mtime does not reload");
+
+  // Removed, then written again with the epoch mtime: it loads again.
+  await unlink(cookiePath);
+  await store.ensureSessionForRequest();
+  await writeFile(cookiePath, "localhost\tFALSE\t/\tFALSE\t0\tsession\tepoch2\n");
+  await utimes(cookiePath, epoch, epoch);
+  await store.ensureSessionForRequest();
+  assert.equal(userHits, hits + 2, "the file written again loads and runs the warmup");
+  assert.equal(lastCookieHeader, "session=epoch2");
+
+  await unlink(cookiePath);
+});
