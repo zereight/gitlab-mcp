@@ -133,6 +133,13 @@ describe("When fixture arguments are generated from an input schema", () => {
     assert.equal(buildFixtureValue("page", { type: "number", exclusiveMinimum: 4 }), 5);
   });
 
+  it("should keep an integer fixture integral when an inclusive bound is fractional", () => {
+    assert.equal(buildFixtureValue("page", { type: "integer", minimum: 1.5, maximum: 3 }), 2);
+    assert.equal(buildFixtureValue("page", { type: "integer", minimum: -3, maximum: -1.5 }), -2);
+    assert.equal(buildFixtureValue("limit", { type: "integer", maximum: 0.5 }), 0);
+    assert.equal(buildFixtureValue("ratio", { type: "number", minimum: 1.5, maximum: 3 }), 1.5);
+  });
+
   it("should try required, then each optional property, then all optional properties", () => {
     const variants = buildFixtureVariants({
       type: "object",

@@ -91,19 +91,39 @@ function withinBounds(value: number, schema: FixtureSchema): boolean {
 
 function numberFixture(schema: FixtureSchema, integer: boolean): number {
   let value = 1;
+  // In integer mode, move inclusive bounds to the nearest integer inside them.
   if (schema.minimum !== undefined && value < schema.minimum) {
-    value = schema.minimum;
+    value = integer ? Math.ceil(schema.minimum) : schema.minimum;
   }
   if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) {
     value = Math.floor(schema.exclusiveMinimum) + 1;
   }
   if (schema.maximum !== undefined && value > schema.maximum) {
-    value = schema.maximum;
+    value = integer ? Math.floor(schema.maximum) : schema.maximum;
   }
   if (schema.exclusiveMaximum !== undefined && value >= schema.exclusiveMaximum) {
     value = Math.ceil(schema.exclusiveMaximum) - 1;
   }
-  if (integer || withinBounds(value, schema)) {
+  if (withinBounds(value, schema) && (!integer || Number.isInteger(value))) {
+    return value;
+  }
+  if (integer) {
+    // The bounds leave no usable integer after the steps above (for example an
+    // inclusive minimum of 0.2 and an exclusive maximum of 0.8 both round away
+    // from the interval). Clamp 1 into the integers the bounds allow, if any.
+    let low = -Infinity;
+    let high = Infinity;
+    if (schema.minimum !== undefined) low = Math.max(low, Math.ceil(schema.minimum));
+    if (schema.exclusiveMinimum !== undefined) {
+      low = Math.max(low, Math.floor(schema.exclusiveMinimum) + 1);
+    }
+    if (schema.maximum !== undefined) high = Math.min(high, Math.floor(schema.maximum));
+    if (schema.exclusiveMaximum !== undefined) {
+      high = Math.min(high, Math.ceil(schema.exclusiveMaximum) - 1);
+    }
+    if (low <= high) {
+      return Math.min(Math.max(1, low), high);
+    }
     return value;
   }
   // The integer steps can leave a fractional interval such as (0, 1): take its midpoint.
