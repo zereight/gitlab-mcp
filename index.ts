@@ -5580,6 +5580,15 @@ async function getMergeRequest(
 
   const data = await response.json();
 
+  if (!mergeRequestIid && branchName && Array.isArray(data) && data.length === 0) {
+    throw new ToolInputError(
+      withRecoveryHint(
+        "No merge request found for source_branch",
+        "check source_branch or use list_merge_requests to search for matching merge requests."
+      )
+    );
+  }
+
   // If response is an array (Comes from branchName search), return the first item if exist
   if (Array.isArray(data) && data.length > 0) {
     const mergeRequest = GitLabMergeRequestSchema.parse(data[0]);
