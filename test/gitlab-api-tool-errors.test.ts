@@ -9,6 +9,29 @@ import {
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const MASKED_IP = "10.20.30.40";
+const MERGE_REQUEST = {
+  id: 42,
+  iid: 7,
+  project_id: 123,
+  title: "Example merge request",
+  description: null,
+  state: "opened",
+  author: {
+    id: 1,
+    username: "example-user",
+    name: "Example User",
+    avatar_url: null,
+    web_url: "https://gitlab.example.com/example-user",
+  },
+  source_branch: "feature/example",
+  target_branch: "main",
+  web_url: "https://gitlab.example.com/example/project/-/merge_requests/7",
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  merged_at: null,
+  closed_at: null,
+  merge_commit_sha: null,
+};
 
 function createTransport(apiUrl: string): StdioClientTransport {
   const transport = new StdioClientTransport({
@@ -42,9 +65,27 @@ async function reserveClosedPort(): Promise<number> {
   return port;
 }
 
-async function startServer(t: TestContext) {
+async function startServer(t: TestContext, requests: string[] = []) {
   const api = http.createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
     res.setHeader("Content-Type", "application/json");
+
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api/v4/projects/123/merge_requests" && req.method === "GET") {
+      const matches = url.searchParams.get("source_branch") === MERGE_REQUEST.source_branch;
+      res.end(JSON.stringify(matches ? [MERGE_REQUEST] : []));
+      return;
+    }
+
+    if (url.pathname === "/api/v4/projects/123/merge_requests/7") {
+      res.end(JSON.stringify({ ...MERGE_REQUEST, diverged_commits_count: 2 }));
+      return;
+    }
+
+    if (url.pathname === "/api/v4/projects/123/merge_requests/8") {
+      res.end(JSON.stringify([]));
+      return;
+    }
 
     if (req.url === "/api/v4/namespaces/throttled") {
       res.statusCode = 429;
@@ -237,6 +278,96 @@ describe("GitLab API tool errors", () => {
     });
     assert.notEqual(recovery.isError, true);
     assert.deepEqual(JSON.parse(resultText(recovery)), { exists: true, suggests: [] });
+  });
+
+  test("returns an empty source-branch lookup as a recoverable tool error", async t => {
+    const requests: string[] = [];
+    const client = await startServer(t, requests);
+
+    const missing = await client.callTool({
+      name: "get_merge_request",
+      arguments: {
+        project_id: "123",
+        source_branch: "feature/missing",
+        jmespath: "[].{iid:iid,state:state}",
+      },
+    });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.structuredContent, undefined);
+    assert.equal(missing._meta, undefined);
+    const text = resultText(missing);
+    assert.match(text, /No merge request found for source_branch/);
+    assert.match(text, /Next: .*list_merge_requests/);
+    assert.equal(text.split("\nNext: ").length, 2);
+    assert.doesNotMatch(text, /expected object|received array|Unexpected GitLab response/i);
+    assert.deepEqual(requests, [
+      "GET /api/v4/projects/123/merge_requests?source_branch=feature%2Fmissing",
+    ]);
+
+    const recovery = await client.callTool({
+      name: "verify_namespace",
+      arguments: { path: "core" },
+    });
+    assert.notEqual(recovery.isError, true);
+    assert.deepEqual(JSON.parse(resultText(recovery)), { exists: true, suggests: [] });
+  });
+
+  test("keeps fetching a matching source-branch result by IID", async t => {
+    const requests: string[] = [];
+    const client = await startServer(t, requests);
+
+    const found = await client.callTool({
+      name: "get_merge_request",
+      arguments: { project_id: "123", source_branch: MERGE_REQUEST.source_branch },
+    });
+    assert.notEqual(found.isError, true);
+    const data = JSON.parse(resultText(found));
+    assert.equal(data.iid, "7");
+    assert.equal(data.source_branch, MERGE_REQUEST.source_branch);
+    assert.equal(data.diverged_commits_count, 2);
+    assert.deepEqual(requests, [
+      "GET /api/v4/projects/123/merge_requests?source_branch=feature%2Fexample",
+      "GET /api/v4/projects/123/merge_requests/7?include_diverged_commits_count=true",
+    ]);
+  });
+
+  test("keeps reading a merge request by IID when both identifiers are supplied", async t => {
+    const requests: string[] = [];
+    const client = await startServer(t, requests);
+
+    const found = await client.callTool({
+      name: "get_merge_request",
+      arguments: {
+        project_id: "123",
+        merge_request_iid: "7",
+        source_branch: "feature/missing",
+      },
+    });
+    assert.notEqual(found.isError, true);
+    assert.equal(JSON.parse(resultText(found)).iid, "7");
+    assert.deepEqual(requests, [
+      "GET /api/v4/projects/123/merge_requests/7?include_diverged_commits_count=true",
+    ]);
+  });
+
+  test("does not treat an empty detail response as a missing source branch", async t => {
+    const client = await startServer(t);
+
+    await assert.rejects(
+      client.callTool({
+        name: "get_merge_request",
+        arguments: {
+          project_id: "123",
+          merge_request_iid: "8",
+          source_branch: "feature/missing",
+        },
+      }),
+      (error: Error) => {
+        assert.match(error.message, /Unexpected GitLab response for get_merge_request/);
+        assert.doesNotMatch(error.message, /No merge request found for source_branch/);
+        return true;
+      }
+    );
   });
 
   test("returns argument validation failures as a tool error", async t => {
