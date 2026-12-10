@@ -189,6 +189,23 @@ describe("When a GitLab create call names a resource that already exists", () =>
     });
   });
 
+  describe("with a 409 merge request body that quotes an IID of 401 or 403", () => {
+    it("should add the duplicate hint, not the token or scope hint", () => {
+      for (const iid of ["!401", "!403"]) {
+        const message = `GitLab API error: 409 Conflict\n{"message":["Another open merge request already exists for this source branch: ${iid}"]}`;
+
+        assert.equal(recoveryHintFor(message), ALREADY_EXISTS_HINT, iid);
+      }
+    });
+
+    it("should keep the token hint for a genuine 401 that carries the same phrase", () => {
+      const message =
+        'GitLab API error: 401 Unauthorized\n{"message":"Another open merge request already exists"}';
+
+      assert.match(String(recoveryHintFor(message)), /GITLAB_PERSONAL_ACCESS_TOKEN/);
+    });
+  });
+
   describe("with a 409 conflict that is not a duplicate", () => {
     it("should leave the message unchanged", () => {
       const message =

@@ -39,6 +39,11 @@ export function recoveryHintFor(message: string): string | undefined {
       return "call discover_tools with the category, or add it to GITLAB_TOOLSETS.";
     }
   }
+  // Before the 401/403 checks: a duplicate body can quote an existing IID such as "!401", which
+  // would otherwise match \b401\b. The status prefix keeps genuine 401/403 responses out of here.
+  if (ALREADY_EXISTS_STATUS.test(message) && ALREADY_EXISTS_BODY.test(message)) {
+    return ALREADY_EXISTS_HINT;
+  }
   if (/\b401\b/.test(message) || /unauthorized/i.test(message)) {
     return "set GITLAB_PERSONAL_ACCESS_TOKEN (or run `zereight-mcp-gitlab auth`) and retry.";
   }
@@ -51,9 +56,6 @@ export function recoveryHintFor(message: string): string | undefined {
     /insufficient_scope/i.test(message)
   ) {
     return "check token scopes and GITLAB_PERMISSION_MODE; grant read_user or User:Read for whoami.";
-  }
-  if (ALREADY_EXISTS_STATUS.test(message) && ALREADY_EXISTS_BODY.test(message)) {
-    return ALREADY_EXISTS_HINT;
   }
   if (/\b404\b/.test(message) || /404 not found/i.test(message)) {
     // GitLab's body names the missing group ("404 Group Not Found"). Group tools take
