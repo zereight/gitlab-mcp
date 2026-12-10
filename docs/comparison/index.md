@@ -15,7 +15,7 @@ and GitLab's official MCP server.
 | **Multi-instance** | Planned ([design doc](../configuration/multi-instance-design.md)) | Supported in some variants |
 | **Agent Skill** | Built in (`skills/gitlab-mcp/`) | Not typical |
 
-### tools/list size (measured 2026-12-04) {: #toolslist-size-measured-2026-11-14 }
+### tools/list size (measured 2026-12-04) {: #toolslist-size-measured-2026-12-04 }
 
 A client sends the whole `tools/list` result to the model at session start. Measured over stdio on 2026-12-04 with no other exposure settings. Tokens are cl100k_base (`gpt-tokenizer`) counts of the compact JSON of each raw result. They are a relative size, not an exact model cost: clients reformat tool definitions, and each model family has its own tokenizer. The full handshake adds `initialize` (340 tokens, 233 of them `instructions`), `resources/list` (105), `resources/templates/list` (5) and `prompts/list` (171). `test/tools-list-budget.test.ts` fails when a profile passes its ceiling in `test/fixtures/tools-list-token-budget.json`; re-measure with `npm run test:token-budget:update`.
 
