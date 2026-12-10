@@ -801,6 +801,10 @@ GITLAB_ALLOWED_HOSTS=sso.example.com,idp.example.com:8443
   other port, as in `idp.example.com:8443`: `idp.example.com` alone does not match it.
 - A path in an entry is ignored for redirects, and the scheme only decides which port is
   the default. A redirect from `https` to `http` is refused for every host.
+- `gitlab_api_request` is stricter. It refuses a redirect whose path is outside the GitLab
+  API base path (for example `/login` after `/api/v4/projects`), even when the target host
+  is listed, with `Redirect target must remain under the GitLab API base path`. For a
+  sign-in flow that leaves the API base path, listing the host does not help that tool.
 
 !!! warning "Every listed host receives the credentials"
 

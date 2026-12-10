@@ -19,4 +19,6 @@
   job token, cookies and request body, so list only hosts you fully trust, and never
   object storage or CDN hosts. The docs also note that since v3.1.2 a redirect to an
   unlisted host goes without the credentials, which shows up as `401` behind single
-  sign-on ([#1150](https://github.com/zereight/gitlab-mcp/issues/1150))
+  sign-on. `gitlab_api_request` still refuses a redirect to a listed host whose path is
+  outside the GitLab API base path, so listing the host does not fix a sign-in flow that
+  leaves that path ([#1150](https://github.com/zereight/gitlab-mcp/issues/1150))
