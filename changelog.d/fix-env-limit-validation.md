@@ -15,10 +15,12 @@
 ### Changed
 
 - Upgrade note: a server whose `GITLAB_COMMIT_FILES_PER_PAGE` is not an integer
-  from `1` to `100`, or whose effective pool limit (`--pool-max-size` if set,
-  otherwise `GITLAB_POOL_MAX_SIZE`) is not a positive integer, used to start
-  and now exits with code 1 at startup. Set the value to a valid integer, or
-  remove it to use the default. For the pool
-  limit, remove both `--pool-max-size` and `GITLAB_POOL_MAX_SIZE`: the flag
-  takes precedence, so removing only the flag can expose an invalid
-  environment value and startup still fails.
+  from `1` to `100`, or whose effective pool limit (a nonempty
+  `--pool-max-size`, otherwise `GITLAB_POOL_MAX_SIZE`) is not a positive
+  integer, used to start and now exits with code 1 at startup. The startup
+  failure applies to nonempty invalid values: an empty
+  `GITLAB_COMMIT_FILES_PER_PAGE` is not validated and still uses the default.
+  Set the value to a valid integer, or remove it to use the default. For the
+  pool limit, remove both `--pool-max-size` and `GITLAB_POOL_MAX_SIZE`: a
+  nonempty flag takes precedence (an empty flag is ignored), so removing only
+  the flag can expose an invalid environment value and startup still fails.
