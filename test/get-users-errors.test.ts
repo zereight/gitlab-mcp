@@ -52,9 +52,12 @@ async function startServer(t: TestContext, requests: string[] = []) {
       res.end(JSON.stringify({ message: "403 Forbidden" }));
       return;
     }
-    if (username === "alice" || username === "bob") {
-      res.end(JSON.stringify([userRecord(username)]));
-      return;
+    // Like GitLab: the username lookup ignores case and returns the stored spelling.
+    for (const stored of ["alice", "bob"]) {
+      if (username?.toLowerCase() === stored) {
+        res.end(JSON.stringify([userRecord(stored)]));
+        return;
+      }
     }
     res.end("[]");
   });
@@ -123,6 +126,21 @@ describe("get_users", () => {
     assert.deepEqual(JSON.parse(resultText(result)), {
       alice: toolUser("alice"),
       nobody: null,
+    });
+  });
+
+  test("finds a user whose username differs from the request only in case", async t => {
+    const client = await startServer(t);
+
+    const result = await client.callTool({
+      name: "get_users",
+      arguments: { usernames: ["Alice", "BOB"] },
+    });
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(JSON.parse(resultText(result)), {
+      Alice: toolUser("alice"),
+      BOB: toolUser("bob"),
     });
   });
 

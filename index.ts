@@ -8644,8 +8644,12 @@ async function getUser(username: string): Promise<GitLabUser | null> {
 
   // GitLab returns an array of users that match the username
   if (Array.isArray(users) && users.length > 0) {
-    // Find exact match for username (case-sensitive)
-    const exactMatch = users.find(user => user.username === username);
+    // GitLab usernames are looked up case-insensitively ("Username search is
+    // case-insensitive" in the Users API docs) and returned in their stored spelling.
+    const wanted = username.toLowerCase();
+    const exactMatch = users.find(
+      user => typeof user?.username === "string" && user.username.toLowerCase() === wanted
+    );
     if (exactMatch) {
       return GitLabUserSchema.parse(exactMatch);
     }
