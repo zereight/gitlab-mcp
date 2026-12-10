@@ -117,7 +117,7 @@ export function validateConfiguration({
     const poolMaxSize = parseDecimalInt(poolMaxSizeStr);
     if (Number.isNaN(poolMaxSize) || poolMaxSize < 1) {
       errors.push(
-        `GITLAB_POOL_MAX_SIZE must be a positive decimal integer (no sign, decimal point, or exponent), got: ${JSON.stringify(poolMaxSizeStr)}`
+        `GITLAB_POOL_MAX_SIZE must be a positive decimal integer no greater than 9007199254740991 (no sign, decimal point, or exponent), got: ${JSON.stringify(poolMaxSizeStr)}`
       );
     }
   }
