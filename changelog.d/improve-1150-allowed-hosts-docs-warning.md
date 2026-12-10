@@ -8,8 +8,9 @@
   the redirect is handled is unchanged: it is still followed without the token and
   cookies, and a redirect that keeps the request body (a `307` or `308`, for example)
   is still refused rather than followed; the warning names the host in that case too.
-  A redirect to a private or other non-public address is rejected before this check
-  and is not logged.
+  For an untrusted host, a redirect to a private or other non-public address is
+  rejected before this check and is not logged; trusted hosts and same-origin hops
+  skip that address check.
   Behind single sign-on, where such a redirect usually ends in `401 Unauthorized`, the
   warning names the sign-in host to check ([#1150](https://github.com/zereight/gitlab-mcp/issues/1150))
 - The `GITLAB_ALLOWED_HOSTS` docs and READMEs now cover single sign-on proxies, OIDC
