@@ -100,7 +100,7 @@ toolsets or single tools with HTTP headers. Listing a tool does not grant access
 the user's project and namespace permissions.
 
 The default `@zereight/mcp-gitlab` list is the lean `core` toolset plus `discover_tools` and
-`help` (~40 tools). `GITLAB_TOOLSETS=all` loads almost every schema (~73k `tools/list` tokens);
+`help` (~40 tools). `GITLAB_TOOLSETS=all` loads almost every schema (~65k `tools/list` tokens);
 prefer `discover_tools` or a named toolset. Skill + CLI skips MCP schemas entirely.
 
 `@zereight/mcp-gitlab` calls GitLab as the token's user, so GitLab permissions apply too. In
