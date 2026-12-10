@@ -8627,56 +8627,48 @@ async function getRepositoryTree(
  * Get a single user from GitLab
  *
  * @param {string} username - The username to look up
- * @returns {Promise<GitLabUser | null>} The user data or null if not found
+ * @returns {Promise<GitLabUser | null>} The user data, or null when GitLab has no such user.
+ * HTTP and response-shape errors are thrown so the tool call reports them as errors.
  */
 async function getUser(username: string): Promise<GitLabUser | null> {
-  try {
-    const url = new URL(`${getEffectiveApiUrl()}/users`);
-    url.searchParams.append("username", username);
+  const url = new URL(`${getEffectiveApiUrl()}/users`);
+  url.searchParams.append("username", username);
 
-    const response = await fetch(url.toString(), {
-      ...getFetchConfig(),
-    });
+  const response = await fetch(url.toString(), {
+    ...getFetchConfig(),
+  });
 
-    await handleGitLabError(response);
+  await handleGitLabError(response);
 
-    const users = await response.json();
+  const users = await response.json();
 
-    // GitLab returns an array of users that match the username
-    if (Array.isArray(users) && users.length > 0) {
-      // Find exact match for username (case-sensitive)
-      const exactMatch = users.find(user => user.username === username);
-      if (exactMatch) {
-        return GitLabUserSchema.parse(exactMatch);
-      }
+  // GitLab returns an array of users that match the username
+  if (Array.isArray(users) && users.length > 0) {
+    // Find exact match for username (case-sensitive)
+    const exactMatch = users.find(user => user.username === username);
+    if (exactMatch) {
+      return GitLabUserSchema.parse(exactMatch);
     }
-
-    // No matching user found
-    return null;
-  } catch (error) {
-    logger.error({ err: error }, `Error fetching user by username '${username}'`);
-    return null;
   }
+
+  // No matching user found
+  return null;
 }
 
 /**
  * Get multiple users from GitLab
  *
  * @param {string[]} usernames - Array of usernames to look up
- * @returns {Promise<GitLabUsersResponse>} Object with usernames as keys and user objects or null as values
+ * @returns {Promise<GitLabUsersResponse>} Object with usernames as keys and user objects or null as values.
+ * A username GitLab does not know maps to null; a failed lookup (HTTP error, rate limit,
+ * unexpected response) throws so the tool call returns an error instead of a "not found".
  */
 async function getUsers(usernames: string[]): Promise<GitLabUsersResponse> {
   const users: Record<string, GitLabUser | null> = {};
 
   // Process usernames sequentially to avoid rate limiting
   for (const username of usernames) {
-    try {
-      const user = await getUser(username);
-      users[username] = user;
-    } catch (error) {
-      logger.error({ err: error }, `Error processing username '${username}'`);
-      users[username] = null;
-    }
+    users[username] = await getUser(username);
   }
 
   return GitLabUsersResponseSchema.parse(users);
