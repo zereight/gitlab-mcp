@@ -52,6 +52,14 @@ async function startServer(t: TestContext, requests: string[] = []) {
       res.end(JSON.stringify({ message: "403 Forbidden" }));
       return;
     }
+    if (username === "shape-object") {
+      res.end("{}");
+      return;
+    }
+    if (username === "shape-no-username") {
+      res.end(JSON.stringify([{ id: 7 }]));
+      return;
+    }
     // Like GitLab: the username lookup ignores case and returns the stored spelling.
     for (const stored of ["alice", "bob"]) {
       if (username?.toLowerCase() === stored) {
@@ -174,6 +182,21 @@ describe("get_users", () => {
     assert.deepEqual(result._meta, {
       "io.github.zereight.gitlab-mcp/http-error": { status: 429, retryAfter: "30" },
     });
+  });
+
+  test("rejects malformed lookup responses instead of returning null", async t => {
+    const client = await startServer(t);
+
+    for (const username of ["shape-object", "shape-no-username"]) {
+      await assert.rejects(
+        client.callTool({ name: "get_users", arguments: { usernames: [username] } }),
+        (error: Error) => {
+          assert.match(error.message, /Unexpected GitLab response for get_users/);
+          return true;
+        },
+        `${username} should fail`
+      );
+    }
   });
 
   test("fails the whole call when one of several lookups fails, and stays usable", async t => {

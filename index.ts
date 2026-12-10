@@ -8640,23 +8640,15 @@ async function getUser(username: string): Promise<GitLabUser | null> {
 
   await handleGitLabError(response);
 
-  const users = await response.json();
+  // GitLab returns an array of the users that match the username; an empty array means
+  // no such user. Any other shape is a failed lookup, not a missing user, so it throws.
+  const users = z.array(z.looseObject({ username: z.string() })).parse(await response.json());
 
-  // GitLab returns an array of users that match the username
-  if (Array.isArray(users) && users.length > 0) {
-    // GitLab usernames are looked up case-insensitively ("Username search is
-    // case-insensitive" in the Users API docs) and returned in their stored spelling.
-    const wanted = username.toLowerCase();
-    const exactMatch = users.find(
-      user => typeof user?.username === "string" && user.username.toLowerCase() === wanted
-    );
-    if (exactMatch) {
-      return GitLabUserSchema.parse(exactMatch);
-    }
-  }
-
-  // No matching user found
-  return null;
+  // GitLab usernames are looked up case-insensitively ("Username search is
+  // case-insensitive" in the Users API docs) and returned in their stored spelling.
+  const wanted = username.toLowerCase();
+  const exactMatch = users.find(user => user.username.toLowerCase() === wanted);
+  return exactMatch ? GitLabUserSchema.parse(exactMatch) : null;
 }
 
 /**
