@@ -12,7 +12,7 @@ from any MCP-compatible AI client.
 Start lean; call `discover_tools` to activate more for this session
 (session-only; with `OAUTH_STATELESS_MODE=true` persist `GITLAB_TOOLSETS`).
 Do not set `GITLAB_TOOLSETS=all`
-(~65k schema tokens). Skill + CLI skips MCP schemas:
+(~66k schema tokens). Skill + CLI skips MCP schemas:
 [CLI without MCP](getting-started/cli-without-mcp.md). Machine-readable index:
 [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt).
 

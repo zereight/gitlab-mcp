@@ -18,7 +18,7 @@ The default `core` toolset lists 38 tools. `discover_tools` and `help` are alway
 
 Call `discover_tools` with no arguments to list categories, then pass a category (`pipelines`, `wiki`, `merge_requests`, …) to activate it for the current session.
 
-Measured default `tools/list` size (2026-12-04): 40 tools, 48,809 bytes of JSON. `GITLAB_TOOLSETS=all`: 289 tools, 300,952 bytes.
+Measured default `tools/list` size (2026-12-06): 40 tools, 48,809 bytes of JSON. `GITLAB_TOOLSETS=all`: 291 tools, 303,566 bytes.
 
 ## Without → With
 

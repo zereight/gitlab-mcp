@@ -5,7 +5,7 @@ This page helps you pick the right **authentication method** and the right
 (38 `core` + `discover_tools` + `help`); call `discover_tools` to expand
 this session. With `OAUTH_STATELESS_MODE=true` persist a named
 `GITLAB_TOOLSETS` list instead. Do not set `GITLAB_TOOLSETS=all` — it loads
-~all schemas (~65k tokens) into
+~all schemas (~66k tokens) into
 `tools/list`. Skill + CLI is an equal path with no MCP registration and no MCP
 schema cost — see [CLI without MCP](cli-without-mcp.md).
 
@@ -61,7 +61,7 @@ Jump to the guide for your client:
 Wiki, milestones, and pipeline tools are opt-in to keep the tool list small
 for clients with strict tool limits. Prefer `discover_tools` for this session
 (session-only). With `OAUTH_STATELESS_MODE=true` persist a named list such as
-`GITLAB_TOOLSETS=core,wiki`. Do not set `GITLAB_TOOLSETS=all` (~65k schema tokens).
+`GITLAB_TOOLSETS=core,wiki`. Do not set `GITLAB_TOOLSETS=all` (~66k schema tokens).
 See [Environment Variables](../configuration/environment-variables.md).
 
 If you can't use environment variables (some clients have issues with them),

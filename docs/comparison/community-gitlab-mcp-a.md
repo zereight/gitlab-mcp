@@ -13,7 +13,7 @@ vendor or fork.
 |-----------|----------------------|---------------------------|
 | Tool count (listed) | 293 tools: 290 in toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 grouped tools |
 | Operations | 1 tool ≈ 1 API call | 1 tool × many `action` values |
-| Token control | Default ~40 tools; `discover_tools` / named `GITLAB_TOOLSETS` (avoid `all`, ~65k schema tokens) | Smaller default tool list |
+| Token control | Default ~40 tools; `discover_tools` / named `GITLAB_TOOLSETS` (avoid `all`, ~66k schema tokens) | Smaller default tool list |
 | Tool discovery | Explicit names (`get_merge_request`, `list_pipelines`, …) | Category + action (`browse_merge_requests`, …) |
 | MR code review | 2-step batched diff workflow | Often single browse tool per domain |
 | Multi-instance | [Design in progress](../configuration/multi-instance-design.md) | Often built-in (env/YAML) |

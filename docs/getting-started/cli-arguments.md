@@ -42,7 +42,7 @@ No global install? Pin `npx` to the previous stable release and keep the server 
 | `--token`              | `GITLAB_PERSONAL_ACCESS_TOKEN` | GitLab Personal Access Token.                       |
 | `--api-url`            | `GITLAB_API_URL`               | GitLab API URL (e.g., `https://gitlab.com/api/v4`). Write a comma inside a username or password as `%2C`; since v3.0.0 a comma that may be inside one stops startup. See [`GITLAB_API_URL`](../configuration/environment-variables.md#gitlab_api_url). |
 | `--permission-mode`    | `GITLAB_PERMISSION_MODE`       | `readonly`, `modify` (no delete or teardown tools; the opt-in `gitlab_api_request` still allows `POST`/`PUT`/`PATCH`), or `full`. |
-| `--toolsets`           | `GITLAB_TOOLSETS`              | Named toolsets. Unset uses lean `core`. Do not pass `all` unless you accept ~65k schema tokens. `all` does not enable `api`; use `--toolsets=api`. |
+| `--toolsets`           | `GITLAB_TOOLSETS`              | Named toolsets. Unset uses lean `core`. Do not pass `all` unless you accept ~66k schema tokens. `all` does not enable `api`; use `--toolsets=api`. |
 | `--tools=list_issues`  | `GITLAB_TOOLS`                 | Add individual tools on top of enabled toolsets.    |
 | `--disable-version-check=true` | `GITLAB_DISABLE_VERSION_CHECK` | Disable the startup new-version notice.     |
 | `--masking-enabled=true` | `GITLAB_MASKING_ENABLED` | Enable text-response masking. |
