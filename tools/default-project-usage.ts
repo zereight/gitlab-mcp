@@ -52,6 +52,12 @@ export const DEFAULT_PROJECT_USAGE_BY_TOOL: ReadonlyMap<string, DefaultProjectUs
   ["list_webhook_events", "never"],
   ["get_webhook_event", "never"],
 
+  // download_attachment: project_id became optional when group_id was added (exactly one
+  // is required). An empty project_id still resolves to the default project, as it did
+  // while project_id was required. With group_id, getManagedMaskingProjectIds() sees the
+  // alternative scope and never asks for the default.
+  ["download_attachment", "always"],
+
   // get_runner: with GITLAB_PROJECT_ID set and project_id absent, getRunner() calls
   // getEffectiveProjectId("") only for an availability assertion. The response is the
   // runner's own detail, not project data, so no project scope is implied.

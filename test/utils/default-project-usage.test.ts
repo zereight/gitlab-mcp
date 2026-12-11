@@ -32,6 +32,10 @@ function mainUsesDefaultProject(
   const getEffectiveAllowedProjectIds = env.getEffectiveAllowedProjectIds;
   return (
     inputSchema?.required?.includes("project_id") ||
+    // download_attachment required project_id on main, so the clause above returned true
+    // for it. #1161 made project_id optional (exactly one of project_id or group_id), and
+    // an empty project_id still resolves to the default project, so main's result stays.
+    toolName === "download_attachment" ||
     toolName === "get_file_contents" ||
     (toolName === "my_issues" &&
       (Boolean(GITLAB_PROJECT_ID) || getEffectiveAllowedProjectIds().length > 0)) ||
