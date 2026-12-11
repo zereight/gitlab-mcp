@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 291 |
-| Invoked | 195 |
-| Coverage | 67.0% |
+| Invoked | 196 |
+| Coverage | 67.4% |
 
 ## By toolset
 
@@ -30,7 +30,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Wiki](#wiki) | 10 | 10 | 100.0% |
 | [Releases](#releases) | 7 | 7 | 100.0% |
 | [Tags](#tags) | 9 | 9 | 100.0% |
-| [Users & Events](#users) | 4 | 7 | 57.1% |
+| [Users & Events](#users) | 5 | 7 | 71.4% |
 | [Variables](#variables) | 10 | 10 | 100.0% |
 | [Webhooks](#webhooks) | 3 | 6 | 50.0% |
 | [Search](#search) | 3 | 3 | 100.0% |
@@ -361,9 +361,9 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="users"></a>
 
-- [ ] [`get_users`](../tools/users.md#get_users)
+- [x] [`get_users`](../tools/users.md#get_users) — `test/get-users-errors.test.ts`, `test/live/get-users-lookup.test.ts`
 - [ ] [`get_user`](../tools/users.md#get_user)
-- [x] [`whoami`](../tools/users.md#whoami) — `test/live/shared-fetch-authenticated-call.test.ts`, `test/test-health-check.ts`
+- [x] [`whoami`](../tools/users.md#whoami) — `test/live/get-users-lookup.test.ts`, `test/live/shared-fetch-authenticated-call.test.ts`, `test/test-health-check.ts`
 - [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
 - [ ] [`get_project_events`](../tools/users.md#get_project_events)
 - [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
