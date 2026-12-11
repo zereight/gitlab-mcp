@@ -367,7 +367,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
 - [ ] [`get_project_events`](../tools/users.md#get_project_events)
 - [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
-- [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
+- [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/live/download-attachment-group-uploads.test.ts`, `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
 
 ## Variables
 
