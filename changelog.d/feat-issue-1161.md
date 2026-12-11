@@ -1,6 +1,6 @@
 ### Added
 
-- `download_attachment` takes an optional `group_id` (ID or URL-encoded path) instead of `project_id`, for files attached to an epic or another group-level work item. GitLab serves those only from `GET /groups/:id/uploads/:secret/:filename`, so the project endpoint answered 404 for every `project_id`. Exactly one of `project_id` or `group_id` is required. Inline images, `metadata_only`, `local_path`, readonly mode, and the Unicode filename fallback work the same for both. In remote mode a non-image group upload returns a `/downloads/group-attachment` URL. A 404 now suggests the other parameter. Closes #1161.
+- `download_attachment` takes an optional `group_id` (ID or URL-encoded path) instead of `project_id`, for files attached to an epic or another group-level work item. GitLab serves those only from `GET /groups/:id/uploads/:secret/:filename`, so the project endpoint answered 404 for every `project_id`. Exactly one of `project_id` or `group_id` is required. Inline images, `metadata_only`, `local_path`, readonly mode, and the Unicode filename fallback work the same for both. In remote mode a non-image group upload returns a `/downloads/group-attachment` URL. When the tool fetches the file itself (stdio, or an image returned inline in remote mode), a 404 now suggests the other parameter; a `/downloads/...` URL still answers a plain 404. Closes #1161.
 
 ### Changed
 

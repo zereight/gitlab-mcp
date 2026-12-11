@@ -18,10 +18,11 @@
  * The upload and the temporary download directories are deleted at the end.
  *
  * Skips without a token or TEST_GROUP_ID (a group the token can upload to, numeric ID
- * or full path). If GitLab refuses the upload with a 4xx (no permission, unknown
- * group), the tests that need it skip with the status and GitLab's message. Other
- * setup failures fail the run. The allowlist uses TEST_PROJECT_ID when set, else
- * project 1; the server never requests that project on these paths.
+ * or full path). If GitLab answers the upload with 403 (no access to the group) or 404
+ * (unknown group), the tests that need it skip with the status and GitLab's message.
+ * Any other setup failure, 401 and a 429 that outlasts the retries included, fails the
+ * run. The allowlist uses TEST_PROJECT_ID when set, else project 1; the server never
+ * requests that project on these paths.
  */
 
 import { describe, test, before, after } from "node:test";
@@ -50,6 +51,9 @@ const SKIP_REASON = !GITLAB_TOKEN
   : !TEST_GROUP_ID
     ? "no test group; set TEST_GROUP_ID to a group the token can upload to (numeric ID or full path)"
     : false;
+
+// An upload's secret and filename segment, at the end of the url and full_path GitLab returns.
+const UPLOAD_PATH = /\/uploads\/([^/?#]+)\/([^/?#]+)$/;
 
 const EXACTLY_ONE_SCOPE = /exactly one of project_id or group_id/;
 const STRICT_SCOPE_REFUSAL =
@@ -96,7 +100,10 @@ describe(
     const content = `gitlab-mcp e2e group upload ${stamp}\n`;
     let root: string | undefined;
     let upload: { secret: string; filename: string } | undefined;
-    // Set when GitLab refuses the upload with a 4xx; the tests that need it skip.
+    // What the after hook deletes: set as soon as the created upload can be located,
+    // before anything that can fail. The filename segment is kept as GitLab sent it.
+    let cleanup: { secret: string; filenameSegment: string } | undefined;
+    // Set when GitLab answers the upload with 403 or 404; the tests that need it skip.
     let uploadSkip: string | undefined;
 
     const gitlab = (method: string, apiPath: string, body?: FormData): Promise<Response> =>
@@ -172,7 +179,8 @@ describe(
         return gitlab("POST", `${groupPath}/uploads`, form);
       });
       const body = redact(await response.text());
-      if (response.status >= 400 && response.status < 500) {
+      // 403 and 404 mean TEST_GROUP_ID does not fit this token. Anything else fails.
+      if (response.status === 403 || response.status === 404) {
         uploadSkip = `POST /groups/${groupId}/uploads returned ${response.status}: ${body.slice(0, 300)}`;
         process.stderr.write(`${uploadSkip}\n`);
         return;
@@ -182,21 +190,42 @@ describe(
           `POST /groups/${groupId}/uploads failed: ${response.status} ${body.slice(0, 300)}`
         );
       }
-      const url = (JSON.parse(body) as { url?: string }).url ?? "";
-      const match = /\/uploads\/([0-9a-f]{32})\/([^/]+)$/.exec(url);
-      assert.ok(match, `unexpected upload url: ${url}`);
-      upload = { secret: match[1], filename: decodeURIComponent(match[2]) };
-      assert.strictEqual(upload.filename, uploadName, url);
+
+      // The upload exists from here on, so locate it for the after hook first.
+      let created: { url?: unknown; full_path?: unknown } = {};
+      try {
+        created = JSON.parse(body) as typeof created;
+      } catch {
+        // Reported below with the raw body.
+      }
+      const located = [created.url, created.full_path]
+        .map(value => (typeof value === "string" ? UPLOAD_PATH.exec(value) : null))
+        .find(match => match !== null);
+      if (!located) {
+        process.stderr.write(
+          `created a group upload in ${groupId} but could not read its url; delete it by hand: ${body.slice(0, 500)}\n`
+        );
+        assert.fail(`unexpected POST /groups/${groupId}/uploads response: ${body.slice(0, 300)}`);
+      }
+      const [, secret, filenameSegment] = located;
+      cleanup = { secret, filenameSegment };
+      let filename: string;
+      try {
+        filename = decodeURIComponent(filenameSegment);
+      } catch {
+        assert.fail(`could not decode the upload filename segment ${filenameSegment}`);
+      }
+      assert.strictEqual(filename, uploadName, `unexpected upload filename: ${filenameSegment}`);
+      upload = { secret, filename };
     });
 
     after(async () => {
       try {
-        if (upload) {
-          const { secret, filename } = upload;
+        if (cleanup) {
+          const { secret, filenameSegment } = cleanup;
           await deleteScratch(
-            () =>
-              gitlab("DELETE", `${groupPath}/uploads/${secret}/${encodeURIComponent(filename)}`),
-            `group upload ${filename}`,
+            () => gitlab("DELETE", `${groupPath}/uploads/${secret}/${filenameSegment}`),
+            `group upload ${filenameSegment}`,
             `delete it by hand from group ${groupId} (Settings > General > Uploads)`
           );
         }
