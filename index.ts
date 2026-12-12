@@ -375,6 +375,7 @@ import { configureVariableTools, handleVariableToolCall } from "./tools/variable
 import { configureWebhookTools, handleWebhookToolCall } from "./tools/webhooks.js";
 import { configureSnippetTools, handleSnippetToolCall } from "./tools/snippets.js";
 import { configureTodoTools, handleTodoToolCall } from "./tools/todos.js";
+import { configureEventTools, handleEventToolCall } from "./tools/events.js";
 import { configureTimeTrackingTools, handleTimeTrackingToolCall } from "./tools/time-tracking.js";
 import { configureOrbitTools, handleOrbitToolCall } from "./tools/orbit.js";
 import {
@@ -687,10 +688,6 @@ import {
   UpdateMergeRequestDiscussionNoteSchema,
   UpdateMergeRequestSchema,
   VerifyNamespaceSchema,
-  GitLabEventSchema,
-  ListEventsSchema,
-  GetProjectEventsSchema,
-  GitLabEvent,
   ExecuteGraphQLSchema,
   GetMergeRequestNotesSchema,
   GetMergeRequestNoteSchema,
@@ -1570,6 +1567,12 @@ configureSnippetTools({
 configureTodoTools({
   getFetch: () => fetch,
   handleGitLabError,
+  rejectIfStrictProjectScope,
+});
+configureEventTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
   rejectIfStrictProjectScope,
 });
 configureOrbitTools({
@@ -9792,55 +9795,6 @@ async function downloadAttachment(
 }
 
 /**
- * List all events for the currently authenticated user
- * @param {Object} options - Options for listing events
- * @returns {Promise<GitLabEvent[]>} List of events
- */
-async function listEvents(options: z.infer<typeof ListEventsSchema> = {}): Promise<GitLabEvent[]> {
-  const url = new URL(`${getEffectiveApiUrl()}/events`);
-
-  // Add all query parameters
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), { ...getFetchConfig() });
-
-  if (!response.ok) {
-    await handleGitLabError(response);
-  }
-
-  const data = await response.json();
-  return GitLabEventSchema.array().parse(data);
-}
-
-/**
- * List all visible events for a specified project
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {Object} options - Options for getting project events
- * @returns {Promise<GitLabEvent[]>} List of project events
- */
-async function getProjectEvents(
-  projectId: string,
-  options: Omit<z.infer<typeof GetProjectEventsSchema>, "project_id"> = {}
-): Promise<GitLabEvent[]> {
-  const effectiveProjectId = getEffectiveProjectId(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/events`
-  );
-
-  // Add all query parameters
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), { ...getFetchConfig() });
-
-  if (!response.ok) {
-    await handleGitLabError(response);
-  }
-
-  const data = await response.json();
-  return GitLabEventSchema.array().parse(data);
-}
-
-/**
  * Like handleGitLabError, but a 404 gets the given hint instead of the one picked from the body.
  * Other responses go through handleGitLabError unchanged.
  */
@@ -12885,23 +12839,9 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_events": {
-        rejectIfStrictProjectScope("list_events");
-        const args = ListEventsSchema.parse(params.arguments);
-        const events = await listEvents(args);
-        return {
-          content: [{ type: "text", text: JSON.stringify(events) }],
-        };
-      }
-
-      case "get_project_events": {
-        const args = GetProjectEventsSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const events = await getProjectEvents(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(events) }],
-        };
-      }
+      case "list_events":
+      case "get_project_events":
+        return await handleEventToolCall(params);
 
       case "list_releases":
       case "get_release":
