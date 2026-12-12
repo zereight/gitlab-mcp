@@ -85,8 +85,9 @@ describe("When fetchStatusBeforeDeadline runs", () => {
         }, Date.now() + 1000),
         (error: Error) => {
           assert.equal(error.message, POLL_TIMEOUT_MESSAGE);
-          // An abort of the request itself would leave the TimeoutError reason here.
-          assert.equal((error.cause as Error).name, "AbortError");
+          // Node 22 throws a new AbortError from the body read; Node 24 and later
+          // reject it with the signal's TimeoutError reason instead.
+          assert.ok(["AbortError", "TimeoutError"].includes((error.cause as Error).name));
           return true;
         }
       );
