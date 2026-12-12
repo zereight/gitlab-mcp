@@ -485,7 +485,7 @@ User lookup, the authenticated user (`whoami`), event streams, and markdown atta
 | [`list_events`](users.md#list_events) | List events for the authenticated user (before/after: YYYY-MM-DD). | 📖 |
 | [`get_project_events`](users.md#get_project_events) | List events for a project (before/after: YYYY-MM-DD). | 📖 |
 | [`upload_markdown`](users.md#upload_markdown) | Upload a file for use in markdown content. | ✏️ |
-| [`download_attachment`](users.md#download_attachment) | Download an uploaded file from a project (images returned as base64; other files, or images with local_path, are saved as new files under the download directory). Retrieve a project attachment. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites. | 📖✏️ |
+| [`download_attachment`](users.md#download_attachment) | Download an uploaded file from a project or group (images returned as base64; other files, or images with local_path, are saved as new files under the download directory). Retrieve a project or group attachment. For uploads in an epic or another group-level work item, pass `group_id` (the work item's namespace) instead of `project_id`. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites. | 📖✏️ |
 
 ### [Variables](variables.md)
 

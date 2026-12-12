@@ -21,6 +21,13 @@ export interface DownloadProxyDependencies {
   enableDynamicProjectScope: boolean;
   /** GITLAB_ALLOWED_PROJECT_IDS, which that header may only narrow. */
   defaultAllowedProjectIds: readonly string[];
+  /**
+   * ENABLE_STRICT_PROJECT_SCOPE: refuse group downloads while a project scope is in
+   * effect, as the group tools are refused. Defaults to false.
+   */
+  enableStrictProjectScope?: boolean;
+  /** GITLAB_PROJECT_ID: under strict scope it locks the server to one project. */
+  defaultProjectId?: string;
   getDispatcherForUrl: (apiUrl: string) => Dispatcher;
   fetch: typeof undiciFetch;
   logger: { error: (obj: unknown, message?: string) => void };
@@ -80,6 +87,33 @@ function resolveDownloadProjectId(
     );
   }
   return effectiveProjectId;
+}
+
+/**
+ * A group download (an epic's upload) names no project, so it cannot be checked against
+ * a project scope. Like the group tools, it is refused under ENABLE_STRICT_PROJECT_SCOPE
+ * while any project scope is in effect: GITLAB_PROJECT_ID, GITLAB_ALLOWED_PROJECT_IDS,
+ * the scope sealed into the download token, or the request's own header. Without strict
+ * scope it is allowed, as the tool that issued the URL was.
+ */
+function assertGroupDownloadAllowed(
+  deps: DownloadProxyDependencies,
+  sealedProjectIds: readonly string[],
+  requestProjectIds: readonly string[]
+): void {
+  if (!deps.enableStrictProjectScope) {
+    return;
+  }
+  if (
+    deps.defaultProjectId ||
+    deps.defaultAllowedProjectIds.length > 0 ||
+    sealedProjectIds.length > 0 ||
+    requestProjectIds.length > 0
+  ) {
+    throw new Error(
+      "Access denied: group downloads are not allowed while a project scope is in effect (ENABLE_STRICT_PROJECT_SCOPE)"
+    );
+  }
 }
 
 /**
@@ -234,6 +268,20 @@ export function registerDownloadProxy(app: Express, deps: DownloadProxyDependenc
           [gitlabUrl, ...retryUrls] = uploadFilenameForms(filename).map(uploadUrl);
           break;
         }
+        case "group-attachment": {
+          const { group_id, secret, filename } = req.query as Record<string, string>;
+          if (!group_id || !secret || !filename) {
+            res.status(400).json({ error: "group_id, secret, and filename are required" });
+            return;
+          }
+          assertGroupDownloadAllowed(deps, sealedProjectIds, requestScope.projectIds);
+          // The segment encoder decodes first, so group%2Fsubgroup is encoded once.
+          const groupSegment = deps.encodeGitLabPathSegment(group_id);
+          const uploadUrl = (name: string) =>
+            `${apiUrl}/groups/${groupSegment}/uploads/${deps.encodeGitLabPathSegment(secret)}/${deps.encodeGitLabPathSegment(name)}`;
+          [gitlabUrl, ...retryUrls] = uploadFilenameForms(filename).map(uploadUrl);
+          break;
+        }
         case "release-asset": {
           const { project_id, tag_name, direct_asset_path } = req.query as Record<string, string>;
           if (!project_id || !tag_name || !direct_asset_path) {
@@ -256,7 +304,7 @@ export function registerDownloadProxy(app: Express, deps: DownloadProxyDependenc
           return;
       }
     } catch (e) {
-      // getEffectiveProjectId throws on access-denied
+      // getEffectiveProjectId and assertGroupDownloadAllowed throw on access-denied
       const message = e instanceof Error ? e.message : "Invalid parameters";
       res.status(403).json({ error: message });
       return;

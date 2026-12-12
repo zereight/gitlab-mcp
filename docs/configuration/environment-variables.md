@@ -116,6 +116,13 @@ CLI: `--list-summary-default`
 mime type, and byte length without inline image bytes or a saved file. Default
 `false` keeps the existing download behavior.
 
+`download_attachment` takes exactly one of `project_id` or `group_id`. GitLab
+serves an upload only from the scope it was uploaded to: files attached to an
+epic or another group-level work item are group uploads, so pass `group_id` (the
+work item's namespace) for them. The server then calls
+`GET /groups/:id/uploads/:secret/:filename` (GitLab 17.4 or later), and in
+remote mode returns a `/downloads/group-attachment` URL for non-image files.
+
 ## Response masking
 
 ### `GITLAB_MASKING_ENABLED`
@@ -671,6 +678,9 @@ Notes:
   only return a `download_url` for a project in the scope. The scope is sealed
   into the URL's download token, so `/downloads/*` also refuses (`403`) any
   other project, although it runs outside the session.
+- `download_attachment` with `group_id` downloads a group upload, which belongs
+  to no project. Like the other group tools, it is limited by
+  `ENABLE_STRICT_PROJECT_SCOPE`, not by the project scope itself.
 - A `/downloads/*` request authenticated by `Private-Token`, `JOB-TOKEN`, or
   `Authorization` instead of a download token is held to its own
   `X-GitLab-Allowed-Project-Ids` header, validated as above (`401`), and refuses
@@ -716,8 +726,9 @@ While an allowlist is in effect, strict scope:
 - refuses instance-wide and group-wide tools that cannot be limited to allowed
   projects: `search_code`, `search_group_code`, `list_events`, the todo tools,
   `list_ci_catalog_resources`, `list_namespaces`, `get_namespace`,
-  `verify_namespace`, group webhooks, and the group merge request, member,
-  wiki, milestone, and iteration tools
+  `verify_namespace`, group webhooks, group uploads (`download_attachment`
+  with `group_id`, and `/downloads/group-attachment`), and the group merge
+  request, member, wiki, milestone, and iteration tools
 
 User lookups (`get_users`, `get_user`, `whoami`) and `health_check` stay
 available under strict scope. They return account metadata, not project data,

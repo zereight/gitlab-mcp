@@ -1004,7 +1004,7 @@ Register the skill directory in your AI client to get optimal tool usage guidanc
 209. `update_group_iteration_cadence` - Update an iteration cadence's title, description, schedule, or automation
 210. `delete_group_iteration_cadence` - Delete an iteration cadence
 211. `upload_markdown` - Upload a file for use in markdown content
-212. `download_attachment` - Download an uploaded file from a project (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)
+212. `download_attachment` - Download an uploaded file from a project or group (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)
 213. `health_check` - Check auth and versions. Always includes mcp_server_version. When authenticated, also GitLab version, revision, and enterprise from GET /api/v4/version. Version lookup failures omit those fields instead of failing
 214. `list_events` - List events for the authenticated user (before/after: YYYY-MM-DD)
 215. `get_project_events` - List events for a project (before/after: YYYY-MM-DD)

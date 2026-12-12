@@ -106,13 +106,14 @@ Upload a file for use in markdown content.
 
 *📖✏️ Reads and writes*
 
-Download an uploaded file from a project (images returned as base64; other files, or images with local_path, are saved as new files under the download directory). Retrieve a project attachment. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites.
+Download an uploaded file from a project or group (images returned as base64; other files, or images with local_path, are saved as new files under the download directory). Retrieve a project or group attachment. For uploads in an epic or another group-level work item, pass `group_id` (the work item's namespace) instead of `project_id`. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites.
 
 **Parameters**
 
 | Parameter | Type | Required | Description |
 |---|---|:-:|---|
-| `project_id` | string | ✓ | Project ID or URL-encoded path of the project |
+| `project_id` | string |  | Project ID or URL-encoded path of the project the upload belongs to. Provide either project_id or group_id, not both. |
+| `group_id` | string |  | Group ID or URL-encoded path, for an upload in an epic or another group-level work item (the work item's namespace). Provide either project_id or group_id, not both. |
 | `secret` | string | ✓ | The 32-character secret of the upload |
 | `filename` | string | ✓ | The filename of the upload, copied from its URL as is, percent-encoding included (e.g. `Capture_d_e%CC%81cran.png` from `/uploads/<secret>/Capture_d_e%CC%81cran.png`): retyping accented characters can change their bytes |
 | `local_path` | string |  | Subdirectory of the download directory to save the file in (optional, defaults to the download directory itself). Names starting with a dot are rejected |

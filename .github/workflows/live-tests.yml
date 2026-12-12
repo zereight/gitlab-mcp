@@ -38,4 +38,5 @@ jobs:
         PROJECT_ID: ${{ secrets.TEST_PROJECT_ID }}
         GITLAB_PROJECT_ID: ${{ secrets.TEST_PROJECT_ID }}
         TEST_PROJECT_ID: ${{ secrets.TEST_PROJECT_ID }}
+        TEST_GROUP_ID: ${{ secrets.TEST_GROUP_ID }}
 
