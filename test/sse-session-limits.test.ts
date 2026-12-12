@@ -5,6 +5,9 @@ import { afterEach, describe, it, test } from "node:test";
 import * as path from "node:path";
 import { findAvailablePort } from "./utils/server-launcher.js";
 
+// The servers here listen on every interface, so the port probe does too.
+const BIND_HOST = "0.0.0.0";
+
 const LOOPBACK = "127.0.0.1";
 const SSE_TOKEN = "mcp_sse_secret";
 const PARSE_ERROR_LEAK_PROBE = "approval_password_leak_probe_948";
@@ -20,7 +23,7 @@ function startSseServer(env: Record<string, string>, port: number) {
     env: {
       ...process.env,
       GITLAB_API_URL: "https://gitlab.example.com/api/v4",
-      HOST: "0.0.0.0",
+      HOST: BIND_HOST,
       PORT: String(port),
       SSE: "true",
       STREAMABLE_HTTP: "false",
@@ -204,7 +207,7 @@ afterEach(() => {
 
 describe("SSE session limits", { concurrency: 1 }, () => {
   test("accepts messages above the SDK's fallback 4 MiB limit", async () => {
-    const port = await findAvailablePort(4490);
+    const port = await findAvailablePort(4490, BIND_HOST);
     startSseServer({ MAX_REQUESTS_PER_MINUTE: UNTHROTTLED }, port);
     await waitForHealth(port);
 
@@ -219,7 +222,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("honors the configured request body limit for messages", async () => {
-    const port = await findAvailablePort(4495);
+    const port = await findAvailablePort(4495, BIND_HOST);
     startSseServer(
       {
         GITLAB_MCP_REQUEST_BODY_LIMIT: "20kb",
@@ -248,7 +251,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("rejects new SSE connections once MAX_SESSIONS is reached", async () => {
-    const port = await findAvailablePort(4500);
+    const port = await findAvailablePort(4500, BIND_HOST);
     startSseServer({ MAX_SESSIONS: "2", MAX_REQUESTS_PER_MINUTE: UNTHROTTLED }, port);
     await waitForHealth(port);
 
@@ -273,7 +276,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("frees the capacity slot when a client closes the stream", async () => {
-    const port = await findAvailablePort(4510);
+    const port = await findAvailablePort(4510, BIND_HOST);
     startSseServer({ MAX_SESSIONS: "2", MAX_REQUESTS_PER_MINUTE: UNTHROTTLED }, port);
     await waitForHealth(port);
 
@@ -301,7 +304,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("rate-limits SSE connection creation per client IP", async () => {
-    const port = await findAvailablePort(4520);
+    const port = await findAvailablePort(4520, BIND_HOST);
     startSseServer({ MAX_REQUESTS_PER_MINUTE: "2" }, port);
     await waitForHealth(port);
 
@@ -325,7 +328,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("closes SSE sessions that stay idle", async () => {
-    const port = await findAvailablePort(4530);
+    const port = await findAvailablePort(4530, BIND_HOST);
     startSseServer({ SESSION_TIMEOUT_SECONDS: "2" }, port);
     await waitForHealth(port);
 
@@ -345,7 +348,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("POST /messages keeps an SSE session alive past the idle timeout", async () => {
-    const port = await findAvailablePort(4540);
+    const port = await findAvailablePort(4540, BIND_HOST);
     startSseServer({ SESSION_TIMEOUT_SECONDS: "2" }, port);
     await waitForHealth(port);
 
@@ -394,7 +397,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("treats inherited object keys as unknown SSE sessions", async () => {
-    const port = await findAvailablePort(4560);
+    const port = await findAvailablePort(4560, BIND_HOST);
     startSseServer({}, port);
     await waitForHealth(port);
 
@@ -410,7 +413,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
   });
 
   test("reports degraded health while SSE capacity is exhausted", async () => {
-    const port = await findAvailablePort(4550);
+    const port = await findAvailablePort(4550, BIND_HOST);
     startSseServer({ MAX_SESSIONS: "1" }, port);
     await waitForHealth(port);
 
@@ -439,7 +442,7 @@ describe("SSE session limits", { concurrency: 1 }, () => {
 describe("When posting broken JSON to /messages", () => {
   describe("with a secret field in the raw body", () => {
     it("should return a JSON-RPC parse error without logging the body", async () => {
-      const port = await findAvailablePort(4560);
+      const port = await findAvailablePort(4560, BIND_HOST);
       const child = startSseServer(
         { MAX_REQUESTS_PER_MINUTE: UNTHROTTLED, LOG_FORMAT: "json" },
         port
