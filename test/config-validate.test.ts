@@ -138,14 +138,26 @@ describe("validateConfiguration", () => {
   });
 
   it("rejects GITLAB_COMMIT_FILES_PER_PAGE and GITLAB_POOL_MAX_SIZE values that are not positive integers", () => {
-    for (const value of ["abc", "0", "-5", "20abc", "2.5", "0x10", "1e2", "9".repeat(309), "   "]) {
+    for (const value of [
+      "abc",
+      "0",
+      "-5",
+      "+5",
+      "20abc",
+      "2.5",
+      "0x10",
+      "1e2",
+      "9".repeat(309),
+      "9007199254740992",
+      "   ",
+    ]) {
       process.env.GITLAB_COMMIT_FILES_PER_PAGE = value;
       process.env.GITLAB_POOL_MAX_SIZE = value;
       const out = runValidation();
       assert.equal(out.exitCode, 1, `value ${value}`);
       assert.deepEqual(out.error.slice(1), [
-        `  - GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${value}`,
-        `  - GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${value}`,
+        `  - GITLAB_COMMIT_FILES_PER_PAGE must be a decimal integer from 1 to 100 (no sign, decimal point, or exponent), got: ${JSON.stringify(value)}`,
+        `  - GITLAB_POOL_MAX_SIZE must be a positive decimal integer no greater than 9007199254740991 (no sign, decimal point, or exponent), got: ${JSON.stringify(value)}`,
       ]);
     }
     process.env.GITLAB_COMMIT_FILES_PER_PAGE = "101";
@@ -157,6 +169,7 @@ describe("validateConfiguration", () => {
     for (const [perPage, poolMaxSize] of [
       ["100", "1"],
       [" 20 ", " 20 "],
+      ["100", "9007199254740991"],
     ]) {
       process.env.GITLAB_COMMIT_FILES_PER_PAGE = perPage;
       process.env.GITLAB_POOL_MAX_SIZE = poolMaxSize;

@@ -929,6 +929,9 @@ default commit-diff page size. The request does not send `per_page`.
 
 Must be an integer from 1 to 100. Startup fails on any other value.
 
+If this value is greater than 20, `full_diff` stops after the first page: GitLab's
+default page size is 20, so a full first page is still smaller than the threshold.
+
 There is no CLI flag; the server reads this name from the environment directly.
 
 ### `GITLAB_PROJECT_ID`
