@@ -18,6 +18,7 @@ import {
   SearchProjectCodeSchema,
 } from "../schemas.js";
 import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 
 export interface SearchToolDeps {
@@ -57,6 +58,30 @@ function rejectIfStrictProjectScope(toolName: string): void {
 }
 
 /**
+ * GitLab reads the blob filters from the search string (`foo filename:*.ts`), not from
+ * separate `filename`, `path` or `extension` query parameters, which it ignores.
+ * A filter value ends at whitespace and has no quoting, so a value with a space is
+ * rejected: `path:my dir/*` would turn `dir/*` into a content term.
+ */
+function withBlobSearchFilters(params: {
+  search: string;
+  filename?: string;
+  path?: string;
+  extension?: string;
+}): string {
+  const filters = (["filename", "path", "extension"] as const).flatMap(name => {
+    const value = params[name]?.trim();
+    if (value && /\s/.test(value)) {
+      throw new ToolInputError(
+        `${name} must not contain whitespace: GitLab ends a ${name}: search filter at the first space`
+      );
+    }
+    return value ? [`${name}:${value}`] : [];
+  });
+  return [params.search, ...filters].join(" ");
+}
+
+/**
  * Search for code blobs using GitLab Search API
  * Supports global, project-level, and group-level search
  */
@@ -84,7 +109,7 @@ async function searchBlobs(params: {
 
   const url = new URL(basePath);
   url.searchParams.append("scope", "blobs");
-  url.searchParams.append("search", params.search);
+  url.searchParams.append("search", withBlobSearchFilters(params));
 
   if (params.ref) {
     url.searchParams.append("ref", params.ref);
@@ -94,16 +119,6 @@ async function searchBlobs(params: {
   }
   if (params.per_page) {
     url.searchParams.append("per_page", params.per_page.toString());
-  }
-
-  if (params.filename) {
-    url.searchParams.append("filename", params.filename);
-  }
-  if (params.path) {
-    url.searchParams.append("path", params.path);
-  }
-  if (params.extension) {
-    url.searchParams.append("extension", params.extension);
   }
 
   const response = await fetch(url.toString(), {
