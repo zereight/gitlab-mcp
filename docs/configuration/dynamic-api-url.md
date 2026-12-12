@@ -40,7 +40,8 @@ ENABLE_DYNAMIC_API_URL=true
 REMOTE_AUTHORIZATION=true
 STREAMABLE_HTTP=true
 
-# Additional trusted GitLab hosts (optional; GITLAB_API_URL hosts are always allowed)
+# Additional trusted GitLab hosts (optional; GITLAB_API_URL hosts are always allowed).
+# These hosts also receive the credentials on redirects; list only hosts you fully trust.
 GITLAB_ALLOWED_HOSTS=gitlab.example.com,gitlab.company.com:8443
 
 # Connection pool configuration (optional)
@@ -405,7 +406,7 @@ Specifies the GitLab API URL for the current request.
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `ENABLE_DYNAMIC_API_URL` | boolean | `false` | Enable dynamic API URL support |
-| `GITLAB_ALLOWED_HOSTS` | string | hosts from `GITLAB_API_URL` | Comma-separated additional allowed hosts for `X-GitLab-API-URL` |
+| `GITLAB_ALLOWED_HOSTS` | string | hosts from `GITLAB_API_URL` | Comma-separated additional allowed hosts for `X-GitLab-API-URL`. Also trusted as redirect targets: listed hosts receive the token, cookies and request body, so list only hosts you fully trust ([details](environment-variables.md#gitlab_allowed_hosts), [single sign-on](environment-variables.md#single-sign-on-redirects)) |
 | `GITLAB_POOL_MAX_SIZE` | number | `100` | Maximum number of GitLab instances in pool |
 | `GITLAB_POOL_IDLE_TIMEOUT` | number | `300000` | Idle timeout in milliseconds |
 | `GITLAB_POOL_CLEANUP_INTERVAL` | number | `60000` | Cleanup interval in milliseconds |

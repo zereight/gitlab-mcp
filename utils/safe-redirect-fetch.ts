@@ -6,6 +6,7 @@ import {
   type Dispatcher,
   type RequestInit as UndiciRequestInit,
 } from "undici";
+import { createLogger } from "./logger.js";
 import { redactUrlSecretsInText } from "./redact-url.js";
 
 /** Maximum number of redirect hops an outbound download request may follow. */
@@ -42,6 +43,85 @@ export class UnsafeRedirectError extends Error {
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Most hosts the "credentials withheld" warning is logged for. Each host is logged once per
+ * process; past this many, one more line says that further hosts are not logged, so a
+ * redirect target that answers with ever-new host names cannot grow the set or the log
+ * without bound.
+ */
+export const MAX_WITHHELD_CREDENTIALS_WARNING_HOSTS = 100;
+
+/** Where the "credentials withheld" warning goes. Only `warn` is used. */
+export interface RedirectWarningLogger {
+  warn(message: string): void;
+}
+
+// `URL.host` of every redirect target already warned about.
+const withheldCredentialsWarnedHosts = new Set<string>();
+let withheldCredentialsWarningsCapped = false;
+// index.ts hands over its logger at startup; anything else (the `auth` command, tests that
+// do not set one) gets a logger of its own on the first warning. Both write to stderr only.
+let redirectWarningLogger: RedirectWarningLogger | undefined;
+
+/** Sends the "credentials withheld" redirect warning to `logger` (stderr in the server). */
+export function setRedirectWarningLogger(logger: RedirectWarningLogger): void {
+  redirectWarningLogger = logger;
+}
+
+/**
+ * For tests: forget which hosts were warned about, lift the cap, and drop the logger set by
+ * {@link setRedirectWarningLogger}.
+ */
+export function resetRedirectWarningsForTests(): void {
+  withheldCredentialsWarnedHosts.clear();
+  withheldCredentialsWarningsCapped = false;
+  redirectWarningLogger = undefined;
+}
+
+/**
+ * The warning for a redirect hop to `host` that was followed without the credentials. It
+ * names the host only (`URL.host`, never the path or query, which can hold a signed URL or
+ * a token) and no header value.
+ */
+export function withheldCredentialsWarning(host: string): string {
+  return (
+    `Credentials and request body withheld on a redirect to ${host}: it is neither a ` +
+    "GITLAB_API_URL host nor listed in GITLAB_ALLOWED_HOSTS, so the PAT, job token, OAuth " +
+    "token, cookies, and any request body were not sent to it. This is expected for object " +
+    "storage and CDN downloads; do not list those hosts. If it is part of your GitLab " +
+    "sign-in (SSO proxy, OIDC gateway, or identity provider) and you fully trust it, add it " +
+    "to GITLAB_ALLOWED_HOSTS: every listed host receives these credentials and request " +
+    "bodies. Logged once per host."
+  );
+}
+
+function logRedirectWarning(message: string): void {
+  try {
+    redirectWarningLogger ??= createLogger("gitlab-mcp-redirect");
+    redirectWarningLogger.warn(message);
+  } catch {
+    // A logging failure must not change whether or how the redirect is followed.
+  }
+}
+
+/** Logs {@link withheldCredentialsWarning} the first time a host is seen. */
+function warnCredentialsWithheld(host: string): void {
+  if (withheldCredentialsWarnedHosts.has(host)) return;
+  if (withheldCredentialsWarnedHosts.size >= MAX_WITHHELD_CREDENTIALS_WARNING_HOSTS) {
+    if (!withheldCredentialsWarningsCapped) {
+      withheldCredentialsWarningsCapped = true;
+      logRedirectWarning(
+        `Credentials were withheld on redirects to ${MAX_WITHHELD_CREDENTIALS_WARNING_HOSTS} ` +
+          "hosts; redirects to further hosts are still followed without credentials, but no " +
+          "longer logged."
+      );
+    }
+    return;
+  }
+  withheldCredentialsWarnedHosts.add(host);
+  logRedirectWarning(withheldCredentialsWarning(host));
+}
 
 type FetchResponse = Awaited<ReturnType<typeof undiciFetch>>;
 type FetchFn = typeof undiciFetch;
@@ -355,6 +435,9 @@ function methodAfterRedirect(
  * is refused before the credentials are considered at all. A redirect that keeps the request
  * body (a 307 or 308, or a 301 or 302 after a method other than POST) is refused when the
  * next hop would not get the credentials: the body is sent only where they would be.
+ * Each untrusted host a redirect goes to (followed without credentials, or refused for its
+ * body) is logged once per process with {@link withheldCredentialsWarning}, so a sign-in
+ * host that needs the credentials can be found in the log; the log line names the host only.
  *
  * Residual risk: the destination host is resolved twice — once for the check and
  * again when the connection is opened — so a DNS name with a short TTL can answer
@@ -441,11 +524,13 @@ export async function fetchWithValidatedRedirects(
     // sends the request back to the origin would otherwise receive an authenticated
     // response — for a URL it chose — that the caller of this helper then reads as the
     // downloaded body. A hop that returns after only *trusted* hops keeps them.
+    let untrustedHost = false;
     if (target.origin === initialOrigin) {
       currentHeaders = credentialsWithheld ? withoutCredentialHeaders(options) : options.headers;
     } else {
       const trusted = isTrustedRedirectTarget(target, options);
       await assertRedirectTargetAllowed(target, trusted, options);
+      untrustedHost = !trusted;
       // Trust exempts the destination check but cannot undo a withhold: the untrusted
       // hop chose this URL, and the caller reads its response as the download.
       credentialsWithheld ||= !trusted;
@@ -453,6 +538,12 @@ export async function fetchWithValidatedRedirects(
     }
 
     await options.validateRedirectTarget?.(target);
+
+    // Only logs: the hop above already got its headers and client. Logged before the body
+    // check below, so a redirect that is refused for its body names the host too.
+    if (untrustedHost) {
+      warnCredentialsWithheld(target.host);
+    }
 
     const rewritten = methodAfterRedirect(response.status, currentMethod);
     currentMethod = rewritten.method;
