@@ -60,7 +60,7 @@ async function getToolNames(mcpUrl: string): Promise<string[]> {
   return result.tools.map((t: { name: string }) => t.name);
 }
 
-async function callTool(
+async function callToolRaw(
   mcpUrl: string,
   toolName: string,
   args: Record<string, any> = {}
@@ -69,8 +69,19 @@ async function callTool(
     authorization: `Bearer ${MOCK_TOKEN}`,
   });
   await client.connect(mcpUrl);
-  const result = await client.callTool(toolName, args);
-  await client.disconnect();
+  try {
+    return await client.callTool(toolName, args);
+  } finally {
+    await client.disconnect();
+  }
+}
+
+async function callTool(
+  mcpUrl: string,
+  toolName: string,
+  args: Record<string, any> = {}
+): Promise<any> {
+  const result = await callToolRaw(mcpUrl, toolName, args);
 
   // Parse the tool result content
   const content = (result as any)?.content?.[0]?.text;
@@ -219,6 +230,66 @@ describe("Search Code Tools", () => {
         search: "searchResult",
       });
       assert.strictEqual(String(result[0].project_id), "123", "project_id should match requested project");
+    });
+  });
+
+  // ---- 3a. filename/path/extension filters go into the search string ----
+
+  describe("search_project_code sends filters in the search string", () => {
+    let server: ServerInstance;
+    let mcpUrl: string;
+
+    before(async () => {
+      const port = await nextMcpPort();
+      server = await launchMcpServer(mockGitLabUrl, port, {
+        GITLAB_TOOLSETS: "search",
+      });
+      mcpUrl = `http://${HOST}:${port}/mcp`;
+    });
+
+    after(() => {
+      mockGitLab.clearCustomHandlers();
+      return cleanupServers([server]);
+    });
+
+    test("GitLab receives filename, path and extension as search filters", async () => {
+      let query: Record<string, unknown> | undefined;
+      mockGitLab.addMockHandler("get", "/projects/123/search", (req, res) => {
+        query = req.query;
+        res.json([]);
+      });
+
+      await callTool(mcpUrl, "search_project_code", {
+        project_id: "123",
+        search: "needle",
+        filename: "*.ts",
+        path: "src/*",
+        extension: "ts",
+      });
+
+      assert.ok(query, "Expected the project search endpoint to be called");
+      // GitLab ignores filename/path/extension query parameters for scope=blobs
+      assert.strictEqual(query.search, "needle filename:*.ts path:src/* extension:ts");
+      assert.strictEqual(query.filename, undefined);
+      assert.strictEqual(query.path, undefined);
+      assert.strictEqual(query.extension, undefined);
+    });
+
+    test("a filter value with whitespace is rejected before GitLab is called", async () => {
+      let called = false;
+      mockGitLab.addMockHandler("get", "/projects/123/search", (_req, res) => {
+        called = true;
+        res.json([]);
+      });
+
+      const result = await callToolRaw(mcpUrl, "search_project_code", {
+        project_id: "123",
+        search: "needle",
+        path: "my dir/*",
+      });
+      assert.strictEqual(result.isError, true, "Expected recoverable isError tool result");
+      assert.match(result.content?.[0]?.text ?? "", /path must not contain whitespace/);
+      assert.strictEqual(called, false, "GitLab must not receive the split filter");
     });
   });
 

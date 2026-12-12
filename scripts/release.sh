@@ -543,9 +543,10 @@ generate_changelog_notes() {
   # Categorize commits by conventional commit prefix
   local features fixes docs refactor chore ci_test build perf other
   
-  # Get PR numbers from commits
+  # Get PR numbers from commits. Every number is looked up: a cap here drops the
+  # newest PRs of a long release, since bot PRs take slots before they are skipped.
   local pr_numbers
-  pr_numbers=$(echo "$commits" | grep -oE '#[0-9]+' | sed 's/#//' | sort -u | head -20)
+  pr_numbers=$(echo "$commits" | grep -oE '#[0-9]+' | sed 's/#//' | sort -un)
   
   # Fetch PR details and categorize
   while IFS= read -r pr_num; do

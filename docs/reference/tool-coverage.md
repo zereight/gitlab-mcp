@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 293 |
-| Invoked | 199 |
-| Coverage | 67.9% |
+| Invoked | 208 |
+| Coverage | 71.0% |
 
 ## By toolset
 
@@ -18,9 +18,9 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | --- | ---: | ---: | ---: |
 | [Projects & Namespaces](#projects) | 19 | 20 | 95.0% |
 | [Projects & Files](#repositories) | 7 | 8 | 87.5% |
-| [Branches & Commits](#branches) | 7 | 16 | 43.8% |
+| [Branches & Commits](#branches) | 16 | 16 | 100.0% |
 | [Groups](#groups) | 1 | 1 | 100.0% |
-| [Merge Requests](#merge_requests) | 18 | 48 | 37.5% |
+| [Merge Requests](#merge_requests) | 20 | 48 | 41.7% |
 | [Issues](#issues) | 18 | 29 | 62.1% |
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
@@ -50,7 +50,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`update_project`](../tools/projects.md#update_project) — `test/project-response-redaction.test.ts`, `test/test-update-project.ts`
 - [x] [`list_project_members`](../tools/projects.md#list_project_members) — `test/test-list-project-members.ts`
 - [x] [`list_group_members`](../tools/projects.md#list_group_members) — `test/gitlab-api-tool-errors.test.ts`, `test/test-list-group-members.ts`
-- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`
+- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`, `test/list-namespaces-owned.test.ts`
 - [x] [`get_namespace`](../tools/projects.md#get_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`
 - [x] [`verify_namespace`](../tools/projects.md#verify_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/lazy-tool-schemas-stdio.test.ts`
 - [ ] [`list_group_projects`](../tools/projects.md#list_group_projects)
@@ -83,22 +83,22 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="branches"></a>
 
-- [ ] [`create_branch`](../tools/branches.md#create_branch)
-- [ ] [`get_branch`](../tools/branches.md#get_branch)
-- [ ] [`list_branches`](../tools/branches.md#list_branches)
-- [ ] [`delete_branch`](../tools/branches.md#delete_branch)
+- [x] [`create_branch`](../tools/branches.md#create_branch) — `test/branch-commit-tools.test.ts`
+- [x] [`get_branch`](../tools/branches.md#get_branch) — `test/branch-commit-tools.test.ts`
+- [x] [`list_branches`](../tools/branches.md#list_branches) — `test/branch-commit-tools.test.ts`
+- [x] [`delete_branch`](../tools/branches.md#delete_branch) — `test/branch-commit-tools.test.ts`
 - [x] [`list_protected_branches`](../tools/branches.md#list_protected_branches) — `test/test-protected-branches.ts`
 - [x] [`get_protected_branch`](../tools/branches.md#get_protected_branch) — `test/test-protected-branches.ts`
 - [x] [`protect_branch`](../tools/branches.md#protect_branch) — `test/test-protected-branches.ts`
 - [x] [`update_protected_branch`](../tools/branches.md#update_protected_branch) — `test/test-permission-mode.ts`, `test/test-protected-branches.ts`
 - [x] [`unprotect_branch`](../tools/branches.md#unprotect_branch) — `test/test-permission-mode.ts`, `test/test-protected-branches.ts`
 - [x] [`update_default_branch`](../tools/branches.md#update_default_branch) — `test/live/update-default-branch-redaction.test.ts`, `test/project-response-redaction.test.ts`, `test/test-protected-branches.ts`
-- [ ] [`list_commits`](../tools/branches.md#list_commits)
-- [ ] [`get_commit`](../tools/branches.md#get_commit)
-- [ ] [`get_commit_diff`](../tools/branches.md#get_commit_diff)
+- [x] [`list_commits`](../tools/branches.md#list_commits) — `test/branch-commit-tools.test.ts`
+- [x] [`get_commit`](../tools/branches.md#get_commit) — `test/branch-commit-tools.test.ts`
+- [x] [`get_commit_diff`](../tools/branches.md#get_commit_diff) — `test/branch-commit-tools.test.ts`
 - [x] [`get_file_blame`](../tools/branches.md#get_file_blame) — `test/test-get-file-blame.ts`
-- [ ] [`list_commit_statuses`](../tools/branches.md#list_commit_statuses)
-- [ ] [`create_commit_status`](../tools/branches.md#create_commit_status)
+- [x] [`list_commit_statuses`](../tools/branches.md#list_commit_statuses) — `test/branch-commit-tools.test.ts`
+- [x] [`create_commit_status`](../tools/branches.md#create_commit_status) — `test/branch-commit-tools.test.ts`
 
 ## Groups
 
@@ -115,8 +115,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`approve_merge_request`](../tools/merge-requests.md#approve_merge_request) — `test/test-merge-request-approvals.ts`
 - [x] [`unapprove_merge_request`](../tools/merge-requests.md#unapprove_merge_request) — `test/test-merge-request-approvals.ts`
 - [x] [`get_merge_request_approval_state`](../tools/merge-requests.md#get_merge_request_approval_state) — `test/test-merge-request-approval-state-tools.ts`, `test/test-merge-request-approvals.ts`
-- [ ] [`get_branch`](../tools/merge-requests.md#get_branch)
-- [ ] [`list_branches`](../tools/merge-requests.md#list_branches)
+- [x] [`get_branch`](../tools/merge-requests.md#get_branch) — `test/branch-commit-tools.test.ts`
+- [x] [`list_branches`](../tools/merge-requests.md#list_branches) — `test/branch-commit-tools.test.ts`
 - [x] [`get_merge_request_conflicts`](../tools/merge-requests.md#get_merge_request_conflicts) — `test/test-merge-request-conflicts.ts`
 - [x] [`list_merge_request_pipelines`](../tools/merge-requests.md#list_merge_request_pipelines) — `test/test-merge-request-pipelines.ts`
 - [x] [`get_merge_request`](../tools/merge-requests.md#get_merge_request) — `test/gitlab-api-tool-errors.test.ts`, `test/test-deployment-tools.ts`

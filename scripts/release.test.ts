@@ -1175,6 +1175,51 @@ describe("release.sh end to end", () => {
     }
   });
 
+  test("the notes list every PR of a release with more than 20 of them", () => {
+    const sandbox = new ReleaseSandbox();
+    try {
+      // 30 PRs since v1.0.0, the first 15 from a bot: the bot ones are skipped,
+      // and must not take the place of the later ones.
+      const numbers = Array.from({ length: 30 }, (_, i) => 100 + i);
+      for (const number of numbers) {
+        git(
+          sandbox.repo,
+          "commit",
+          "--allow-empty",
+          "-q",
+          "-m",
+          `fix: change ${number} (#${number})`
+        );
+      }
+      git(sandbox.repo, "push", "-q", "origin", "main");
+      git(sandbox.repo, "fetch", "-q", "origin");
+      sandbox.updateState(state => {
+        for (const number of numbers) {
+          const bot = number < 115;
+          state.pulls[String(number)] = {
+            number,
+            title: `fix: change ${number}`,
+            html_url: `https://github.com/zereight/gitlab-mcp/pull/${number}`,
+            user: { login: bot ? "github-actions[bot]" : "alice" },
+            head: { ref: `fix/change-${number}` },
+          };
+        }
+      });
+
+      const result = sandbox.release(["patch"], { RELEASE_DRY_RUN: "1" });
+      const stdout = String(result.stdout);
+      assert.strictEqual(result.status, 0, output(result));
+
+      for (const number of numbers.filter(n => n >= 115)) {
+        assert.ok(stdout.includes(`- fix: change ${number} [#${number}]`), `#${number} missing`);
+      }
+      assert.ok(!stdout.includes("[#100]"), "bot PRs stay out of the notes");
+      assert.ok(stdout.indexOf("[#5]") < stdout.indexOf("[#115]"), "PRs are in number order");
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
   test("opens the release PR, stops without a review, and a rerun merges, tags, and releases it", () => {
     const sandbox = new ReleaseSandbox();
     try {
