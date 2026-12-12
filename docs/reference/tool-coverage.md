@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 293 |
-| Invoked | 207 |
-| Coverage | 70.6% |
+| Invoked | 209 |
+| Coverage | 71.3% |
 
 ## By toolset
 
@@ -25,12 +25,12 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
-| [Pipelines, Jobs & Deployments](#pipelines) | 32 | 58 | 55.2% |
+| [Pipelines, Jobs & Deployments](#pipelines) | 33 | 58 | 56.9% |
 | [Milestones](#milestones) | 17 | 17 | 100.0% |
 | [Wiki](#wiki) | 10 | 10 | 100.0% |
 | [Releases](#releases) | 7 | 7 | 100.0% |
 | [Tags](#tags) | 9 | 9 | 100.0% |
-| [Users & Events](#users) | 5 | 7 | 71.4% |
+| [Users & Events](#users) | 6 | 7 | 85.7% |
 | [Variables](#variables) | 10 | 10 | 100.0% |
 | [Webhooks](#webhooks) | 3 | 6 | 50.0% |
 | [Search](#search) | 3 | 3 | 100.0% |
@@ -50,7 +50,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`update_project`](../tools/projects.md#update_project) — `test/project-response-redaction.test.ts`, `test/test-update-project.ts`
 - [x] [`list_project_members`](../tools/projects.md#list_project_members) — `test/test-list-project-members.ts`
 - [x] [`list_group_members`](../tools/projects.md#list_group_members) — `test/gitlab-api-tool-errors.test.ts`, `test/test-list-group-members.ts`
-- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`
+- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`, `test/list-namespaces-owned.test.ts`
 - [x] [`get_namespace`](../tools/projects.md#get_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`
 - [x] [`verify_namespace`](../tools/projects.md#verify_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/lazy-tool-schemas-stdio.test.ts`
 - [ ] [`list_group_projects`](../tools/projects.md#list_group_projects)
@@ -255,7 +255,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`approve_deployment`](../tools/pipelines.md#approve_deployment) — `test/test-deployment-tools.ts`
 - [x] [`list_environments`](../tools/pipelines.md#list_environments) — `test/test-blank-filters.ts`, `test/test-deployment-tools.ts`
 - [x] [`get_environment`](../tools/pipelines.md#get_environment) — `test/test-deployment-tools.ts`
-- [ ] [`update_environment`](../tools/pipelines.md#update_environment)
+- [x] [`update_environment`](../tools/pipelines.md#update_environment) — `test/test-deployment-tools.ts`
 - [ ] [`delete_environment`](../tools/pipelines.md#delete_environment)
 - [x] [`stop_environment`](../tools/pipelines.md#stop_environment) — `test/test-permission-mode.ts`
 - [x] [`stop_stale_environments`](../tools/pipelines.md#stop_stale_environments) — `test/test-permission-mode.ts`
@@ -368,8 +368,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`get_users`](../tools/users.md#get_users) — `test/get-users-errors.test.ts`, `test/live/get-users-lookup.test.ts`
 - [ ] [`get_user`](../tools/users.md#get_user)
 - [x] [`whoami`](../tools/users.md#whoami) — `test/live/get-users-lookup.test.ts`, `test/live/shared-fetch-authenticated-call.test.ts`, `test/test-health-check.ts`
-- [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
-- [ ] [`get_project_events`](../tools/users.md#get_project_events)
+- [x] [`list_events`](../tools/users.md#list_events) — `test/events-tools.test.ts`, `test/test-blank-filters.ts`
+- [x] [`get_project_events`](../tools/users.md#get_project_events) — `test/events-tools.test.ts`
 - [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
 - [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/live/download-attachment-group-uploads.test.ts`, `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
 
