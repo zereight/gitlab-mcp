@@ -222,6 +222,49 @@ describe("Search Code Tools", () => {
     });
   });
 
+  // ---- 3a. filename/path/extension filters go into the search string ----
+
+  describe("search_project_code sends filters in the search string", () => {
+    let server: ServerInstance;
+    let mcpUrl: string;
+
+    before(async () => {
+      const port = await nextMcpPort();
+      server = await launchMcpServer(mockGitLabUrl, port, {
+        GITLAB_TOOLSETS: "search",
+      });
+      mcpUrl = `http://${HOST}:${port}/mcp`;
+    });
+
+    after(() => {
+      mockGitLab.clearCustomHandlers();
+      return cleanupServers([server]);
+    });
+
+    test("GitLab receives filename, path and extension as search filters", async () => {
+      let query: Record<string, unknown> | undefined;
+      mockGitLab.addMockHandler("get", "/projects/123/search", (req, res) => {
+        query = req.query;
+        res.json([]);
+      });
+
+      await callTool(mcpUrl, "search_project_code", {
+        project_id: "123",
+        search: "TODO",
+        filename: "*.ts",
+        path: "src/*",
+        extension: "ts",
+      });
+
+      assert.ok(query, "Expected the project search endpoint to be called");
+      // GitLab ignores filename/path/extension query parameters for scope=blobs
+      assert.strictEqual(query.search, "TODO filename:*.ts path:src/* extension:ts");
+      assert.strictEqual(query.filename, undefined);
+      assert.strictEqual(query.path, undefined);
+      assert.strictEqual(query.extension, undefined);
+    });
+  });
+
   // ---- 3b. search_project_code handles URL-encoded namespaced paths ----
 
   describe("search_project_code handles URL-encoded namespaced paths", () => {
