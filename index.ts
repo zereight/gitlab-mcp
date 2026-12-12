@@ -10830,7 +10830,8 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           url.searchParams.append("per_page", args.per_page.toString());
         }
         if (args.owned) {
-          url.searchParams.append("owned", args.owned.toString());
+          // GitLab's namespaces API calls this filter owned_only and ignores `owned`
+          url.searchParams.append("owned_only", args.owned.toString());
         }
 
         const response = await fetch(url.toString(), {
