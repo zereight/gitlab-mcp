@@ -5,6 +5,9 @@ import { afterEach, describe, test } from "node:test";
 import * as path from "node:path";
 import { findAvailablePort } from "./utils/server-launcher.js";
 
+// The servers here listen on every interface, so the port probe does too.
+const BIND_HOST = "0.0.0.0";
+
 const ERROR_MESSAGE =
   "SSE=true requires SSE_AUTH_TOKEN (or explicitly set SSE_DANGEROUSLY_ALLOW_UNAUTHENTICATED_REMOTE=true)";
 const LOOPBACK = "127.0.0.1";
@@ -17,7 +20,7 @@ function startSseServer(env: Record<string, string>, port: number) {
     env: {
       ...process.env,
       GITLAB_API_URL: "https://gitlab.example.com/api/v4",
-      HOST: "0.0.0.0",
+      HOST: BIND_HOST,
       PORT: String(port),
       SSE: "true",
       STREAMABLE_HTTP: "false",
@@ -88,7 +91,7 @@ afterEach(() => {
 
 describe("SSE remote auth guard", () => {
   test("refuses unauthenticated SSE", async () => {
-    const port = await findAvailablePort(4400);
+    const port = await findAvailablePort(4400, BIND_HOST);
     const child = startSseServer({}, port);
 
     const { code, output } = await waitForExit(child);
@@ -98,7 +101,7 @@ describe("SSE remote auth guard", () => {
   });
 
   test("requires bearer auth on SSE endpoints when SSE_AUTH_TOKEN is configured", async () => {
-    const port = await findAvailablePort(4410);
+    const port = await findAvailablePort(4410, BIND_HOST);
     startSseServer({ SSE_AUTH_TOKEN: "mcp_sse_secret" }, port);
     await waitForHealth(port);
 

@@ -859,12 +859,13 @@ describe("SSE sessions", () => {
   });
 
   test("session ids are not written to the log", async () => {
-    const port = await findAvailablePort(3900);
+    const host = "127.0.0.1";
+    const port = await findAvailablePort(3900, host);
     child = spawn("node", [path.resolve(process.cwd(), "build/index.js")], {
       env: {
         ...process.env,
         GITLAB_API_URL: "https://gitlab.example.com/api/v4",
-        HOST: "127.0.0.1",
+        HOST: host,
         PORT: String(port),
         SSE: "true",
         STREAMABLE_HTTP: "false",
