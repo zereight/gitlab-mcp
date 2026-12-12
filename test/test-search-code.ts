@@ -250,7 +250,7 @@ describe("Search Code Tools", () => {
 
       await callTool(mcpUrl, "search_project_code", {
         project_id: "123",
-        search: "TODO",
+        search: "needle",
         filename: "*.ts",
         path: "src/*",
         extension: "ts",
@@ -258,10 +258,28 @@ describe("Search Code Tools", () => {
 
       assert.ok(query, "Expected the project search endpoint to be called");
       // GitLab ignores filename/path/extension query parameters for scope=blobs
-      assert.strictEqual(query.search, "TODO filename:*.ts path:src/* extension:ts");
+      assert.strictEqual(query.search, "needle filename:*.ts path:src/* extension:ts");
       assert.strictEqual(query.filename, undefined);
       assert.strictEqual(query.path, undefined);
       assert.strictEqual(query.extension, undefined);
+    });
+
+    test("a filter value with whitespace is rejected before GitLab is called", async () => {
+      let called = false;
+      mockGitLab.addMockHandler("get", "/projects/123/search", (_req, res) => {
+        called = true;
+        res.json([]);
+      });
+
+      await assert.rejects(
+        callTool(mcpUrl, "search_project_code", {
+          project_id: "123",
+          search: "needle",
+          path: "my dir/*",
+        }),
+        /path must not contain whitespace/
+      );
+      assert.strictEqual(called, false, "GitLab must not receive the split filter");
     });
   });
 

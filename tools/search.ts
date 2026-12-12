@@ -59,6 +59,8 @@ function rejectIfStrictProjectScope(toolName: string): void {
 /**
  * GitLab reads the blob filters from the search string (`foo filename:*.ts`), not from
  * separate `filename`, `path` or `extension` query parameters, which it ignores.
+ * A filter value ends at whitespace and has no quoting, so a value with a space is
+ * rejected: `path:my dir/*` would turn `dir/*` into a content term.
  */
 function withBlobSearchFilters(params: {
   search: string;
@@ -68,6 +70,11 @@ function withBlobSearchFilters(params: {
 }): string {
   const filters = (["filename", "path", "extension"] as const).flatMap(name => {
     const value = params[name]?.trim();
+    if (value && /\s/.test(value)) {
+      throw new Error(
+        `${name} must not contain whitespace: GitLab ends a ${name}: search filter at the first space`
+      );
+    }
     return value ? [`${name}:${value}`] : [];
   });
   return [params.search, ...filters].join(" ");
