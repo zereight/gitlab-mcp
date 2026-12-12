@@ -92,6 +92,30 @@ describe("When sanitizeToolArguments runs", () => {
       assert.equal(result.priority, null);
     });
   });
+
+  describe("with a field that null clears", () => {
+    test("should preserve a null update_group_iteration description", () => {
+      const result = sanitizeToolArguments("update_group_iteration", {
+        group_id: "g",
+        iteration_id: "13",
+        description: null,
+        title: null,
+      });
+
+      assert.deepEqual(result, { group_id: "g", iteration_id: "13", description: null });
+    });
+
+    test("should preserve a null update_environment external_url", () => {
+      const result = sanitizeToolArguments("update_environment", {
+        project_id: "g/p",
+        environment_id: 1,
+        external_url: null,
+        tier: null,
+      });
+
+      assert.deepEqual(result, { project_id: "g/p", environment_id: 1, external_url: null });
+    });
+  });
 });
 
 describe("When cleanMutuallyExclusiveIdUsernameOptions runs", () => {
