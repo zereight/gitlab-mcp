@@ -1687,6 +1687,16 @@ export const GitLabMilestoneSchema = z.object({
   web_url: z.string(), // Changed from html_url to match GitLab API
 });
 
+// Time tracking totals of an issue or merge request, in seconds plus GitLab's
+// human-readable form (null when the value is 0). Also the reply of the
+// time_estimate, reset_time_estimate, and add_spent_time endpoints.
+export const GitLabTimeStatsSchema = z.object({
+  time_estimate: z.coerce.number(),
+  total_time_spent: z.coerce.number(),
+  human_time_estimate: z.string().nullable(),
+  human_total_time_spent: z.string().nullable(),
+});
+
 export const GitLabIssueSchema = z.object({
   id: z.coerce.string(),
   iid: z.coerce.string(), // Added to match GitLab API
@@ -1709,14 +1719,7 @@ export const GitLabIssueSchema = z.object({
       full: z.string(),
     })
     .optional(),
-  time_stats: z
-    .object({
-      time_estimate: z.coerce.number(),
-      total_time_spent: z.coerce.number(),
-      human_time_estimate: z.string().nullable(),
-      human_total_time_spent: z.string().nullable(),
-    })
-    .optional(),
+  time_stats: GitLabTimeStatsSchema.optional(),
   confidential: z.coerce.boolean().optional(),
   due_date: z.string().nullable().optional(),
   discussion_locked: z.coerce.boolean().nullable().optional(),
@@ -2880,6 +2883,52 @@ export const CreateNoteSchema = z.object({
     .describe("Type of noteable (issue or merge_request)"),
   noteable_iid: z.coerce.string().describe("IID of the issue or merge request"),
   body: z.string().describe("Note content"),
+});
+
+// Time tracking (#1035): set_time_estimate and add_spent_time target an issue or a
+// merge request the same way create_note does.
+const timeTrackingTarget = {
+  project_id: z.coerce.string().describe("Project ID or URL-encoded path"),
+  noteable_type: z
+    .enum(["issue", "merge_request"])
+    .describe("Type of the target: issue or merge_request"),
+  noteable_iid: z.coerce.string().describe("IID of the issue or merge request"),
+};
+
+// GitLab parses the format itself (3h30m, 1h 30m, 1.5h, 2 weeks, ...) and answers a
+// bad duration with HTTP 400, so only an empty value is rejected here.
+const timeTrackingDuration = z.string().trim().min(1, "duration must not be empty");
+
+export const SET_TIME_ESTIMATE_MISSING_MESSAGE =
+  "Provide 'duration', or set 'reset' to true to remove the estimate";
+export const SET_TIME_ESTIMATE_CONFLICT_MESSAGE =
+  "Pass either 'duration' or 'reset: true', not both";
+
+export const SetTimeEstimateSchema = z
+  .object({
+    ...timeTrackingTarget,
+    duration: timeTrackingDuration
+      .optional()
+      .describe(
+        "New estimate in GitLab's time format, e.g. 3h30m, 1h 30m, 1.5h, 1w 2d. Units: mo, w, d, h, m, s. With GitLab's default settings 1d = 8h, 1w = 5d, 1mo = 4w. A number without a unit is read as hours. Replaces the current estimate. Omit when reset is true."
+      ),
+    reset: coerceBooleanString
+      .optional()
+      .describe("If true, remove the estimate (set it to 0) instead of setting a duration"),
+  })
+  .refine(data => !(data.reset === true && data.duration !== undefined), {
+    message: SET_TIME_ESTIMATE_CONFLICT_MESSAGE,
+  })
+  .refine(data => data.reset === true || data.duration !== undefined, {
+    message: SET_TIME_ESTIMATE_MISSING_MESSAGE,
+  });
+
+export const AddSpentTimeSchema = z.object({
+  ...timeTrackingTarget,
+  duration: timeTrackingDuration.describe(
+    "Time to add in GitLab's time format, e.g. 1h, 30m, 1h 30m, 1d. Units: mo, w, d, h, m, s. With GitLab's default settings 1d = 8h, 1w = 5d, 1mo = 4w. A number without a unit is read as hours. A negative duration such as -30m subtracts time; GitLab rejects a result below zero."
+  ),
+  summary: z.string().optional().describe("Optional summary for the time log entry"),
 });
 
 // Issues API operation schemas

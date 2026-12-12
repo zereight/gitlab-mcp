@@ -59,6 +59,8 @@ const GUIDES: Record<HelpTopic, string> = {
     "Inspect: get_merge_request, get_merge_request_approval_state, get_merge_request_conflicts.",
     "Discussions: mr_discussions, create_merge_request_thread, resolve_merge_request_thread.",
     "merge_merge_request needs merge permission and often sha from get_merge_request.",
+    "Time tracking: set_time_estimate (duration like 3h30m, or reset: true) and add_spent_time",
+    "(noteable_type merge_request; a negative duration such as -30m subtracts).",
   ].join("\n"),
   issues: [
     "Issues: list_issues (default scope is issues you created; use scope=all), my_issues, get_issue.",
@@ -66,6 +68,8 @@ const GUIDES: Record<HelpTopic, string> = {
     "Small description edits: update_issue_description_patch instead of resending the full body.",
     "Board order: reorder_issue (move_after_id / move_before_id are global issue ids, not iids).",
     "History: list_issue_label_events, list_issue_state_events (label-based board column flow).",
+    "Time tracking: set_time_estimate (duration like 3h30m, or reset: true) and add_spent_time",
+    "(noteable_type issue; a negative duration such as -30m subtracts).",
     "project_id is a numeric ID or URL-encoded path.",
   ].join("\n"),
   pipelines: [
