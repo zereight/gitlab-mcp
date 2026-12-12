@@ -336,9 +336,9 @@ This will show:
 
 ### Connection Pool Sizing
 
-- **Small deployments** (1-10 GitLab instances): `GITLAB_POOL_MAX_SIZE=10-20`
-- **Medium deployments** (10-50 instances): `GITLAB_POOL_MAX_SIZE=50-100`
-- **Large deployments** (50+ instances): `GITLAB_POOL_MAX_SIZE=100-200`
+- **Small deployments** (1-10 GitLab instances): set `GITLAB_POOL_MAX_SIZE` to an integer from 10 to 20
+- **Medium deployments** (10-50 instances): set `GITLAB_POOL_MAX_SIZE` to an integer from 50 to 100
+- **Large deployments** (50+ instances): set `GITLAB_POOL_MAX_SIZE` to an integer from 100 to 200
 
 ### Idle Timeout
 
