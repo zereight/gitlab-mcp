@@ -164,6 +164,8 @@ describe("events tools", () => {
       {},
       {
         ...env,
+        // A project ID from the caller's shell is refused earlier, by another check.
+        GITLAB_PROJECT_ID: "",
         GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID,
         ENABLE_STRICT_PROJECT_SCOPE: "true",
       }
