@@ -76,11 +76,13 @@ describe("When fetchStatusBeforeDeadline runs", () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
 
+    let bodyReadStarted = false;
     try {
       await assert.rejects(
         fetchStatusBeforeDeadline(async signal => {
           const response = await fetch(`http://127.0.0.1:${port}/`, { signal });
           await waitForAbort(signal);
+          bodyReadStarted = true;
           return response.json();
         }, Date.now() + 1000),
         (error: Error) => {
@@ -88,6 +90,8 @@ describe("When fetchStatusBeforeDeadline runs", () => {
           // Node 22 throws a new AbortError from the body read; Node 24 and later
           // reject it with the signal's TimeoutError reason instead.
           assert.ok(["AbortError", "TimeoutError"].includes((error.cause as Error).name));
+          // A fetch slower than the deadline would reject the same way without reading the body.
+          assert.equal(bodyReadStarted, true);
           return true;
         }
       );
