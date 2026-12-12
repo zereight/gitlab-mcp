@@ -114,6 +114,30 @@ The issue starts open: one that was never closed has no state events. An interva
 still running counts up to your reporting cutoff. The events do not track board scope changes
 (e.g. milestone) or assignee, milestone, iteration or status columns. Read tools: available in every permission mode.
 
+## Time tracking
+
+```
+set_time_estimate
+  project_id: "my-group/my-project"
+  noteable_type: "issue"         # or merge_request
+  noteable_iid: 10
+  duration: "3h30m"              # replaces the estimate; or pass reset: true to remove it
+
+add_spent_time
+  project_id: "my-group/my-project"
+  noteable_type: "issue"
+  noteable_iid: 10
+  duration: "1h 30m"             # "-30m" subtracts; GitLab rejects a total below zero
+  summary: "Pairing on the fix"  # optional
+```
+
+Both reply with the time stats: time_estimate and total_time_spent in seconds, plus
+human_time_estimate and human_total_time_spent (null when the value is 0). Durations use
+GitLab's format (mo, w, d, h, m, s; with default settings 1d = 8h and 1w = 5d). A number
+without a unit is read as hours, not seconds. Pass `set_time_estimate` either duration or
+reset: true, not both. Write tools: hidden in `GITLAB_PERMISSION_MODE=readonly`, available
+in modify mode.
+
 ## Delete
 
 ```

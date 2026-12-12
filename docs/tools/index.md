@@ -29,7 +29,7 @@ directly from `TOOLSET_DEFINITIONS` in
 - **Preferred (stateful sessions):** call `discover_tools` (omit `category` to list; pass a category to activate for this session). Session-only; with `OAUTH_STATELESS_MODE=true` persist `GITLAB_TOOLSETS=core,<group>` instead. If you already set `GITLAB_TOOLSETS`, append `<group>` to your existing list and keep `core` (leave `GITLAB_TOOLSETS=all` unchanged).
 - `GITLAB_TOOLSETS=<group,…>` — persist named toolset IDs. An explicit list replaces `core`; include `core` to keep the default set (for example `GITLAB_TOOLSETS=core,branches`).
 - `GITLAB_TOOLS=<tool,…>` — enables individual tools regardless of group, except explicit-only tools such as `gitlab_api_request`.
-- `GITLAB_TOOLSETS=all` — loads every discoverable group except `api`. This is expensive (~65k schema tokens). Prefer `discover_tools` (stateful) or a named `GITLAB_TOOLSETS=core,<group>` list.
+- `GITLAB_TOOLSETS=all` — loads every discoverable group except `api`. This is expensive (~66k schema tokens). Prefer `discover_tools` (stateful) or a named `GITLAB_TOOLSETS=core,<group>` list.
 - `GITLAB_TOOLSETS=merge_requests,issues,repositories,branches,projects,labels,ci,groups,users` — restores the pre-lean default set.
 
 Permission modes control which tools are exposed:
@@ -182,7 +182,7 @@ Create new groups and subgroups. *(1 tools)*
 
 ### [Merge Requests](merge-requests.md)
 
-MR lifecycle — create, update, merge, approve, plus diff/conflict inspection and the full discussion/note/draft API. *(46 tools)*
+MR lifecycle — create, update, merge, approve, plus diff/conflict inspection and the full discussion/note/draft API. *(48 tools)*
 
 > Opt-in. Prefer `discover_tools` at runtime, or persist with `GITLAB_TOOLSETS=core,merge_requests`. An explicit GITLAB_TOOLSETS list replaces core; include core to keep the default set. If you already set `GITLAB_TOOLSETS`, append `merge_requests` to your existing list instead of replacing it (leave `GITLAB_TOOLSETS=all` unchanged). Avoid `GITLAB_TOOLSETS=all` (loads ~all schemas into tools/list). 17 of these tools (`get_merge_request_approval_state`, `get_branch`, `list_branches`, `get_merge_request`, `get_merge_request_diffs`, `list_merge_request_changed_files`, `list_merge_request_diffs`, `get_merge_request_file_diff`, `update_merge_request`, `create_merge_request`, `list_merge_requests`, `mr_discussions`, `get_merge_request_discussion`, `get_merge_request_note`, `get_merge_request_notes`, `create_merge_request_thread`, `resolve_merge_request_thread`) are already enabled by default via `core`; the toggle applies to the rest. With `GITLAB_TOOL_PROFILE=slim` and `GITLAB_TOOLSETS` unset, `discover_tools` skips 13 of these tools (`get_draft_note`, `list_draft_notes`, `create_draft_note`, `update_draft_note`, `delete_draft_note`, `publish_draft_note`, `bulk_publish_draft_notes`, `list_merge_request_emoji_reactions`, `list_merge_request_note_emoji_reactions`, `create_merge_request_emoji_reaction`, `delete_merge_request_emoji_reaction`, `create_merge_request_note_emoji_reaction`, `delete_merge_request_note_emoji_reaction`); add a tool name to `GITLAB_TOOLS` to expose it. Setting `GITLAB_TOOLSETS` disables the slim profile.
 
@@ -205,6 +205,8 @@ MR lifecycle — create, update, merge, approve, plus diff/conflict inspection a
 | [`list_merge_request_versions`](merge-requests.md#list_merge_request_versions) | List all versions of a merge request. For one known resource, use the matching get tool. | 📖 |
 | [`get_merge_request_version`](merge-requests.md#get_merge_request_version) | Get a specific version of a merge request. To find resources, use the matching list or search tool. | 📖 |
 | [`update_merge_request`](merge-requests.md#update_merge_request) | Update a merge request (merge_request_iid or source_branch required). Use the create tool for new resources and a note tool for comments. | ✏️ |
+| [`set_time_estimate`](merge-requests.md#set_time_estimate) | Set the time estimate of an issue or merge request, or remove it with reset: true. The new estimate replaces the old one. Use `add_spent_time` to log time worked. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values. | ✏️ |
+| [`add_spent_time`](merge-requests.md#add_spent_time) | Add spent time to an issue or merge request, with an optional summary. A negative `duration` such as `-30m` subtracts; GitLab rejects a total below zero. Use `set_time_estimate` for the estimate. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values. | ✏️ |
 | [`create_merge_request`](merge-requests.md#create_merge_request) | Create a new merge request. Open a merge request from an existing source branch to a target. Use `update_merge_request` after it exists. | ✏️ |
 | [`list_merge_requests`](merge-requests.md#list_merge_requests) | List merge requests (without project_id: user's MRs; with project_id: project MRs). For one known resource, use the matching get tool. | 📖 |
 | [`list_group_merge_requests`](merge-requests.md#list_group_merge_requests) | List merge requests across all projects of a group and its subgroups. | 📖 |
@@ -237,7 +239,7 @@ MR lifecycle — create, update, merge, approve, plus diff/conflict inspection a
 
 ### [Issues](issues.md)
 
-Issue CRUD, links, discussions and notes, todos, and emoji reactions. *(27 tools)*
+Issue CRUD, links, discussions and notes, todos, and emoji reactions. *(29 tools)*
 
 > Opt-in. Prefer `discover_tools` at runtime, or persist with `GITLAB_TOOLSETS=core,issues`. An explicit GITLAB_TOOLSETS list replaces core; include core to keep the default set. If you already set `GITLAB_TOOLSETS`, append `issues` to your existing list instead of replacing it (leave `GITLAB_TOOLSETS=all` unchanged). Avoid `GITLAB_TOOLSETS=all` (loads ~all schemas into tools/list). 8 of these tools (`create_issue`, `list_issues`, `my_issues`, `get_issue`, `update_issue`, `update_issue_description_patch`, `create_issue_note`, `list_issue_discussions`) are already enabled by default via `core`; the toggle applies to the rest. With `GITLAB_TOOL_PROFILE=slim` and `GITLAB_TOOLSETS` unset, `discover_tools` skips 6 of these tools (`list_issue_emoji_reactions`, `list_issue_note_emoji_reactions`, `create_issue_emoji_reaction`, `delete_issue_emoji_reaction`, `create_issue_note_emoji_reaction`, `delete_issue_note_emoji_reaction`); add a tool name to `GITLAB_TOOLS` to expose it. Setting `GITLAB_TOOLSETS` disables the slim profile.
 
@@ -250,6 +252,8 @@ Issue CRUD, links, discussions and notes, todos, and emoji reactions. *(27 tools
 | [`update_issue`](issues.md#update_issue) | Update an issue. Slim confirmation by default; full_response=true for the complete object. Change fields on an existing issue. Use `update_issue_description_patch` for a targeted description edit and `create_issue_note` for discussion. | ✏️ |
 | [`update_issue_description_patch`](issues.md#update_issue_description_patch) | Patch an issue description (search/replace or unified diff) without resending the full body. dry_run previews; create_note summarizes. | ✏️ |
 | [`reorder_issue`](issues.md#reorder_issue) | Move an issue within the manual sort order shown on issue boards. move_after_id and move_before_id take the neighbor issue's global id (the `id` field), not its iid; pass at least one. Returns the reordered issue. | ✏️ |
+| [`set_time_estimate`](issues.md#set_time_estimate) | Set the time estimate of an issue or merge request, or remove it with reset: true. The new estimate replaces the old one. Use `add_spent_time` to log time worked. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values. | ✏️ |
+| [`add_spent_time`](issues.md#add_spent_time) | Add spent time to an issue or merge request, with an optional summary. A negative `duration` such as `-30m` subtracts; GitLab rejects a total below zero. Use `set_time_estimate` for the estimate. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values. | ✏️ |
 | [`delete_issue`](issues.md#delete_issue) | Delete an issue. Permanently delete an issue. Use `update_issue` to close or edit without deleting. | ✏️ |
 | [`list_todos`](issues.md#list_todos) | List GitLab to-do items for the current user. | 📖 |
 | [`mark_todo_done`](issues.md#mark_todo_done) | Mark a GitLab to-do item as done. | ✏️ |
