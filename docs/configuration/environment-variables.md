@@ -994,14 +994,12 @@ CLI: `--repo-file-encoding`
 
 ### `GITLAB_COMMIT_FILES_PER_PAGE`
 
-Stop threshold for `get_commit_diff` when `full_diff` is set. Pagination stops
-when a page returns fewer diffs than this value. Default `20`, matching GitLab's
-default commit-diff page size. The request does not send `per_page`.
+Page size for `get_commit_diff` when `full_diff` is set. Each request sends this
+value as `per_page`, and pagination stops when a page returns fewer diffs than
+this value or an empty page. Default `20`, matching GitLab's default commit-diff
+page size. Without `full_diff` the request sends neither `page` nor `per_page`.
 
 Must be an integer from 1 to 100. Startup fails on any other value.
-
-If this value is greater than 20, `full_diff` stops after the first page: GitLab's
-default page size is 20, so a full first page is still smaller than the threshold.
 
 There is no CLI flag; the server reads this name from the environment directly.
 

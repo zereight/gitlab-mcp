@@ -8796,6 +8796,16 @@ async function getCommitDiff(
 
     if (full_diff) {
       url.searchParams.append("page", page.toString());
+      // Without per_page GitLab sends 20 diffs a page, so a threshold above 20 would stop
+      // after a full first page. The CLI path skips startup validation, so a NaN or
+      // out-of-range value is not sent and only the empty-page stop below applies.
+      if (
+        Number.isInteger(GITLAB_COMMIT_FILES_PER_PAGE) &&
+        GITLAB_COMMIT_FILES_PER_PAGE >= 1 &&
+        GITLAB_COMMIT_FILES_PER_PAGE <= 100
+      ) {
+        url.searchParams.append("per_page", GITLAB_COMMIT_FILES_PER_PAGE.toString());
+      }
     }
 
     const response = await fetch(url.toString(), {
