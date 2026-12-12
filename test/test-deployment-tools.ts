@@ -509,6 +509,31 @@ describe("deployment and environment tools", () => {
     assert.strictEqual(result[0].name, "stage");
   });
 
+  test("update_environment sends an explicit null external_url to clear it", async () => {
+    let body: unknown;
+    mockGitLab.addMockHandler(
+      "put",
+      `/projects/${TEST_PROJECT_ID}/environments/${TEST_ENVIRONMENT_ID}`,
+      (req, res) => {
+        body = req.body;
+        res.json({ id: TEST_ENVIRONMENT_ID, name: "stage", external_url: null });
+      }
+    );
+
+    const result = await callTool(
+      "update_environment",
+      { project_id: TEST_PROJECT_ID, environment_id: TEST_ENVIRONMENT_ID, external_url: null },
+      {
+        GITLAB_API_URL: `${mockGitLabUrl}/api/v4`,
+        GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
+        GITLAB_PERMISSION_MODE: "modify",
+      }
+    );
+
+    assert.deepStrictEqual(body, { external_url: null });
+    assert.strictEqual(result.external_url, null);
+  });
+
   test("get_environment returns one environment", async () => {
     const result = await callTool(
       "get_environment",

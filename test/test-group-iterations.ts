@@ -358,6 +358,21 @@ describe("group iteration tools", () => {
     assert.equal(result.due_date, "2026-09-14");
   });
 
+  test("clears the description when it is given as null", async () => {
+    const result = await callTool(
+      "update_group_iteration",
+      { group_id: GROUP_ID, iteration_id: "13", description: null },
+      env()
+    );
+
+    assert.deepEqual(mutationInput, {
+      groupPath: "test-group",
+      id: `gid://gitlab/Iteration/${ITERATION_ID}`,
+      description: null,
+    });
+    assert.equal(result.description, null);
+  });
+
   test("rejects an empty update before calling GitLab", async () => {
     await assert.rejects(
       () =>
