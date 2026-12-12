@@ -248,9 +248,10 @@ type JsonSchema = {
 // tools/registry.ts. That set is what the server itself consults to decide
 // which tools survive `GITLAB_PERMISSION_MODE=readonly`. `execute_graphql`
 // stays in that set so queries still work, but it can mutate in other modes,
-// so it is labeled mixed instead of read-only.
+// so it is labeled mixed instead of read-only. The mode is pinned so the docs
+// do not change with the GITLAB_PERMISSION_MODE of whoever generates them.
 function classify(name: string): "read" | "write" | "mixed" {
-  if (readOnlyTools.has(name) && !advertisesReadOnly(name)) {
+  if (readOnlyTools.has(name) && !advertisesReadOnly(name, "full")) {
     return "mixed";
   }
   return readOnlyTools.has(name) ? "read" : "write";
