@@ -198,7 +198,11 @@ async function waitForServerStart(
 }
 
 /**
- * Find an available port starting from a base port
+ * Find an available port starting from a base port.
+ *
+ * The probe binds HOST, the address the launched servers listen on. A probe on
+ * the wildcard address succeeds on macOS while another server holds the same
+ * port on 127.0.0.1, so the next server would be given a port that is taken.
  */
 export async function findAvailablePort(basePort: number = 3002): Promise<number> {
   const net = await import("net");
@@ -206,7 +210,7 @@ export async function findAvailablePort(basePort: number = 3002): Promise<number
   return new Promise((resolve, reject) => {
     const server = net.createServer();
 
-    server.listen(basePort, () => {
+    server.listen(basePort, HOST, () => {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : basePort;
 
