@@ -105,7 +105,7 @@ export function validateConfiguration({
     const perPage = parseDecimalInt(commitFilesPerPageStr);
     if (Number.isNaN(perPage) || perPage < 1 || perPage > 100) {
       errors.push(
-        `GITLAB_COMMIT_FILES_PER_PAGE must be between 1 and 100, got: ${commitFilesPerPageStr}`
+        `GITLAB_COMMIT_FILES_PER_PAGE must be a decimal integer from 1 to 100 (no sign, decimal point, or exponent), got: ${JSON.stringify(commitFilesPerPageStr)}`
       );
     }
   }
@@ -116,7 +116,9 @@ export function validateConfiguration({
   if (poolMaxSizeStr) {
     const poolMaxSize = parseDecimalInt(poolMaxSizeStr);
     if (Number.isNaN(poolMaxSize) || poolMaxSize < 1) {
-      errors.push(`GITLAB_POOL_MAX_SIZE must be a positive integer, got: ${poolMaxSizeStr}`);
+      errors.push(
+        `GITLAB_POOL_MAX_SIZE must be a positive decimal integer no greater than 9007199254740991 (no sign, decimal point, or exponent), got: ${JSON.stringify(poolMaxSizeStr)}`
+      );
     }
   }
 

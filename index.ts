@@ -286,7 +286,10 @@ import {
   pruneUnsupportedWidgetSelections,
   type UnsupportedWidgetSelections,
 } from "./utils/work-item-widget-compat.js";
-import { fetchWithValidatedRedirects } from "./utils/safe-redirect-fetch.js";
+import {
+  fetchWithValidatedRedirects,
+  setRedirectWarningLogger,
+} from "./utils/safe-redirect-fetch.js";
 import { fetchStatusBeforeDeadline } from "./utils/poll-deadline.js";
 import {
   getUniqueApprovalUsers,
@@ -1585,6 +1588,9 @@ import { validateConfiguration } from "./config-validate.js";
 
 // Session and token state lives in auth/session-store.ts. The cookie jar still loads
 // lazily on the first request (auth/session-store.ts starts with no cookie mtime).
+// The "credentials withheld on redirect" warning goes to this logger, so it is flushed with
+// the tool call error that usually follows it (for example a 401 from a sign-in page).
+setRedirectWarningLogger(logger);
 configureSessionStore({
   logger,
   // A function, not the const itself: isTrustedGitLabRedirectHost is declared further down

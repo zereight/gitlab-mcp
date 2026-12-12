@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ALREADY_EXISTS_HINT,
   appendRecoveryHint,
   GROUP_NOT_FOUND_HINT,
   hasRecoveryHint,
@@ -157,6 +158,78 @@ describe("When a tool error names its own hint", () => {
       assert.equal(appendRecoveryHint(hinted), hinted);
       assert.equal(hinted.split("\nNext: ").length, 2);
       assert.ok(hinted.endsWith("\nNext: site hint."));
+    });
+  });
+});
+
+describe("When a GitLab create call names a resource that already exists", () => {
+  describe("with a 409 label body", () => {
+    it("should point the caller at the lookup tool instead of a second create", () => {
+      const message = 'GitLab API error: 409 Conflict\n{"message":"Label already exists"}';
+
+      assert.equal(recoveryHintFor(message), ALREADY_EXISTS_HINT);
+      assert.equal(appendRecoveryHint(message), `${message}\nNext: ${ALREADY_EXISTS_HINT}`);
+    });
+  });
+
+  describe("with a 400 branch body", () => {
+    it("should add the hint, since GitLab answers an existing branch with 400", () => {
+      const message = 'GitLab API error: 400 Bad Request\n{"message":"Branch already exists"}';
+
+      assert.equal(recoveryHintFor(message), ALREADY_EXISTS_HINT);
+    });
+  });
+
+  describe("with a 422 has-already-been-taken body", () => {
+    it("should add the hint", () => {
+      const message =
+        'GitLab API error: 422 Unprocessable Entity\n{"message":{"name":["has already been taken"]}}';
+
+      assert.equal(recoveryHintFor(message), ALREADY_EXISTS_HINT);
+    });
+  });
+
+  describe("with a 409 merge request body that quotes an IID of 401 or 403", () => {
+    it("should add the duplicate hint, not the token or scope hint", () => {
+      for (const iid of ["!401", "!403"]) {
+        const message = `GitLab API error: 409 Conflict\n{"message":["Another open merge request already exists for this source branch: ${iid}"]}`;
+
+        assert.equal(recoveryHintFor(message), ALREADY_EXISTS_HINT, iid);
+      }
+    });
+
+    it("should keep the token hint for a genuine 401 that carries the same phrase", () => {
+      const message =
+        'GitLab API error: 401 Unauthorized\n{"message":"Another open merge request already exists"}';
+
+      assert.match(String(recoveryHintFor(message)), /GITLAB_PERSONAL_ACCESS_TOKEN/);
+    });
+  });
+
+  describe("with a 409 conflict that is not a duplicate", () => {
+    it("should leave the message unchanged", () => {
+      const message =
+        'GitLab API error: 409 Conflict\n{"message":"Merge request is in a conflicted state"}';
+
+      assert.equal(recoveryHintFor(message), undefined);
+      assert.equal(appendRecoveryHint(message), message);
+    });
+  });
+
+  describe("with an already-exists phrase in a 500 body", () => {
+    it("should leave the message unchanged, because only the create statuses get the hint", () => {
+      const message = 'GitLab API error: 500 Internal Server Error\n{"message":"already exists"}';
+
+      assert.equal(recoveryHintFor(message), undefined);
+    });
+  });
+
+  describe("with a local file collision message", () => {
+    it("should not add a GitLab lookup hint to a non-GitLab error", () => {
+      const message =
+        "/tmp/report.md already exists. Choose another path or remove the file first.";
+
+      assert.equal(recoveryHintFor(message), undefined);
     });
   });
 });
