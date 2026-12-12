@@ -14,6 +14,15 @@ export const PROJECT_NOT_FOUND_HINT =
 export const PROJECT_ID_NOT_FOUND_HINT =
   "check project_id (numeric ID or group%2Fproject) and the resource iid.";
 
+// A create call whose name or source branch is already taken. GitLab answers 400, 409 or 422
+// with a body such as "Label already exists" or "has already been taken". No single update tool
+// fits every resource (a branch or merge request has none), so the hint names the lookup instead.
+export const ALREADY_EXISTS_HINT =
+  "the resource already exists; look it up with the matching list or get tool and reuse it, or pick a different name.";
+
+const ALREADY_EXISTS_STATUS = /^GitLab API error: (?:400|409|422) /;
+const ALREADY_EXISTS_BODY = /already (?:exists|been taken)/i;
+
 export function hasRecoveryHint(message: string): boolean {
   return message.includes(NEXT_PREFIX);
 }
@@ -29,6 +38,11 @@ export function recoveryHintFor(message: string): string | undefined {
     if (/discover_tools|GITLAB_TOOLSETS|GITLAB_TOOLS/.test(message)) {
       return "call discover_tools with the category, or add it to GITLAB_TOOLSETS.";
     }
+  }
+  // Before the 401/403 checks: a duplicate body can quote an existing IID such as "!401", which
+  // would otherwise match \b401\b. The status prefix keeps genuine 401/403 responses out of here.
+  if (ALREADY_EXISTS_STATUS.test(message) && ALREADY_EXISTS_BODY.test(message)) {
+    return ALREADY_EXISTS_HINT;
   }
   if (/\b401\b/.test(message) || /unauthorized/i.test(message)) {
     return "set GITLAB_PERSONAL_ACCESS_TOKEN (or run `zereight-mcp-gitlab auth`) and retry.";
