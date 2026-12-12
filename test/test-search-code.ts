@@ -60,7 +60,7 @@ async function getToolNames(mcpUrl: string): Promise<string[]> {
   return result.tools.map((t: { name: string }) => t.name);
 }
 
-async function callTool(
+async function callToolRaw(
   mcpUrl: string,
   toolName: string,
   args: Record<string, any> = {}
@@ -69,8 +69,19 @@ async function callTool(
     authorization: `Bearer ${MOCK_TOKEN}`,
   });
   await client.connect(mcpUrl);
-  const result = await client.callTool(toolName, args);
-  await client.disconnect();
+  try {
+    return await client.callTool(toolName, args);
+  } finally {
+    await client.disconnect();
+  }
+}
+
+async function callTool(
+  mcpUrl: string,
+  toolName: string,
+  args: Record<string, any> = {}
+): Promise<any> {
+  const result = await callToolRaw(mcpUrl, toolName, args);
 
   // Parse the tool result content
   const content = (result as any)?.content?.[0]?.text;
@@ -271,14 +282,13 @@ describe("Search Code Tools", () => {
         res.json([]);
       });
 
-      await assert.rejects(
-        callTool(mcpUrl, "search_project_code", {
-          project_id: "123",
-          search: "needle",
-          path: "my dir/*",
-        }),
-        /path must not contain whitespace/
-      );
+      const result = await callToolRaw(mcpUrl, "search_project_code", {
+        project_id: "123",
+        search: "needle",
+        path: "my dir/*",
+      });
+      assert.strictEqual(result.isError, true, "Expected recoverable isError tool result");
+      assert.match(result.content?.[0]?.text ?? "", /path must not contain whitespace/);
       assert.strictEqual(called, false, "GitLab must not receive the split filter");
     });
   });

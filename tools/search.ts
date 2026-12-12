@@ -18,6 +18,7 @@ import {
   SearchProjectCodeSchema,
 } from "../schemas.js";
 import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 
 export interface SearchToolDeps {
@@ -71,7 +72,7 @@ function withBlobSearchFilters(params: {
   const filters = (["filename", "path", "extension"] as const).flatMap(name => {
     const value = params[name]?.trim();
     if (value && /\s/.test(value)) {
-      throw new Error(
+      throw new ToolInputError(
         `${name} must not contain whitespace: GitLab ends a ${name}: search filter at the first space`
       );
     }
