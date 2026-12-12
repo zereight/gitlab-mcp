@@ -14,9 +14,9 @@
 
 📖 **[Documentação →](https://zereight.github.io/gitlab-mcp/)** · [llms.txt](./llms.txt) · [llms-full.txt](./llms-full.txt)
 
-**Padrão: 40 ferramentas** (38 `core` + `discover_tools` + `help`). Existem 291 no total (288 em toolsets + `execute_graphql` + `discover_tools` + `help`). Comece enxuto; chame `discover_tools` para ativar mais nesta sessão.
+**Padrão: 40 ferramentas** (38 `core` + `discover_tools` + `help`). Existem 293 no total (290 em toolsets + `execute_graphql` + `discover_tools` + `help`). Comece enxuto; chame `discover_tools` para ativar mais nesta sessão.
 
-> **Orçamento de tokens:** clientes MCP enviam o `tools/list` inteiro ao modelo no início da sessão. Mantenha o padrão (~40 ferramentas, ~11k tokens de schema). Chame `discover_tools` para ativar uma categoria nesta sessão (somente nesta sessão; com `OAUTH_STATELESS_MODE=true` persista uma lista `GITLAB_TOOLSETS`), ou use [Skill + CLI](./docs/getting-started/cli-without-mcp.md) e pule os schemas MCP. **Não defina `GITLAB_TOOLSETS=all`** — carrega quase todas as ferramentas e custa ~65k tokens de schema. Veja [tamanho do tools/list](#tamanho-do-toolslist-medido-em-2026-12-04) e [comparação](./docs/comparison/index.md).
+> **Orçamento de tokens:** clientes MCP enviam o `tools/list` inteiro ao modelo no início da sessão. Mantenha o padrão (~40 ferramentas, ~11k tokens de schema). Chame `discover_tools` para ativar uma categoria nesta sessão (somente nesta sessão; com `OAUTH_STATELESS_MODE=true` persista uma lista `GITLAB_TOOLSETS`), ou use [Skill + CLI](./docs/getting-started/cli-without-mcp.md) e pule os schemas MCP. **Não defina `GITLAB_TOOLSETS=all`** — carrega quase todas as ferramentas e custa ~66k tokens de schema. Veja [tamanho do tools/list](#tamanho-do-toolslist-medido-em-2026-12-06) e [comparação](./docs/comparison/index.md).
 
 Instale o binário `zereight-mcp-gitlab` antes. `npm install -g @zereight/mcp-gitlab`, ou Homebrew `brew tap zereight/gitlab-mcp https://github.com/zereight/gitlab-mcp` e `brew install zereight/gitlab-mcp/zereight-mcp-gitlab`. Listagem oficial no MCP Registry: [`io.github.zereight/gitlab-mcp`](https://registry.modelcontextprotocol.io/?q=io.github.zereight%2Fgitlab-mcp). Instalação em uma linha: `npx -y @zereight/mcp-gitlab@latest`.
 
@@ -68,7 +68,7 @@ Local: claude mcp add gitlab --transport stdio --scope local --env GITLAB_PERSON
 Ou: codex mcp add gitlab --env GITLAB_PERSONAL_ACCESS_TOKEN="$GITLAB_PERSONAL_ACCESS_TOKEN" --env GITLAB_API_URL=https://gitlab.com/api/v4 -- zereight-mcp-gitlab
 Cursor: use o deeplink do README ou docs/clients/cursor.md.
 HTTP remoto: aponte o cliente para https://mcp.example.com/mcp (Streamable HTTP). Claude.ai precisa de GITLAB_MCP_OAUTH nesse host.
-Lista padrão: 40 ferramentas (38 core + discover_tools + help). Expanda com discover_tools. Não defina GITLAB_TOOLSETS=all (carrega ~todos os schemas, ~65k tokens). Não habilite o toolset api sem aceitar o risco de bypass.
+Lista padrão: 40 ferramentas (38 core + discover_tools + help). Expanda com discover_tools. Não defina GITLAB_TOOLSETS=all (carrega ~todos os schemas, ~66k tokens). Não habilite o toolset api sem aceitar o risco de bypass.
 Caminho equivalente sem MCP: npx skills add zereight/gitlab-mcp --skill gitlab-mcp-skill mais a CLI zereight-mcp-gitlab.
 ```
 
@@ -121,7 +121,7 @@ A CLI humana nunca é compactada. Ferramentas destrutivas e `GITLAB_TOOL_POLICY_
 
 **Como autenticar?** No desktop local, `GITLAB_PERSONAL_ACCESS_TOKEN` (ou `GITLAB_PERSONAL_ACCESS_TOKEN_FILE`) é o mais simples. OAuth local é `GITLAB_USE_OAUTH=true`. Claude.ai remoto usa `GITLAB_MCP_OAUTH`. HTTP multi-usuário usa `REMOTE_AUTHORIZATION` e um cabeçalho de token por requisição.
 
-**Por que vejo só ~40 ferramentas?** O toolset `core` padrão tem 38 ferramentas mais o `discover_tools` e o `help` sempre ligados. Isso é intencional: o cliente envia todos os schemas listados ao modelo de uma vez. Chame `discover_tools` sem args para listar categorias e passe uma (`pipelines`, `wiki`, …) para ativá-la nesta sessão. Somente nesta sessão; com `OAUTH_STATELESS_MODE=true` persista uma lista `GITLAB_TOOLSETS`. **Não defina `GITLAB_TOOLSETS=all`** — custa ~65k tokens de schema e ainda **não** habilita `api`.
+**Por que vejo só ~40 ferramentas?** O toolset `core` padrão tem 38 ferramentas mais o `discover_tools` e o `help` sempre ligados. Isso é intencional: o cliente envia todos os schemas listados ao modelo de uma vez. Chame `discover_tools` sem args para listar categorias e passe uma (`pipelines`, `wiki`, …) para ativá-la nesta sessão. Somente nesta sessão; com `OAUTH_STATELESS_MODE=true` persista uma lista `GITLAB_TOOLSETS`. **Não defina `GITLAB_TOOLSETS=all`** — custa ~66k tokens de schema e ainda **não** habilita `api`.
 
 **OAuth local vs MCP OAuth vs auth remota?** OAuth local abre o navegador na mesma máquina do servidor. MCP OAuth é para um servidor HTTPS público e clientes como Claude.ai. Autorização remota encaminha o PAT ou job token do chamador; não há fluxo OAuth.
 
@@ -148,7 +148,7 @@ Suporta PAT, OAuth, modo somente leitura, URLs de API dinâmicas e autorização
 
 ### Por que usar este GitLab MCP?
 
-- **40 ferramentas por padrão (38 `core` + `discover_tools` + `help`); 291 no total** — comece enxuto; chame `discover_tools` para expandir nesta sessão. `GITLAB_TOOLSETS=all` custa ~65k tokens de schema; prefira descoberta sob demanda ou Skill + CLI
+- **40 ferramentas por padrão (38 `core` + `discover_tools` + `help`); 293 no total** — comece enxuto; chame `discover_tools` para expandir nesta sessão. `GITLAB_TOOLSETS=all` custa ~66k tokens de schema; prefira descoberta sob demanda ou Skill + CLI
 - **Revisão de MR em 2 etapas** — `list_merge_request_changed_files` → `get_merge_request_file_diff` em lote
 - **Agent Skill integrado** — orientação de workflows em `skills/gitlab-mcp/`
 - **Autenticação flexível** — Personal Access Token, fluxo OAuth2 local no navegador, proxy MCP OAuth e autorização remota por requisição
@@ -162,12 +162,12 @@ Suporta PAT, OAuth, modo somente leitura, URLs de API dinâmicas e autorização
 |                           | @zereight/mcp-gitlab                                                    | GitLab MCP A (comunidade, estilo CQRS)                    | Servidor MCP oficial do GitLab                                                                                                                                 |
 | ------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Mais indicado para**    | Workflows de agentes de IA                                              | Múltiplas instâncias corporativas / ferramentas agrupadas | Integrado ao GitLab, sem instalação separada                                                                                                                   |
-| **Modelo de ferramentas** | 291 ferramentas: 288 em toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 ferramentas agrupadas `browse_*` / `manage_*`      | Toolsets escolhidos por cabeçalho HTTP                                                                                                                         |
+| **Modelo de ferramentas** | 293 ferramentas: 290 em toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 ferramentas agrupadas `browse_*` / `manage_*`      | Toolsets escolhidos por cabeçalho HTTP                                                                                                                         |
 | **Revisão de MR**         | Diff em lote em 2 etapas                                                | Varia                                                     | `get_merge_request` com diffs                                                                                                                                  |
 | **Node.js**               | >=20.0.0                                                                | Frequentemente >=24                                       | Node.js 20+ para stdio via `mcp-remote`                                                                                                                        |
 | **Licença**               | MIT                                                                     | Varia                                                     | Parte do GitLab                                                                                                                                                |
 
-### Tamanho do tools/list (medido em 2026-12-04)
+### Tamanho do tools/list (medido em 2026-12-06)
 
 O cliente envia o `tools/list` inteiro ao modelo no início da sessão. Os tokens são contagens cl100k_base do JSON compacto (`gpt-tokenizer`), a mesma medida que `test/tools-list-budget.test.ts` verifica.
 
@@ -175,7 +175,7 @@ O cliente envia o `tools/list` inteiro ao modelo no início da sessão. Os token
 | ------ | ----------: | ---------: | -------------------: |
 | Padrão (`core` + `discover_tools` + `help`) | 40 | 48.809 | 10.588 |
 | `GITLAB_TOOL_PROFILE=slim` | 39 | 47.801 | 10.371 |
-| `GITLAB_TOOLSETS=all` | 289 | 300.952 | 64.883 |
+| `GITLAB_TOOLSETS=all` | 291 | 303.566 | 65.561 |
 
 Após alterar descrições ou schemas, meça de novo com `npm run build && npm run test:mock` (`test/tools-list-budget.test.ts`).
 
@@ -262,7 +262,7 @@ O caminho no store é fixado pelo seu lock file; atualize-o com `nix flake updat
 
 Os exemplos usam `zereight-mcp-gitlab`, um alias com menor chance de conflito que o binário legado `mcp-gitlab`. Se o seu cliente MCP não o encontrar, use o caminho absoluto retornado por `which zereight-mcp-gitlab`.
 
-Não quer instalar globalmente? Fixe o `npx` na versão estável anterior (a versão recomendada por esta documentação), por exemplo `npx -y @zereight/mcp-gitlab@3.1.1`. Se você usa `GITLAB_MASKING_ENABLED`, use a 2.3.29 ou posterior (ou `@latest`): versões anteriores retornam em texto puro os valores de variáveis de CI/CD que o GitLab marca como masked ou hidden. Se quiser sempre a versão mais recente, use `npx -y @zereight/mcp-gitlab@latest`. Para testar uma correção já mesclada na `main` antes da próxima versão estável, use `npx -y @zereight/mcp-gitlab@next`, um build de pré-lançamento que não é indicado para produção. O servidor exibe um aviso no stderr durante a inicialização quando existe uma versão mais nova disponível (desative com `GITLAB_DISABLE_VERSION_CHECK=true`).
+Não quer instalar globalmente? Fixe o `npx` na versão estável anterior (a versão recomendada por esta documentação), por exemplo `npx -y @zereight/mcp-gitlab@3.1.2`. Se você usa `GITLAB_MASKING_ENABLED`, use a 2.3.29 ou posterior (ou `@latest`): versões anteriores retornam em texto puro os valores de variáveis de CI/CD que o GitLab marca como masked ou hidden. Se quiser sempre a versão mais recente, use `npx -y @zereight/mcp-gitlab@latest`. Para testar uma correção já mesclada na `main` antes da próxima versão estável, use `npx -y @zereight/mcp-gitlab@next`, um build de pré-lançamento que não é indicado para produção. O servidor exibe um aviso no stderr durante a inicialização quando existe uma versão mais nova disponível (desative com `GITLAB_DISABLE_VERSION_CHECK=true`).
 
 #### Instalação com um clique no Claude Desktop (MCP Bundle)
 
@@ -291,7 +291,7 @@ Alguns clientes MCP, como o GitHub Copilot CLI, têm problemas com variáveis de
 - `--token` - GitLab Personal Access Token (substitui `GITLAB_PERSONAL_ACCESS_TOKEN`)
 - `--api-url` - URL da API do GitLab (substitui `GITLAB_API_URL`)
 - `--permission-mode` - nível de permissão: `readonly`, `modify` (sem ferramentas de exclusão ou teardown; o `gitlab_api_request` opt-in ainda permite `POST`/`PUT`/`PATCH`) ou `full` (substitui `GITLAB_PERMISSION_MODE`, padrão `full`)
-- `--toolsets` - toolsets nomeados (substitui `GITLAB_TOOLSETS`; sem valor usa o padrão enxuto `core`). Não passe `all` a menos que aceite ~65k tokens de schema. `gitlab_api_request` exige `--toolsets=api`
+- `--toolsets` - toolsets nomeados (substitui `GITLAB_TOOLSETS`; sem valor usa o padrão enxuto `core`). Não passe `all` a menos que aceite ~66k tokens de schema. `gitlab_api_request` exige `--toolsets=api`
 - `--tools=list_issues` - adiciona ferramentas individuais (substitui `GITLAB_TOOLS`)
 - `--disable-version-check=true` - desativa o aviso de nova versão na inicialização (substitui `GITLAB_DISABLE_VERSION_CHECK`)
 - `--masking-enabled=true` - ativa o mascaramento de respostas de texto (substitui `GITLAB_MASKING_ENABLED`)
@@ -491,7 +491,7 @@ Para implantações multiusuário ou multitenant em que cada chamador fornece se
 | `REMOTE_AUTHORIZATION`                                         | sim         | Defina como `true` para habilitar                                                                                                                                                                                                                                                            |
 | `STREAMABLE_HTTP`                                              | sim         | Deve ser `true`                                                                                                                                                                                                                                                                              |
 | `ENABLE_DYNAMIC_API_URL`                                       | opcional    | Permite definir a URL do GitLab por requisição pelo header `X-GitLab-API-URL`                                                                                                                                                                                                                |
-| `GITLAB_ALLOWED_HOSTS`                                         | opcional    | Lista de hosts permitidos para `X-GitLab-API-URL`, separados por vírgula; os hosts em `GITLAB_API_URL` são sempre permitidos. Também são confiáveis como destinos de redirecionamento de requisições REST e downloads (assets de release, artefatos de jobs, anexos enviados); liste aqui hosts de rede privada |
+| `GITLAB_ALLOWED_HOSTS`                                         | opcional    | Lista de hosts permitidos para `X-GitLab-API-URL`, separados por vírgula; os hosts em `GITLAB_API_URL` são sempre permitidos. Também são confiáveis como destinos de redirecionamento de requisições REST e downloads (assets de release, artefatos de jobs, anexos enviados); liste aqui hosts de rede privada e, se as requisições retornarem 401 atrás de single sign-on, os hosts de login do proxy SSO / gateway OIDC / provedor de identidade ([detalhes](./docs/configuration/environment-variables.md#single-sign-on-redirects)). **Os hosts listados recebem o token, os cookies e o corpo da requisição; liste apenas hosts em que você confia totalmente** |
 | `GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY`                  | opcional    | Permite apenas `initialize`, `notifications/initialized`, `tools/list` e `server/discover` sem autenticação (chamadas de ferramentas continuam exigindo autenticação)                                                                                                                        |
 | `MCP_SERVER_URL` / `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` | opcional    | Hosts/origens públicos permitidos para `/mcp`, usados na proteção contra DNS rebinding                                                                                                                                                                                                       |
 | `MCP_TRUST_PROXY`                                              | opcional    | Confia nos headers `Forwarded` / `X-Forwarded-*` atrás de um reverse proxy (URLs de download, `req.ip` do Express, rate limiting por IP em `/mcp` e rate limiting do OAuth)                                                                                                                  |

@@ -4,7 +4,7 @@ Agent-workflow-optimized [GitLab MCP](https://github.com/zereight/gitlab-mcp) se
 projects, merge requests, issues, pipelines, wiki, releases, tags, milestones, and more from
 AI clients such as Claude Code, VS Code, Cursor, and Copilot.
 
-- 291 tools: 288 in toolsets + `execute_graphql` + `discover_tools` + `help` for on-demand activation
+- 293 tools: 290 in toolsets + `execute_graphql` + `discover_tools` + `help` for on-demand activation
 - Personal Access Token, OAuth2, read-only mode, and remote authorization
 - stdio, SSE, and Streamable HTTP transports
 - Works with gitlab.com and self-hosted instances
@@ -63,7 +63,7 @@ unreachable.
 | `HOST`                           | `127.0.0.1`                  | Set `0.0.0.0` inside containers                    |
 | `PORT`                           | `3002`                       | HTTP port for SSE / Streamable HTTP                |
 | `GITLAB_PERMISSION_MODE`         | `full`                       | `readonly`, `modify`, or `full`                    |
-| `GITLAB_TOOLSETS`                | lean `core` when unset       | Comma-separated toolset IDs. A non-empty value replaces the default core set. Include `core` to keep that set. Do not set `all` unless you accept ~65k schema tokens; prefer `discover_tools`. |
+| `GITLAB_TOOLSETS`                | lean `core` when unset       | Comma-separated toolset IDs. A non-empty value replaces the default core set. Include `core` to keep that set. Do not set `all` unless you accept ~66k schema tokens; prefer `discover_tools`. |
 | `GITLAB_ALLOWED_PROJECT_IDS`     | —                            | Comma-separated project allowlist                  |
 | `REMOTE_AUTHORIZATION`           | `false`                      | Multi-user mode, each caller sends its own token   |
 

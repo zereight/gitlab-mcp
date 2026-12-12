@@ -17,12 +17,12 @@
     "url": "https://github.com/zereight/gitlab-mcp",
     "source": "github"
   },
-  "version": "3.1.2",
+  "version": "3.1.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@zereight/mcp-gitlab",
-      "version": "3.1.2",
+      "version": "3.1.3",
       "transport": {
         "type": "stdio"
       },
@@ -105,7 +105,7 @@
         },
         {
           "name": "GITLAB_TOOLSETS",
-          "description": "Optional comma-separated toolset ids (projects, issues, merge_requests, …). Unset keeps the lean core default plus discover_tools. Do not set all unless you accept loading ~all schemas (~65k tokens).",
+          "description": "Optional comma-separated toolset ids (projects, issues, merge_requests, …). Unset keeps the lean core default plus discover_tools. Do not set all unless you accept loading ~all schemas (~66k tokens).",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
@@ -185,7 +185,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/zereight050/gitlab-mcp:3.1.2",
+      "identifier": "docker.io/zereight050/gitlab-mcp:3.1.3",
       "transport": {
         "type": "stdio"
       },
@@ -268,7 +268,7 @@
         },
         {
           "name": "GITLAB_TOOLSETS",
-          "description": "Optional comma-separated toolset ids (projects, issues, merge_requests, …). Unset keeps the lean core default plus discover_tools. Do not set all unless you accept loading ~all schemas (~65k tokens).",
+          "description": "Optional comma-separated toolset ids (projects, issues, merge_requests, …). Unset keeps the lean core default plus discover_tools. Do not set all unless you accept loading ~all schemas (~66k tokens).",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

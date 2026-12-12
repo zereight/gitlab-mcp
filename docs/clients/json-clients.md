@@ -23,7 +23,7 @@ Or with npm:
 npm install -g @zereight/mcp-gitlab
 ```
 
-Leave `GITLAB_TOOLSETS` unset so the server stays on the lean default (~40 tools). Call `discover_tools` to expand this session (session-only; with `OAUTH_STATELESS_MODE=true` persist a named `GITLAB_TOOLSETS` list). Do not set `GITLAB_TOOLSETS=all` (loads ~all schemas, ~65k tokens). Skill + CLI skips MCP schemas: [CLI without MCP](../getting-started/cli-without-mcp.md).
+Leave `GITLAB_TOOLSETS` unset so the server stays on the lean default (~40 tools). Call `discover_tools` to expand this session (session-only; with `OAUTH_STATELESS_MODE=true` persist a named `GITLAB_TOOLSETS` list). Do not set `GITLAB_TOOLSETS=all` (loads ~all schemas, ~66k tokens). Skill + CLI skips MCP schemas: [CLI without MCP](../getting-started/cli-without-mcp.md).
 
 Use the local stdio server fields that your client expects and map in these values:
 
@@ -33,7 +33,7 @@ Use the local stdio server fields that your client expects and map in these valu
 
 The examples use `zereight-mcp-gitlab`, a less collision-prone alias for the legacy `mcp-gitlab` binary. If your client cannot find it, use the absolute path from `which zereight-mcp-gitlab`.
 
-No global install? Pin `npx` to the previous stable release, for example use `command: "npx"` with `args: ["-y", "@zereight/mcp-gitlab@3.1.1"]` before any server flags. Use `@zereight/mcp-gitlab@latest` if you always want the newest release.
+No global install? Pin `npx` to the previous stable release, for example use `command: "npx"` with `args: ["-y", "@zereight/mcp-gitlab@3.1.2"]` before any server flags. Use `@zereight/mcp-gitlab@latest` if you always want the newest release.
 
 ## Reusable PAT server block
 

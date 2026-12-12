@@ -80,10 +80,28 @@ const STREAMABLE_HTTP_AUTH_TOKEN = getConfig(
  */
 function buildDownloadUrl(type: string, projectId: string, params: Record<string, string>): string {
   // Decoded once, like the /downloads proxy does, so both check the same value
-  const resourceParams = {
+  return buildSignedDownloadUrl(type, {
     ...params,
     project_id: getEffectiveProjectId(decodeURIComponent(projectId)),
-  };
+  });
+}
+
+/**
+ * Build a download proxy URL for a group resource (an upload in an epic, for example).
+ * It never falls back to a default project: a group download is refused under strict
+ * project scope, like the other group tools, and is otherwise not limited to the
+ * project allowlist.
+ */
+function buildGroupDownloadUrl(
+  type: string,
+  groupId: string,
+  params: Record<string, string>
+): string {
+  rejectIfStrictProjectScope("download_attachment with group_id");
+  return buildSignedDownloadUrl(type, { ...params, group_id: groupId });
+}
+
+function buildSignedDownloadUrl(type: string, resourceParams: Record<string, string>): string {
   const base =
     MCP_SERVER_URL || sessionAuthStore.getStore()?.publicBaseUrl || `http://${HOST}:${PORT}`;
   const baseUrl = new URL(base);
@@ -268,7 +286,10 @@ import {
   pruneUnsupportedWidgetSelections,
   type UnsupportedWidgetSelections,
 } from "./utils/work-item-widget-compat.js";
-import { fetchWithValidatedRedirects } from "./utils/safe-redirect-fetch.js";
+import {
+  fetchWithValidatedRedirects,
+  setRedirectWarningLogger,
+} from "./utils/safe-redirect-fetch.js";
 import { fetchStatusBeforeDeadline } from "./utils/poll-deadline.js";
 import {
   getUniqueApprovalUsers,
@@ -354,6 +375,7 @@ import { configureVariableTools, handleVariableToolCall } from "./tools/variable
 import { configureWebhookTools, handleWebhookToolCall } from "./tools/webhooks.js";
 import { configureSnippetTools, handleSnippetToolCall } from "./tools/snippets.js";
 import { configureTodoTools, handleTodoToolCall } from "./tools/todos.js";
+import { configureTimeTrackingTools, handleTimeTrackingToolCall } from "./tools/time-tracking.js";
 import { configureOrbitTools, handleOrbitToolCall } from "./tools/orbit.js";
 import {
   configureDependencyProxyTools,
@@ -1502,7 +1524,7 @@ configureGitLabRequestContext({
   getOAuthAccessToken,
 });
 
-// The wiki, milestone, label, tag, variable, webhook, snippet, todo, and orbit handlers call back into the fetch,
+// The wiki, milestone, label, tag, variable, webhook, snippet, todo, orbit, and time tracking handlers call back into the fetch,
 // error handling, and project scope helpers below; fetch is read at call time because the cookie
 // reload replaces it.
 configureWikiTools({
@@ -1555,6 +1577,11 @@ configureOrbitTools({
   handleGitLabError,
   rejectIfStrictProjectScope,
 });
+configureTimeTrackingTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+});
 
 // Auth retry helpers — extracted to auth-retry.ts for testability (no side effects)
 export {
@@ -1567,6 +1594,9 @@ import { validateConfiguration } from "./config-validate.js";
 
 // Session and token state lives in auth/session-store.ts. The cookie jar still loads
 // lazily on the first request (auth/session-store.ts starts with no cookie mtime).
+// The "credentials withheld on redirect" warning goes to this logger, so it is flushed with
+// the tool call error that usually follows it (for example a 401 from a sign-in page).
+setRedirectWarningLogger(logger);
 configureSessionStore({
   logger,
   // A function, not the const itself: isTrustedGitLabRedirectHost is declared further down
@@ -8766,6 +8796,16 @@ async function getCommitDiff(
 
     if (full_diff) {
       url.searchParams.append("page", page.toString());
+      // Without per_page GitLab sends 20 diffs a page, so a threshold above 20 would stop
+      // after a full first page. The CLI path skips startup validation, so a NaN or
+      // out-of-range value is not sent and only the empty-page stop below applies.
+      if (
+        Number.isInteger(GITLAB_COMMIT_FILES_PER_PAGE) &&
+        GITLAB_COMMIT_FILES_PER_PAGE >= 1 &&
+        GITLAB_COMMIT_FILES_PER_PAGE <= 100
+      ) {
+        url.searchParams.append("per_page", GITLAB_COMMIT_FILES_PER_PAGE.toString());
+      }
     }
 
     const response = await fetch(url.toString(), {
@@ -9649,20 +9689,34 @@ interface DownloadAttachmentResult {
   byteLength?: number;
 }
 
+/** Where an upload lives: GitLab serves each one only from the scope it was uploaded to. */
+type UploadScope = { projectId: string } | { groupId: string };
+
+// GitLab answers 404 when the scope is wrong, so the hint names the other one.
+const PROJECT_UPLOAD_NOT_FOUND_HINT =
+  "check project_id, secret, and filename. If the upload is in an epic or another group-level work item, pass group_id (the work item's namespace) instead of project_id.";
+const GROUP_UPLOAD_NOT_FOUND_HINT =
+  "check group_id, secret, and filename. If the upload is in a project's issue, merge request, or wiki, pass project_id instead of group_id.";
+
 async function downloadAttachment(
-  projectId: string,
+  scope: UploadScope,
   secret: string,
   filename: string,
   localPath?: string,
   metadataOnly = false
 ): Promise<DownloadAttachmentResult> {
-  const effectiveProjectId = getEffectiveProjectId(projectId);
+  // The segment encoder decodes first, so group%2Fsubgroup and group/subgroup both
+  // reach GitLab as one group%2Fsubgroup segment.
+  const scopePath =
+    "groupId" in scope
+      ? `groups/${encodeGitLabPathSegment(scope.groupId)}`
+      : `projects/${encodeGitLabPathSegment(getEffectiveProjectId(scope.projectId))}`;
   const requestedFilename = getSafeAttachmentFilename(filename);
 
   const fetchUpload = (name: string) =>
     fetchWithValidatedRedirects(
       new URL(
-        `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/uploads/${encodeGitLabPathSegment(secret)}/${encodeGitLabPathSegment(name)}`
+        `${getEffectiveApiUrl()}/${scopePath}/uploads/${encodeGitLabPathSegment(secret)}/${encodeGitLabPathSegment(name)}`
       ).toString(),
       downloadRedirectOptions()
     );
@@ -9685,7 +9739,10 @@ async function downloadAttachment(
   }
 
   if (!response.ok) {
-    await handleGitLabError(response);
+    await handleGitLabErrorWithNotFoundHint(
+      response,
+      "groupId" in scope ? GROUP_UPLOAD_NOT_FOUND_HINT : PROJECT_UPLOAD_NOT_FOUND_HINT
+    );
   }
 
   const mimeType = getImageMimeType(safeFilename);
@@ -10579,6 +10636,10 @@ async function handleToolCall(params: any, context: ToolCallContext) {
       case "mark_todo_done":
       case "mark_all_todos_done":
         return await handleTodoToolCall(params);
+
+      case "set_time_estimate":
+      case "add_spent_time":
+        return await handleTimeTrackingToolCall(params);
 
       case "get_merge_request": {
         const args = GetMergeRequestSchema.parse(params.arguments);
@@ -12730,6 +12791,16 @@ async function handleToolCall(params: any, context: ToolCallContext) {
 
       case "download_attachment": {
         const args = DownloadAttachmentSchema.parse(params.arguments);
+        // The schema allows exactly one of the two.
+        const scope: UploadScope =
+          args.group_id !== undefined
+            ? { groupId: args.group_id }
+            : { projectId: args.project_id ?? "" };
+        if ("groupId" in scope) {
+          // A group upload belongs to no project, so a strict project scope refuses it,
+          // as it does the other group tools.
+          rejectIfStrictProjectScope("download_attachment with group_id");
+        }
 
         if (IS_REMOTE && args.local_path) {
           throw new Error(
@@ -12740,10 +12811,11 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         // In remote mode for non-image files, return proxy URL
         const mimeType = getImageMimeType(args.filename);
         if (IS_REMOTE && !mimeType) {
-          const downloadUrl = buildDownloadUrl("attachment", args.project_id, {
-            secret: args.secret,
-            filename: args.filename,
-          });
+          const resourceParams = { secret: args.secret, filename: args.filename };
+          const downloadUrl =
+            "groupId" in scope
+              ? buildGroupDownloadUrl("group-attachment", scope.groupId, resourceParams)
+              : buildDownloadUrl("attachment", scope.projectId, resourceParams);
           return {
             content: [
               {
@@ -12766,7 +12838,7 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         }
 
         const result = await downloadAttachment(
-          args.project_id,
+          scope,
           args.secret,
           args.filename,
           args.local_path,
@@ -13206,6 +13278,8 @@ function buildDownloadProxyDeps(): DownloadProxyDependencies {
     getEffectiveProjectId,
     enableDynamicProjectScope: ENABLE_DYNAMIC_PROJECT_SCOPE,
     defaultAllowedProjectIds: GITLAB_ALLOWED_PROJECT_IDS,
+    enableStrictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+    defaultProjectId: GITLAB_PROJECT_ID,
     getDispatcherForUrl: clientPool.getDispatcherForUrl.bind(clientPool),
     fetch: undiciFetch,
     logger,
