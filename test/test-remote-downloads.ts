@@ -41,6 +41,28 @@ const MINIMAL_PNG = Buffer.from(
 
 const LARGE_FILE_TOKEN = 'glpat-largefile-test-token';
 const ATTACHMENT_TOKEN = 'glpat-attachment-test-token';
+const GROUP_ATTACHMENT_TOKEN = 'glpat-group-attachment-test-token';
+const STRICT_SCOPE_TOKEN = 'glpat-strict-scope-test-token';
+
+// An upload in an epic or another group-level work item belongs to the group.
+const TEST_GROUP_PATH = 'my-group/sub';
+const ENCODED_GROUP_PATH = encodeURIComponent(TEST_GROUP_PATH);
+const GROUP_UPLOAD_PATH = `/groups/${ENCODED_GROUP_PATH}/uploads/${TEST_SECRET}`;
+
+/** Serve the group's uploads on `mock` and record the API path of every request they get. */
+function addGroupUploadHandlers(mock: MockGitLabServer, requests: string[]): void {
+  const record = (req: { originalUrl: string }) => requests.push(req.originalUrl.replace(/^\/api\/v4/, ''));
+  mock.addMockHandler('get', `${GROUP_UPLOAD_PATH}/epic-notes.txt`, (req, res) => {
+    record(req);
+    res.set('Content-Type', 'text/plain');
+    res.send('group notes');
+  });
+  mock.addMockHandler('get', `${GROUP_UPLOAD_PATH}/epic.png`, (req, res) => {
+    record(req);
+    res.set('Content-Type', 'image/png');
+    res.send(MINIMAL_PNG);
+  });
+}
 
 const FAKE_ZIP = Buffer.from('PK\x03\x04fake-zip-content-for-testing');
 
@@ -75,13 +97,15 @@ describe('Remote Downloads - Download Proxy Endpoint', { timeout: 30_000 }, () =
   let mockGitLab: MockGitLabServer;
   let server: ServerInstance;
   let serverPort: number;
+  const groupRequests: string[] = [];
 
   before(async () => {
     const mockPort = await findMockServerPort();
     mockGitLab = new MockGitLabServer({
       port: mockPort,
-      validTokens: [MOCK_TOKEN, LARGE_FILE_TOKEN, ATTACHMENT_TOKEN],
+      validTokens: [MOCK_TOKEN, LARGE_FILE_TOKEN, ATTACHMENT_TOKEN, GROUP_ATTACHMENT_TOKEN],
     });
+    addGroupUploadHandlers(mockGitLab, groupRequests);
 
     // Mock artifact download
     mockGitLab.addMockHandler('get', `/projects/${TEST_PROJECT_ID}/jobs/${TEST_JOB_ID}/artifacts`, (_req, res) => {
@@ -223,6 +247,29 @@ describe('Remote Downloads - Download Proxy Endpoint', { timeout: 30_000 }, () =
     assert.strictEqual(await res.text(), 'macOS document content');
   });
 
+  test('group-attachment streams a group upload from /groups/:id/uploads', async () => {
+    // The rate limit is 2 per token per minute, so the group tests have their own token.
+    const res = await fetch(
+      `http://${HOST}:${serverPort}/downloads/group-attachment?group_id=${encodeURIComponent(TEST_GROUP_PATH)}&secret=${TEST_SECRET}&filename=epic-notes.txt`,
+      { headers: { 'Private-Token': GROUP_ATTACHMENT_TOKEN } }
+    );
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(await res.text(), 'group notes');
+    assert.deepStrictEqual(groupRequests, [`${GROUP_UPLOAD_PATH}/epic-notes.txt`]);
+  });
+
+  test('group-attachment without group_id returns 400', async () => {
+    const res = await fetch(
+      `http://${HOST}:${serverPort}/downloads/group-attachment?project_id=${TEST_PROJECT_ID}&secret=${TEST_SECRET}&filename=epic-notes.txt`,
+      { headers: { 'Private-Token': GROUP_ATTACHMENT_TOKEN } }
+    );
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json() as { error: string };
+    assert.match(body.error, /group_id, secret, and filename are required/);
+  });
+
   test('returns 429 after exceeding rate limit', async () => {
     // Use a different token to get a fresh rate limit counter
     const rateLimitToken = 'glpat-ratelimit-test-token';
@@ -317,6 +364,7 @@ describe('Remote Downloads - Tool Behavior via MCP Protocol', { timeout: 60_000 
   let server: ServerInstance;
   let serverPort: number;
   let sessionId: string;
+  const groupRequests: string[] = [];
 
   before(async () => {
     const mockPort = await findMockServerPort();
@@ -348,6 +396,8 @@ describe('Remote Downloads - Tool Behavior via MCP Protocol', { timeout: 60_000 
     mockGitLab.addMockHandler('post', `/projects/${TEST_PROJECT_ID}/uploads`, (req, res) => {
       res.status(201).json(MOCK_UPLOAD_RESPONSE);
     });
+
+    addGroupUploadHandlers(mockGitLab, groupRequests);
 
     await mockGitLab.start();
 
@@ -639,6 +689,73 @@ describe('Remote Downloads - Tool Behavior via MCP Protocol', { timeout: 60_000 
     assert.ok(imageBlock!.data && imageBlock!.data.length > 0, 'Should have non-empty base64 data');
   });
 
+  test('download_attachment with group_id returns a group-attachment download_url', async () => {
+    const result = await callTool(19, 'download_attachment', {
+      group_id: TEST_GROUP_PATH,
+      secret: TEST_SECRET,
+      filename: 'epic-notes.txt',
+    });
+
+    const text = result.result?.content?.find(c => c.type === 'text')?.text;
+    assert.ok(text, `Should have text content, got ${JSON.stringify(result)}`);
+    const issuedUrl = new URL(JSON.parse(text).download_url);
+    // Earlier tests in this session sent forwarded headers, so the issued URL may carry
+    // their public base; redeem the same query on the local server.
+    assert.ok(issuedUrl.pathname.endsWith('/downloads/group-attachment'), `unexpected URL ${issuedUrl}`);
+    const downloadUrl = new URL(`/downloads/group-attachment${issuedUrl.search}`, `http://${HOST}:${serverPort}`);
+    assert.strictEqual(downloadUrl.searchParams.get('group_id'), TEST_GROUP_PATH);
+    assert.strictEqual(downloadUrl.searchParams.get('secret'), TEST_SECRET);
+    assert.strictEqual(downloadUrl.searchParams.get('filename'), 'epic-notes.txt');
+    assert.strictEqual(downloadUrl.searchParams.has('project_id'), false, 'a group upload names no project');
+    assert.ok(downloadUrl.searchParams.get('_token'), 'URL should contain embedded auth token');
+
+    // The URL works without auth headers and reaches the group's uploads route.
+    groupRequests.length = 0;
+    const downloadRes = await fetch(downloadUrl);
+    assert.strictEqual(downloadRes.status, 200);
+    assert.strictEqual(await downloadRes.text(), 'group notes');
+    assert.deepStrictEqual(groupRequests, [`${GROUP_UPLOAD_PATH}/epic-notes.txt`]);
+
+    // The token is bound to the group resource: another group, or the project route, is refused.
+    const otherGroup = new URL(downloadUrl);
+    otherGroup.searchParams.set('group_id', 'other-group');
+    assert.strictEqual((await fetch(otherGroup)).status, 403);
+
+    const asProject = new URL(downloadUrl);
+    asProject.pathname = '/downloads/attachment';
+    asProject.searchParams.delete('group_id');
+    asProject.searchParams.set('project_id', TEST_PROJECT_ID);
+    assert.strictEqual((await fetch(asProject)).status, 403);
+    assert.deepStrictEqual(groupRequests, [`${GROUP_UPLOAD_PATH}/epic-notes.txt`], 'refused URLs reach no upload');
+  });
+
+  test('download_attachment with group_id returns an image inline', async () => {
+    groupRequests.length = 0;
+    const result = await callTool(20, 'download_attachment', {
+      group_id: ENCODED_GROUP_PATH,
+      secret: TEST_SECRET,
+      filename: 'epic.png',
+    });
+
+    const imageBlock = result.result?.content?.find(c => c.type === 'image');
+    assert.ok(imageBlock, `Should contain an image content block, got ${JSON.stringify(result)}`);
+    assert.strictEqual(imageBlock.data, MINIMAL_PNG.toString('base64'));
+    assert.deepStrictEqual(groupRequests, [`${GROUP_UPLOAD_PATH}/epic.png`]);
+  });
+
+  test('download_attachment with both project_id and group_id is rejected', async () => {
+    const result = await callTool(21, 'download_attachment', {
+      project_id: TEST_PROJECT_ID,
+      group_id: TEST_GROUP_PATH,
+      secret: TEST_SECRET,
+      filename: 'epic-notes.txt',
+    });
+
+    assert.strictEqual(result.result?.isError, true, `Should be rejected, got ${JSON.stringify(result)}`);
+    const text = result.result?.content?.find(c => c.type === 'text')?.text ?? '';
+    assert.match(text, /exactly one of project_id or group_id/);
+  });
+
   test('upload_markdown with content+filename works', async () => {
     const fileContent = Buffer.from('hello upload test').toString('base64');
     const result = await callTool(13, 'upload_markdown', {
@@ -677,5 +794,100 @@ describe('Remote Downloads - Tool Behavior via MCP Protocol', { timeout: 60_000 
     );
     const text = result.result?.content?.find(c => c.type === 'text')?.text ?? '';
     assert.match(text, /^Invalid arguments for upload_markdown: /);
+  });
+});
+
+describe('Remote Downloads - group uploads under ENABLE_STRICT_PROJECT_SCOPE', { timeout: 60_000 }, () => {
+  let mockGitLab: MockGitLabServer;
+  let server: ServerInstance;
+  const serverPort = 3520;
+  const groupRequests: string[] = [];
+
+  before(async () => {
+    const mockPort = await findMockServerPort();
+    mockGitLab = new MockGitLabServer({ port: mockPort, validTokens: [STRICT_SCOPE_TOKEN] });
+    addGroupUploadHandlers(mockGitLab, groupRequests);
+    await mockGitLab.start();
+
+    server = await launchServer({
+      mode: TransportMode.STREAMABLE_HTTP,
+      port: serverPort,
+      timeout: 10_000,
+      env: {
+        STREAMABLE_HTTP: 'true',
+        REMOTE_AUTHORIZATION: 'true',
+        MCP_SERVER_URL: '',
+        GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
+        GITLAB_TOOLSETS: 'users',
+        GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID,
+        ENABLE_STRICT_PROJECT_SCOPE: 'true',
+      },
+    });
+  });
+
+  after(async () => {
+    if (server) server.kill();
+    if (mockGitLab) await mockGitLab.stop();
+  });
+
+  test('the proxy refuses a group download with header auth', async () => {
+    const res = await fetch(
+      `http://${HOST}:${serverPort}/downloads/group-attachment?group_id=${ENCODED_GROUP_PATH}&secret=${TEST_SECRET}&filename=epic-notes.txt`,
+      { headers: { 'Private-Token': STRICT_SCOPE_TOKEN } }
+    );
+
+    assert.strictEqual(res.status, 403);
+    const body = await res.json() as { error: string };
+    assert.match(body.error, /ENABLE_STRICT_PROJECT_SCOPE/);
+    assert.deepStrictEqual(groupRequests, [], 'the group is never requested');
+  });
+
+  test('the tool refuses group_id', async () => {
+    const initRes = await fetch(`http://${HOST}:${serverPort}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json, text/event-stream',
+        'Private-Token': STRICT_SCOPE_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'test-remote-downloads-strict', version: '1.0' },
+        },
+      }),
+    });
+    assert.strictEqual(initRes.status, 200);
+    const sessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(sessionId, 'Should receive a session ID');
+    await initRes.text();
+
+    const res = await fetch(`http://${HOST}:${serverPort}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json, text/event-stream',
+        'Private-Token': STRICT_SCOPE_TOKEN,
+        'mcp-session-id': sessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'download_attachment',
+          arguments: { group_id: TEST_GROUP_PATH, secret: TEST_SECRET, filename: 'epic-notes.txt' },
+        },
+      }),
+    });
+    const result = parseSSE(await res.text()).find(r => r.id === 2);
+    const text = [result?.error?.message ?? '', ...(result?.result?.content ?? []).map(c => c.text ?? '')].join(' ');
+    assert.match(text, /group_id is not allowed while a project allowlist is in effect/, `expected a refusal, got ${JSON.stringify(result)}`);
+    assert.doesNotMatch(text, /download_url/);
+    assert.deepStrictEqual(groupRequests, []);
   });
 });

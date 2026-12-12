@@ -116,6 +116,13 @@ CLI: `--list-summary-default`
 mime type, and byte length without inline image bytes or a saved file. Default
 `false` keeps the existing download behavior.
 
+`download_attachment` takes exactly one of `project_id` or `group_id`. GitLab
+serves an upload only from the scope it was uploaded to: files attached to an
+epic or another group-level work item are group uploads, so pass `group_id` (the
+work item's namespace) for them. The server then calls
+`GET /groups/:id/uploads/:secret/:filename` (GitLab 17.4 or later), and in
+remote mode returns a `/downloads/group-attachment` URL for non-image files.
+
 ## Response masking
 
 ### `GITLAB_MASKING_ENABLED`
@@ -267,10 +274,11 @@ instances that do not accept Bearer PAT authentication. OAuth tokens still use
 `Authorization: Bearer`.
 
 > **Note:** With `GITLAB_IS_OLD=true`, ordinary API requests send the PAT in
-> `Private-Token` and follow redirects without the download path's credential
-> filtering. A cross-origin redirect from the configured GitLab server can
-> therefore expose the PAT. Prefer Bearer auth when your GitLab version
-> supports it.
+> `Private-Token`. Redirects follow the same rules as with Bearer auth: a cross-origin
+> redirect to a host that is neither a `GITLAB_API_URL` host nor listed in
+> [`GITLAB_ALLOWED_HOSTS`](#gitlab_allowed_hosts) goes without the `Private-Token`
+> header (see [Single sign-on redirects](#single-sign-on-redirects)). Prefer Bearer
+> auth when your GitLab version supports it.
 
 ### `GITLAB_JOB_TOKEN`
 
@@ -279,6 +287,11 @@ Optional GitLab CI job token.
 ### `GITLAB_AUTH_COOKIE_PATH`
 
 Optional Netscape cookie file path for cookie-based authentication.
+
+If GitLab sits behind a single sign-on proxy, an OIDC gateway or an identity provider on
+another host, the cookies are sent on a redirect to that host only when it is listed in
+`GITLAB_ALLOWED_HOSTS`. See [Single sign-on redirects](#single-sign-on-redirects) for
+what to list, the security trade-off, and the warning that names the host.
 
 ### `GITLAB_USE_OAUTH`
 
@@ -665,6 +678,9 @@ Notes:
   only return a `download_url` for a project in the scope. The scope is sealed
   into the URL's download token, so `/downloads/*` also refuses (`403`) any
   other project, although it runs outside the session.
+- `download_attachment` with `group_id` downloads a group upload, which belongs
+  to no project. Like the other group tools, it is limited by
+  `ENABLE_STRICT_PROJECT_SCOPE`, not by the project scope itself.
 - A `/downloads/*` request authenticated by `Private-Token`, `JOB-TOKEN`, or
   `Authorization` instead of a download token is held to its own
   `X-GitLab-Allowed-Project-Ids` header, validated as above (`401`), and refuses
@@ -710,8 +726,9 @@ While an allowlist is in effect, strict scope:
 - refuses instance-wide and group-wide tools that cannot be limited to allowed
   projects: `search_code`, `search_group_code`, `list_events`, the todo tools,
   `list_ci_catalog_resources`, `list_namespaces`, `get_namespace`,
-  `verify_namespace`, group webhooks, and the group merge request, member,
-  wiki, milestone, and iteration tools
+  `verify_namespace`, group webhooks, group uploads (`download_attachment`
+  with `group_id`, and `/downloads/group-attachment`), and the group merge
+  request, member, wiki, milestone, and iteration tools
 
 User lookups (`get_users`, `get_user`, `whoami`) and `health_check` stay
 available under strict scope. They return account metadata, not project data,
@@ -748,10 +765,9 @@ as a CI/CD variable or a trigger token, so it is sent only where the credentials
 a redirect towards a host that would get the request without them is refused. A `303`, and
 a `301` or `302` after a `POST`, is still followed as a `GET` without the body.
 
-If GitLab sits behind a single sign-on proxy whose sign-in page is on another host, a
-request that the proxy bounces to that page reaches it without the cookies, so the
-sign-in does not complete. Listing the sign-in host here keeps the cookies on that hop,
-and also sends it the GitLab credential headers, so list it only if you trust it with them.
+GitLab behind a single sign-on proxy, an OIDC gateway or an identity provider on
+another host needs its sign-in hosts listed here; see
+[Single sign-on redirects](#single-sign-on-redirects).
 
 A redirect that would downgrade an HTTPS request to cleartext HTTP is refused outright,
 for every target including a trusted host. An instance that serves release assets from a
@@ -765,6 +781,61 @@ here because `undici` derives the TLS `servername` from the request host: rewrit
 request to an IP literal would drop hostname verification and bypass the per-origin
 proxy routing used for `HTTP_PROXY` / `NO_PROXY`. Downloads to arbitrary public hosts
 are allowed, which is required for GitLab object storage.
+
+#### Single sign-on redirects
+
+Some instances sit behind a single sign-on proxy, an OIDC gateway (for example
+`oauth2-proxy`), or an identity provider whose sign-in pages are on another host. There, a
+request can be redirected to the sign-in host, then perhaps to the identity provider, and
+then back to GitLab. This is common with [`GITLAB_AUTH_COOKIE_PATH`](#gitlab_auth_cookie_path),
+whose cookies carry the sign-in session.
+
+Since v3.1.2, REST calls follow a redirect to a host that is neither a `GITLAB_API_URL`
+host nor listed here without the credentials and without the request body. Because the
+credentials stay off every later hop, the request that comes back to GitLab is not
+authenticated either, and the tool call usually fails with `401 Unauthorized`. In v3.1.1 and earlier, REST calls
+sent the cookie file's cookies, and cookies set during the sign-in, on these hops, so a
+setup that worked can start returning `401` after an upgrade. A redirect that keeps the
+request body (a `307` or `308`, for example) is refused instead.
+
+To keep the credentials on these hops, list every host in the sign-in chain, for example
+both the sign-in proxy and the identity provider:
+
+```bash
+GITLAB_ALLOWED_HOSTS=sso.example.com,idp.example.com:8443
+```
+
+- Entries are comma-separated, each a host with an optional port (`host[:port]`) or a
+  URL. An entry is compared with the host and port of each redirect target (`URL.host`),
+  so it has to match exactly.
+- An entry without a scheme is read as `https`, so `:443` can be left out. List any
+  other port, as in `idp.example.com:8443`: `idp.example.com` alone does not match it.
+- A path in an entry is ignored for redirects, and the scheme only decides which port is
+  the default. A redirect from `https` to `http` is refused for every host.
+- `gitlab_api_request` is stricter for the API origin and listed hosts. It refuses a redirect
+  to either whose path is outside the GitLab API base path (for example `/login` after
+  `/api/v4/projects`), even when the host is listed, with `Redirect target must remain under
+the GitLab API base path`. For a sign-in flow that leaves the API base path, listing the
+  host does not help that tool. The base path rule does not apply to an unlisted host on
+  another origin: that redirect is followed without credentials, whatever its path.
+
+!!! warning "Every listed host receives the credentials"
+
+    A host listed here gets the same credentials as GitLab: the personal access token, job token, or OAuth token, the cookies from `GITLAB_AUTH_COOKIE_PATH`, and the request body, which can hold CI/CD variable values or trigger tokens. List only hosts you fully trust, such as your own sign-in proxy and identity provider. Do not list object storage or CDN hosts that serve downloads: they work without credentials, and listing them sends the token there.
+
+**Troubleshooting a `401` behind single sign-on.** The first time a redirect goes to a
+host that does not get the credentials, the server logs a line naming that host, at
+`warn` level on stderr (never stdout). It names the host only, never the path, query,
+cookies or headers:
+
+```text
+Credentials and request body withheld on a redirect to sso.example.com: it is neither a GITLAB_API_URL host nor listed in GITLAB_ALLOWED_HOSTS, so the PAT, job token, OAuth token, cookies, and any request body were not sent to it. This is expected for object storage and CDN downloads; do not list those hosts. If it is part of your GitLab sign-in (SSO proxy, OIDC gateway, or identity provider) and you fully trust it, add it to GITLAB_ALLOWED_HOSTS: every listed host receives these credentials and request bodies. Logged once per host.
+```
+
+Each host is logged once per server process, up to 100 hosts; after that one more line
+says that further hosts are no longer logged. The line is hidden when
+[`LOG_LEVEL`](#log_level) is `error` or higher. A line for your object storage or CDN
+host is expected when you download artifacts or release assets; leave those hosts out.
 
 ### `MCP_TRUST_PROXY`
 
