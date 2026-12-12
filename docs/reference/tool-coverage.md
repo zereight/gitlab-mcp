@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 293 |
-| Invoked | 198 |
-| Coverage | 67.6% |
+| Invoked | 199 |
+| Coverage | 67.9% |
 
 ## By toolset
 
@@ -25,7 +25,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
-| [Pipelines, Jobs & Deployments](#pipelines) | 32 | 58 | 55.2% |
+| [Pipelines, Jobs & Deployments](#pipelines) | 33 | 58 | 56.9% |
 | [Milestones](#milestones) | 17 | 17 | 100.0% |
 | [Wiki](#wiki) | 10 | 10 | 100.0% |
 | [Releases](#releases) | 7 | 7 | 100.0% |
@@ -255,7 +255,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`approve_deployment`](../tools/pipelines.md#approve_deployment) — `test/test-deployment-tools.ts`
 - [x] [`list_environments`](../tools/pipelines.md#list_environments) — `test/test-blank-filters.ts`, `test/test-deployment-tools.ts`
 - [x] [`get_environment`](../tools/pipelines.md#get_environment) — `test/test-deployment-tools.ts`
-- [ ] [`update_environment`](../tools/pipelines.md#update_environment)
+- [x] [`update_environment`](../tools/pipelines.md#update_environment) — `test/test-deployment-tools.ts`
 - [ ] [`delete_environment`](../tools/pipelines.md#delete_environment)
 - [x] [`stop_environment`](../tools/pipelines.md#stop_environment) — `test/test-permission-mode.ts`
 - [x] [`stop_stale_environments`](../tools/pipelines.md#stop_stale_environments) — `test/test-permission-mode.ts`
