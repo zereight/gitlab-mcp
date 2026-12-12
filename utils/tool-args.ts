@@ -1,6 +1,9 @@
+// Fields where an explicit null is the request itself ("clear this"), not an omitted optional.
 const TOOL_PRESERVE_TOP_LEVEL_NULL_KEYS: Readonly<Record<string, readonly string[]>> = {
   create_label: ["priority"],
   update_label: ["priority"],
+  update_environment: ["external_url"],
+  update_group_iteration: ["description"],
 };
 
 /**

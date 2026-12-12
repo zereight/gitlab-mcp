@@ -152,16 +152,30 @@ describe("events tools", () => {
   });
 
   test("list_events is refused under a strict project scope", async () => {
+    // GitLab would answer, so only the scope check can produce the error.
+    let reachedGitLab = false;
+    mockGitLab.addMockHandler("get", "/events", (_req, res) => {
+      reachedGitLab = true;
+      res.json([EVENT]);
+    });
+
     const response = await callTool(
       "list_events",
       {},
       {
         ...env,
+        // A project ID from the caller's shell is refused earlier, by another check.
+        GITLAB_PROJECT_ID: "",
         GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID,
         ENABLE_STRICT_PROJECT_SCOPE: "true",
       }
     );
 
     assert.equal(response.result?.isError ?? !!response.error, true, textOf(response));
+    assert.match(
+      textOf(response),
+      /list_events is not allowed while a project allowlist is in effect/
+    );
+    assert.equal(reachedGitLab, false);
   });
 });
