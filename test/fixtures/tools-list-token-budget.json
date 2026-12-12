@@ -4,7 +4,7 @@
   "profiles": {
     "default": {
       "measured": {
-        "date": "2026-12-06",
+        "date": "2026-12-12",
         "toolCount": 40,
         "toolsListBytes": 48809,
         "tokens": {
@@ -27,7 +27,7 @@
     },
     "slim": {
       "measured": {
-        "date": "2026-12-06",
+        "date": "2026-12-12",
         "toolCount": 39,
         "toolsListBytes": 47801,
         "tokens": {
@@ -50,7 +50,7 @@
     },
     "readonly": {
       "measured": {
-        "date": "2026-12-06",
+        "date": "2026-12-12",
         "toolCount": 32,
         "toolsListBytes": 34373,
         "tokens": {
@@ -73,7 +73,7 @@
     },
     "all": {
       "measured": {
-        "date": "2026-12-06",
+        "date": "2026-12-12",
         "toolCount": 291,
         "toolsListBytes": 303566,
         "tokens": {
