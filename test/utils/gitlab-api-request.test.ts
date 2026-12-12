@@ -383,6 +383,50 @@ describe("When executing gitlab_api_request", () => {
     });
   });
 
+  describe("with three leading BOMs before a JSON success body", () => {
+    it("should parse it as JSON and remove an escaped token key", async () => {
+      const result = await executeGitLabApiRequestAsync({
+        args: { path: "projects/5" },
+        apiBaseUrl: API_BASE,
+        permissionMode: "full",
+        allowedProjectIds: [],
+        fetchConfig: () => ({ headers: {} }),
+        fetchImpl: async () =>
+          new UndiciResponse('\uFEFF\uFEFF\uFEFF{"to\\u006ben":"secret","name":"visible"}', {
+            status: 200,
+          }),
+      });
+
+      assert.equal(result.content[0].text, JSON.stringify({ name: "visible" }, null, 2));
+    });
+  });
+
+  describe("with three leading BOMs before a JSON error body", () => {
+    it("should remove an escaped token key from the error", async () => {
+      await assert.rejects(
+        () =>
+          executeGitLabApiRequestAsync({
+            args: { path: "projects/5" },
+            apiBaseUrl: API_BASE,
+            permissionMode: "full",
+            allowedProjectIds: [],
+            fetchConfig: () => ({ headers: {} }),
+            fetchImpl: async () =>
+              new UndiciResponse('\uFEFF\uFEFF\uFEFF{"to\\u006ben":"secret","message":"bad"}', {
+                status: 400,
+                statusText: "Bad Request",
+              }),
+          }),
+        (error: unknown) => {
+          assert.ok(error instanceof GitLabApiRequestHttpError);
+          assert.equal(error.message.includes("secret"), false);
+          assert.match(error.message, /"message":"bad"/);
+          return true;
+        }
+      );
+    });
+  });
+
   describe("with a non-JSON error body", () => {
     it("should redact import_url text in the error", async () => {
       await assert.rejects(

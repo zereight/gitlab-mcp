@@ -444,7 +444,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="api"></a>
 
-- [x] [`gitlab_api_request`](../tools/api.md#gitlab_api_request) — `test/live/gitlab-api-request-base64.test.ts`, `test/response-masking.test.ts`, `test/test-gitlab-api-request.ts`
+- [x] [`gitlab_api_request`](../tools/api.md#gitlab_api_request) — `test/gitlab-api-request-bom-redaction.test.ts`, `test/live/gitlab-api-request-base64.test.ts`, `test/response-masking.test.ts`, `test/test-gitlab-api-request.ts`
 
 ## Meta & GraphQL
 
