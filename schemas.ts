@@ -4142,9 +4142,38 @@ export const MarkdownUploadRemoteSchema = z.object({
   filename: z.string().describe("Filename for the uploaded content"),
 });
 
-export const DownloadAttachmentSchema = z.object({
-  project_id: z.string().describe("Project ID or URL-encoded path of the project"),
-  secret: z.string().describe("The 32-character secret of the upload"),
+// GitLab serves an upload only from the scope it was uploaded to: the project endpoint
+// answers 404 for a group upload (an epic's attachment), and the group endpoint for a
+// project upload. An empty project_id keeps its existing meaning (the default project).
+function hasExactlyOneUploadScope(data: { project_id?: string; group_id?: string }): boolean {
+  return (data.project_id !== undefined) !== (data.group_id !== undefined);
+}
+
+const EXACTLY_ONE_UPLOAD_SCOPE = {
+  message:
+    "Provide exactly one of project_id or group_id: project_id for a project upload, group_id for an upload in an epic or another group-level work item",
+};
+
+const UploadProjectIdSchema = z
+  .string()
+  .optional()
+  .describe(
+    "Project ID or URL-encoded path of the project the upload belongs to. Provide either project_id or group_id, not both."
+  );
+
+const UploadGroupIdSchema = z
+  .string()
+  .min(1, "group_id must not be empty")
+  .optional()
+  .describe(
+    "Group ID or URL-encoded path, for an upload in an epic or another group-level work item (the work item's namespace). Provide either project_id or group_id, not both."
+  );
+
+export const DownloadAttachmentSchema = z
+  .object({
+    project_id: UploadProjectIdSchema,
+    group_id: UploadGroupIdSchema,
+    secret: z.string().describe("The 32-character secret of the upload"),
   filename: z
     .string()
     .describe(
@@ -4162,17 +4191,21 @@ export const DownloadAttachmentSchema = z.object({
     .describe(
       "If true, return filename, mime type, and byte length without inline image bytes or a saved file. Default false keeps the existing download behavior."
     ),
-});
+  })
+  .refine(hasExactlyOneUploadScope, EXACTLY_ONE_UPLOAD_SCOPE);
 
-export const DownloadAttachmentRemoteSchema = z.object({
-  project_id: z.string().describe("Project ID or URL-encoded path of the project"),
-  secret: z.string().describe("The 32-character secret of the upload"),
-  filename: z
-    .string()
-    .describe(
-      "The filename of the upload, copied from its URL as is, percent-encoding included (e.g. `Capture_d_e%CC%81cran.png` from `/uploads/<secret>/Capture_d_e%CC%81cran.png`): retyping accented characters can change their bytes"
-    ),
-});
+export const DownloadAttachmentRemoteSchema = z
+  .object({
+    project_id: UploadProjectIdSchema,
+    group_id: UploadGroupIdSchema,
+    secret: z.string().describe("The 32-character secret of the upload"),
+    filename: z
+      .string()
+      .describe(
+        "The filename of the upload, copied from its URL as is, percent-encoding included (e.g. `Capture_d_e%CC%81cran.png` from `/uploads/<secret>/Capture_d_e%CC%81cran.png`): retyping accented characters can change their bytes"
+      ),
+  })
+  .refine(hasExactlyOneUploadScope, EXACTLY_ONE_UPLOAD_SCOPE);
 
 export const GroupIteration = z.object({
   id: z.coerce.string(),

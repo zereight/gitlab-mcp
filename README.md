@@ -516,7 +516,7 @@ the token to GitLab on behalf of the caller.
 | `REMOTE_AUTHORIZATION`                        | ✅       | Set to `true` to enable                                                                                                 |
 | `STREAMABLE_HTTP`                             | ✅       | Must be `true`                                                                                                          |
 | `ENABLE_DYNAMIC_API_URL`                      | optional | Allow per-request GitLab URL via `X-GitLab-API-URL` header                                                              |
-| `GITLAB_ALLOWED_HOSTS`                        | optional | Comma-separated allowed `X-GitLab-API-URL` hosts; `GITLAB_API_URL` hosts are always allowed. Also trusted as redirect targets for REST calls and downloads (release assets, job artifacts, uploaded attachments); list private-network hosts here |
+| `GITLAB_ALLOWED_HOSTS`                        | optional | Comma-separated allowed `X-GitLab-API-URL` hosts; `GITLAB_API_URL` hosts are always allowed. Also trusted as redirect targets for REST calls and downloads (release assets, job artifacts, uploaded attachments); list private-network hosts here, and SSO proxy / OIDC gateway / identity provider sign-in hosts if requests return 401 behind single sign-on ([details](./docs/configuration/environment-variables.md#single-sign-on-redirects)). **Listed hosts receive the token, cookies and request body; list only hosts you fully trust** |
 | `GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY` | optional | Allow unauthenticated `initialize`, `notifications/initialized`, `tools/list`, and `server/discover` only (tool calls still require auth)  |
 | `MCP_SERVER_URL` / `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` | optional | Allowed public `/mcp` host/origin values for DNS rebinding protection                                   |
 | `MCP_TRUST_PROXY`                             | optional | Trust `Forwarded` / `X-Forwarded-*` headers behind a reverse proxy (download URLs, Express `req.ip`, `/mcp` IP rate limits, OAuth rate limits) |
@@ -1004,7 +1004,7 @@ Register the skill directory in your AI client to get optimal tool usage guidanc
 209. `update_group_iteration_cadence` - Update an iteration cadence's title, description, schedule, or automation
 210. `delete_group_iteration_cadence` - Delete an iteration cadence
 211. `upload_markdown` - Upload a file for use in markdown content
-212. `download_attachment` - Download an uploaded file from a project (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)
+212. `download_attachment` - Download an uploaded file from a project or group (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)
 213. `health_check` - Check auth and versions. Always includes mcp_server_version. When authenticated, also GitLab version, revision, and enterprise from GET /api/v4/version. Version lookup failures omit those fields instead of failing
 214. `list_events` - List events for the authenticated user (before/after: YYYY-MM-DD)
 215. `get_project_events` - List events for a project (before/after: YYYY-MM-DD)

@@ -1399,8 +1399,8 @@ export const allTools = withLazyInputSchemas([
   {
     name: "download_attachment",
     description: IS_REMOTE
-      ? "Download an uploaded file from a project (images returned inline as base64, other files returned as download URL)"
-      : "Download an uploaded file from a project (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)",
+      ? "Download an uploaded file from a project or group (images returned inline as base64, other files returned as download URL)"
+      : "Download an uploaded file from a project or group (images returned as base64; other files, or images with local_path, are saved as new files under the download directory)",
     inputSchema: IS_REMOTE
       ? lazyJSONSchema(DownloadAttachmentRemoteSchema)
       : lazyJSONSchema(DownloadAttachmentSchema),

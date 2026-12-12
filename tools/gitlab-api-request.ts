@@ -295,13 +295,21 @@ function appendQuery(url: URL, query: GitLabApiRequestArgs["query"]): void {
   }
 }
 
+/**
+ * Response.text() drops at most two leading BOMs, so JSON with more would fall
+ * through to the narrower text redactor. Strip them all before JSON.parse.
+ */
+function stripLeadingBoms(text: string): string {
+  return text.replace(/^\uFEFF+/, "");
+}
+
 function formatHttpError(status: number, statusText: string, rawBody: string): string {
   const trimmed = rawBody.trim();
   if (trimmed.length === 0) {
     return `GitLab API error: ${status} ${statusText}`;
   }
   try {
-    const parsed: unknown = JSON.parse(rawBody);
+    const parsed: unknown = JSON.parse(stripLeadingBoms(rawBody));
     redactSensitiveGitLabFields(parsed);
     return `GitLab API error: ${status} ${statusText}\n${JSON.stringify(parsed)}`;
   } catch {
@@ -315,7 +323,7 @@ function formatSuccessBody(rawBody: string): string {
     return "";
   }
   try {
-    const parsed: unknown = JSON.parse(rawBody);
+    const parsed: unknown = JSON.parse(stripLeadingBoms(rawBody));
     redactSensitiveGitLabFields(parsed);
     return JSON.stringify(parsed, null, 2);
   } catch {

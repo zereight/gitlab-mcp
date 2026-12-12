@@ -9,6 +9,10 @@ import { MockGitLabServer, findMockServerPort } from './utils/mock-gitlab-server
 const MOCK_TOKEN = 'glpat-mock-token-12345';
 const TEST_PROJECT_ID = '123';
 const TEST_SECRET = 'testsecret123';
+// Uploads attached to an epic or another group-level work item live in the group.
+const TEST_GROUP_ID = '456';
+const TEST_GROUP_PATH = 'my-group/sub';
+const ENCODED_GROUP_PATH = encodeURIComponent(TEST_GROUP_PATH);
 const SERVER_ENTRY = path.resolve('build/index.js');
 const DOWNLOAD_ROOT = '.gitlab-mcp-downloads';
 
@@ -121,6 +125,8 @@ function savedFilePath(raw: JsonRpcResponse): string {
 describe('download_attachment', () => {
   let mockGitLab: MockGitLabServer;
   let env: NodeJS.ProcessEnv;
+  // Paths (under /api/v4) of the requests that reached the group upload handlers.
+  let groupRequests: string[] = [];
   let workspace: string;
   let downloadRoot: string;
   const scratchDirs: string[] = [];
@@ -179,6 +185,25 @@ describe('download_attachment', () => {
       `/projects/${TEST_PROJECT_ID}/uploads/${TEST_SECRET}/redirected.txt`,
       (_req, res) => { res.redirect('http://169.254.169.254/latest/meta-data/'); }
     );
+
+    // Group uploads, by numeric ID and by URL-encoded full path. A group upload is not
+    // served by any /projects/... route, so the mock answers 404 there, as GitLab does.
+    for (const group of [TEST_GROUP_ID, ENCODED_GROUP_PATH]) {
+      const uploads = `/groups/${group}/uploads/${TEST_SECRET}`;
+      const record = (req: { originalUrl: string }) => groupRequests.push(req.originalUrl.replace(/^\/api\/v4/, ''));
+      mockGitLab.addMockHandler('get', `${uploads}/image.png`, (req, res) => {
+        record(req);
+        res.set('Content-Type', 'image/png').send(MINIMAL_PNG_BUF);
+      });
+      mockGitLab.addMockHandler('get', `${uploads}/notes.txt`, (req, res) => {
+        record(req);
+        res.set('Content-Type', 'text/plain').send('group notes');
+      });
+      mockGitLab.addMockHandler('get', `${uploads}/${encodeURIComponent(MACOS_NAME)}`, (req, res) => {
+        record(req);
+        res.set('Content-Type', 'image/png').send(MINIMAL_PNG_BUF);
+      });
+    }
   });
 
   after(async () => {
@@ -190,6 +215,7 @@ describe('download_attachment', () => {
 
   // Each test runs the server in a fresh, empty working directory.
   function freshWorkspace(): void {
+    groupRequests = [];
     workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gl-download-ws-')));
     scratchDirs.push(workspace);
     downloadRoot = path.join(workspace, DOWNLOAD_ROOT);
@@ -515,5 +541,185 @@ describe('download_attachment', () => {
     }
     const plainRead = tools.find(t => t.name === 'list_pipelines');
     assert.strictEqual(plainRead?.annotations?.readOnlyHint, true);
+  });
+
+  describe('group uploads (group_id)', () => {
+    const groupUpload = (filename: string) => `/groups/${TEST_GROUP_ID}/uploads/${TEST_SECRET}/${filename}`;
+
+    test('an image in a group upload is fetched from /groups/:id/uploads and returned inline', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'image.png' },
+        env,
+        workspace
+      );
+
+      const imageBlock = raw.result?.content?.find(c => c.type === 'image');
+      assert.ok(imageBlock, `expected an inline image, got ${JSON.stringify(raw)}`);
+      assert.strictEqual(imageBlock.mimeType, 'image/png');
+      assert.strictEqual(imageBlock.data, MINIMAL_PNG_BUF.toString('base64'));
+      assert.deepStrictEqual(groupRequests, [groupUpload('image.png')]);
+      assert.deepStrictEqual(fs.readdirSync(workspace), [], 'inline images must not touch the disk');
+    });
+
+    for (const [label, groupId] of [
+      ['URL-encoded', ENCODED_GROUP_PATH],
+      ['plain', TEST_GROUP_PATH],
+    ]) {
+      test(`a ${label} group path is sent as one encoded path segment`, async () => {
+        freshWorkspace();
+        const raw = await callDownloadAttachment(
+          { group_id: groupId, secret: TEST_SECRET, filename: 'image.png' },
+          env,
+          workspace
+        );
+
+        assert.ok(raw.result?.content?.find(c => c.type === 'image'), `expected an inline image, got ${JSON.stringify(raw)}`);
+        assert.deepStrictEqual(groupRequests, [`/groups/my-group%2Fsub/uploads/${TEST_SECRET}/image.png`]);
+      });
+    }
+
+    test('a non-image group upload is saved under the download directory', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'notes.txt', local_path: 'epic' },
+        env,
+        workspace
+      );
+
+      const filePath = savedFilePath(raw);
+      assert.strictEqual(filePath, path.join(downloadRoot, 'epic', 'notes.txt'));
+      assert.strictEqual(fs.readFileSync(filePath, 'utf8'), 'group notes');
+      assert.deepStrictEqual(groupRequests, [groupUpload('notes.txt')]);
+    });
+
+    test('metadata_only works for a group upload', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'image.png', metadata_only: true },
+        env,
+        workspace
+      );
+
+      const content = raw.result?.content ?? [];
+      assert.ok(!content.some(c => c.type === 'image'), 'metadata_only must not return the image');
+      assert.deepStrictEqual(JSON.parse(content[0]?.text ?? '{}'), {
+        filename: 'image.png',
+        mimeType: 'image/png',
+        byte_length: MINIMAL_PNG_BUF.byteLength,
+        metadata_only: true,
+      });
+      assert.deepStrictEqual(groupRequests, [groupUpload('image.png')]);
+      assert.deepStrictEqual(fs.readdirSync(workspace), []);
+    });
+
+    test('a group upload name asked in the other Unicode form is found', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: MACOS_NAME.normalize('NFC') },
+        env,
+        workspace
+      );
+
+      assert.ok(raw.result?.content?.find(c => c.type === 'image'), `expected the image, got ${JSON.stringify(raw)}`);
+      const textBlock = raw.result?.content?.find(c => c.type === 'text');
+      assert.strictEqual(JSON.parse(textBlock?.text ?? '{}').filename, MACOS_NAME);
+      assert.deepStrictEqual(groupRequests, [groupUpload(encodeURIComponent(MACOS_NAME))]);
+    });
+
+    test('readonly mode returns a group image inline and refuses to save a group file', async () => {
+      freshWorkspace();
+      const readonlyEnv = { ...env, GITLAB_PERMISSION_MODE: 'readonly' };
+      const image = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'image.png' },
+        readonlyEnv,
+        workspace
+      );
+      assert.ok(image.result?.content?.find(c => c.type === 'image'), `expected an inline image, got ${JSON.stringify(image)}`);
+
+      const file = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'notes.txt' },
+        readonlyEnv,
+        workspace
+      );
+      assert.match(responseText(file), /readonly/i, `expected a readonly refusal, got ${JSON.stringify(file)}`);
+      assert.deepStrictEqual(groupRequests, [groupUpload('image.png')], 'the refused file is never fetched');
+      assert.deepStrictEqual(fs.readdirSync(workspace), []);
+    });
+
+    for (const [label, scope] of [
+      ['both project_id and group_id', { project_id: TEST_PROJECT_ID, group_id: TEST_GROUP_ID }],
+      ['neither project_id nor group_id', {}],
+    ] as const) {
+      test(`${label} is rejected`, async () => {
+        freshWorkspace();
+        const raw = await callDownloadAttachment(
+          { ...scope, secret: TEST_SECRET, filename: 'image.png' },
+          env,
+          workspace
+        );
+
+        assert.match(
+          responseText(raw),
+          /exactly one of project_id or group_id/,
+          `expected the exactly-one error, got ${JSON.stringify(raw)}`
+        );
+        assert.deepStrictEqual(groupRequests, []);
+      });
+    }
+
+    test('a project allowlist does not turn group_id into a project request', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'image.png' },
+        { ...env, GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID, GITLAB_PROJECT_ID: TEST_PROJECT_ID },
+        workspace
+      );
+
+      assert.ok(raw.result?.content?.find(c => c.type === 'image'), `expected an inline image, got ${JSON.stringify(raw)}`);
+      assert.deepStrictEqual(groupRequests, [groupUpload('image.png')]);
+    });
+
+    test('ENABLE_STRICT_PROJECT_SCOPE refuses group_id while a project scope is in effect', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'image.png' },
+        { ...env, GITLAB_ALLOWED_PROJECT_IDS: TEST_PROJECT_ID, ENABLE_STRICT_PROJECT_SCOPE: 'true' },
+        workspace
+      );
+
+      assert.match(
+        responseText(raw),
+        /group_id is not allowed while a project allowlist is in effect/,
+        `expected a refusal, got ${JSON.stringify(raw)}`
+      );
+      assert.deepStrictEqual(groupRequests, [], 'the group is never requested');
+    });
+
+    test('a group upload asked with project_id reports not found and points to group_id', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { project_id: TEST_PROJECT_ID, secret: TEST_SECRET, filename: 'notes.txt' },
+        env,
+        workspace
+      );
+
+      const text = responseText(raw);
+      assert.match(text, /404|not found/i, `expected a not-found error, got ${JSON.stringify(raw)}`);
+      assert.match(text, /pass group_id/, 'the hint should suggest group_id');
+    });
+
+    test('a project upload asked with group_id reports not found and points to project_id', async () => {
+      freshWorkspace();
+      const raw = await callDownloadAttachment(
+        { group_id: TEST_GROUP_ID, secret: TEST_SECRET, filename: 'document.txt' },
+        env,
+        workspace
+      );
+
+      const text = responseText(raw);
+      assert.match(text, /404|not found/i, `expected a not-found error, got ${JSON.stringify(raw)}`);
+      assert.match(text, /pass project_id/, 'the hint should suggest project_id');
+    });
   });
 });

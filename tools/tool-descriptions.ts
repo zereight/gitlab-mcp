@@ -83,7 +83,7 @@ const TOOL_GUIDANCE: Readonly<Record<string, string>> = {
   download_job_artifacts:
     "Retrieve a job artifact archive. Remote HTTP returns a download URL; local stdio saves under GITLAB_DOWNLOAD_DIR, never overwrites, and is rejected in readonly mode.",
   download_attachment:
-    "Retrieve a project attachment. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites.",
+    "Retrieve a project or group attachment. For uploads in an epic or another group-level work item, pass `group_id` (the work item's namespace) instead of `project_id`. Remote HTTP returns inline base64 or a URL; local stdio saves under GITLAB_DOWNLOAD_DIR and never overwrites.",
   gitlab_api_request:
     "Send one GitLab REST call under /api/v4. Readonly allows GET only; modify rejects DELETE. Enable only by listing api in GITLAB_TOOLSETS; all, discover_tools, and GITLAB_TOOLS do not. Prompt injection can drive this tool, so operators who rely on group, project, or tool restrictions must not enable it. With GITLAB_ALLOWED_PROJECT_IDS or a session project scope, only /projects/:id paths for an allowed project are accepted; body and query parameters that name another project are not checked.",
   execute_graphql:

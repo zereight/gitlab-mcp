@@ -129,7 +129,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [ ] [`update_merge_request`](../tools/merge-requests.md#update_merge_request)
 - [x] [`set_time_estimate`](../tools/merge-requests.md#set_time_estimate) — `test/test-time-tracking.ts`
 - [x] [`add_spent_time`](../tools/merge-requests.md#add_spent_time) — `test/test-time-tracking.ts`
-- [x] [`create_merge_request`](../tools/merge-requests.md#create_merge_request) — `test/allowed-project-target-scope.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/response-masking.test.ts`
+- [x] [`create_merge_request`](../tools/merge-requests.md#create_merge_request) — `test/allowed-project-target-scope.test.ts`, `test/already-exists-hint-merge-request.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/response-masking.test.ts`
 - [x] [`list_merge_requests`](../tools/merge-requests.md#list_merge_requests) — `test/compact-replay-quoting.test.ts`, `test/remote-auth-tests.ts`, `test/response-masking.test.ts`, `test/test-all-transport-server.ts`, `test/test-list-merge-requests.ts`, `test/test-merge-request-approvals.ts`
 - [x] [`list_group_merge_requests`](../tools/merge-requests.md#list_group_merge_requests) — `test/response-masking.test.ts`, `test/test-list-group-merge-requests.ts`
 - [ ] [`get_branch_diffs`](../tools/merge-requests.md#get_branch_diffs)
@@ -199,7 +199,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 - [x] [`list_labels`](../tools/labels.md#list_labels) — `test/test-blank-filters.ts`, `test/test-empty-toolsets.ts`
 - [x] [`get_label`](../tools/labels.md#get_label) — `test/test-empty-toolsets.ts`
-- [x] [`create_label`](../tools/labels.md#create_label) — `test/test-empty-toolsets.ts`
+- [x] [`create_label`](../tools/labels.md#create_label) — `test/live/resource-already-exists-hint.test.ts`, `test/test-empty-toolsets.ts`
 - [x] [`update_label`](../tools/labels.md#update_label) — `test/test-empty-toolsets.ts`
 - [x] [`delete_label`](../tools/labels.md#delete_label) — `test/test-empty-toolsets.ts`
 
@@ -293,7 +293,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [ ] [`wait_for_pipeline`](../tools/pipelines.md#wait_for_pipeline)
 - [ ] [`wait_for_job`](../tools/pipelines.md#wait_for_job)
 - [x] [`list_job_artifacts`](../tools/pipelines.md#list_job_artifacts) — `test/api-url-credentials.test.ts`, `test/test-blank-filters.ts`, `test/test-job-artifacts.ts`
-- [x] [`download_job_artifacts`](../tools/pipelines.md#download_job_artifacts) — `test/live/shared-fetch-artifact-redirect.test.ts`, `test/oauth-download-url.test.ts`, `test/test-job-artifacts.ts`, `test/test-remote-downloads.ts`
+- [x] [`download_job_artifacts`](../tools/pipelines.md#download_job_artifacts) — `test/live/redirect-credentials-warning.test.ts`, `test/live/shared-fetch-artifact-redirect.test.ts`, `test/oauth-download-url.test.ts`, `test/test-job-artifacts.ts`, `test/test-remote-downloads.ts`
 - [x] [`get_job_artifact_file`](../tools/pipelines.md#get_job_artifact_file) — `test/api-url-credentials.test.ts`, `test/test-job-artifacts.ts`
 - [x] [`list_project_runners`](../tools/pipelines.md#list_project_runners) — `test/test-runners.ts`
 - [x] [`get_runner`](../tools/pipelines.md#get_runner) — `test/test-runners.ts`
@@ -371,7 +371,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`list_events`](../tools/users.md#list_events) — `test/test-blank-filters.ts`
 - [ ] [`get_project_events`](../tools/users.md#get_project_events)
 - [x] [`upload_markdown`](../tools/users.md#upload_markdown) — `test/live/upload-markdown-path-hints.test.ts`, `test/test-remote-downloads.ts`, `test/test-upload-markdown.ts`
-- [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
+- [x] [`download_attachment`](../tools/users.md#download_attachment) — `test/live/download-attachment-group-uploads.test.ts`, `test/test-download-attachment.ts`, `test/test-remote-downloads.ts`
 
 ## Variables
 
@@ -448,7 +448,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="api"></a>
 
-- [x] [`gitlab_api_request`](../tools/api.md#gitlab_api_request) — `test/live/gitlab-api-request-base64.test.ts`, `test/response-masking.test.ts`, `test/test-gitlab-api-request.ts`
+- [x] [`gitlab_api_request`](../tools/api.md#gitlab_api_request) — `test/gitlab-api-request-bom-redaction.test.ts`, `test/live/gitlab-api-request-base64.test.ts`, `test/response-masking.test.ts`, `test/test-gitlab-api-request.ts`
 
 ## Meta & GraphQL
 
