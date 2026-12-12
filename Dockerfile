@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 
 RUN --mount=type=cache,target=/root/.npm-production npm ci --ignore-scripts --omit-dev
 
-FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS release
+FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS release
 
 # MCP Registry OCI ownership check; must match "name" in server.json.
 LABEL io.modelcontextprotocol.server.name="io.github.zereight/gitlab-mcp"
