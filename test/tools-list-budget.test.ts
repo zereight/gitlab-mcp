@@ -88,6 +88,7 @@ function serverEnv(overrides: Record<string, string> = {}): Record<string, strin
     GITLAB_TOOL_POLICY_HIDDEN: "",
     GITLAB_TOOL_POLICY_APPROVE: "",
     GITLAB_MCP_LIST_SUMMARY_DEFAULT: "",
+    GITLAB_ENABLE_MCP_APPS: "",
     GITLAB_MCP_COMPACT_TOOLS: "",
     SSE: "false",
     STREAMABLE_HTTP: "false",

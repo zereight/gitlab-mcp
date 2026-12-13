@@ -303,6 +303,10 @@ export const GITLAB_MCP_COMPACT_RESULT_CHARS = _intEnv(
 export const GITLAB_MCP_LIST_SUMMARY_DEFAULT =
   getConfig("list-summary-default", "GITLAB_MCP_LIST_SUMMARY_DEFAULT") === "true";
 
+/** Opt-in pilot: expose MCP Apps interactive UI resources (`ui://`) and `_meta.ui` tool links. */
+export const GITLAB_ENABLE_MCP_APPS =
+  getConfig("enable-mcp-apps", "GITLAB_ENABLE_MCP_APPS") === "true";
+
 // ---------------------------------------------------------------------------
 // Proxy configuration
 // ---------------------------------------------------------------------------

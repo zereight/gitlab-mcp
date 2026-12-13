@@ -93,6 +93,7 @@ const GLOBAL_FLAG_NAMES = new Set([
   "compact-results",
   "compact-result-chars",
   "list-summary-default",
+  "enable-mcp-apps",
 ]);
 
 interface JsonSchemaProperty {
