@@ -166,6 +166,17 @@ export function renderPipelineViewerHtml(): string {
   }
   .notice-error { background: var(--err-bg); color: var(--err-fg); }
   .jobs-section { border-top: 1px solid var(--border); padding: 10px 12px; }
+  .jobs-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
   .stage-group { margin-bottom: 10px; }
   .stage-group:last-child { margin-bottom: 0; }
   .stage-title {
@@ -213,10 +224,21 @@ export function renderPipelineViewerHtml(): string {
 (() => {
   const PROTOCOL_VERSION = ${JSON.stringify(MCP_APP_PROTOCOL_VERSION)};
   const APP_VERSION = ${safeVersion};
+  const JOBS_PER_PAGE = 20;
+  const PIPELINE_JMESPATH =
+    "{id: id, project_id: project_id, status: status, ref: ref, sha: sha, source: source, duration: duration, created_at: created_at, updated_at: updated_at, web_url: web_url, user: {username: user.username}}";
+  const JOBS_JMESPATH =
+    "[*].{id: id, name: name, stage: stage, status: status, duration: duration, failure_reason: failure_reason, web_url: web_url}";
   const pending = new Map();
   let nextId = 1;
   let toolArgs = null;
   let currentPipeline = null;
+  let refreshing = false;
+  let loadingJobs = false;
+  let loadedJobs = [];
+  let jobsPage = 0;
+  let hasMoreJobs = false;
+  let compactFallbackAttempted = false;
 
   const titleEl = document.getElementById("pipeline-title");
   const statusEl = document.getElementById("pipeline-status");
@@ -312,10 +334,14 @@ export function renderPipelineViewerHtml(): string {
     }
   }
 
+  function isCompactEnvelope(value) {
+    return Boolean(value && typeof value === "object" && !Array.isArray(value) && value.compact === true);
+  }
+
   function updateActionButtons() {
     const hasArgs = Boolean(toolArgs && toolArgs.project_id != null && toolArgs.pipeline_id != null);
-    refreshBtn.disabled = !hasArgs;
-    jobsBtn.disabled = !hasArgs;
+    refreshBtn.disabled = !hasArgs || refreshing;
+    jobsBtn.disabled = !hasArgs || loadingJobs;
     if (currentPipeline && isSafeHttpUrl(currentPipeline.web_url)) {
       openBtn.classList.remove("hidden");
     } else {
@@ -420,6 +446,26 @@ export function renderPipelineViewerHtml(): string {
       jobsSectionEl.appendChild(group);
     }
 
+    const footer = document.createElement("div");
+    footer.className = "jobs-footer";
+    const summary = document.createElement("span");
+    summary.textContent = hasMoreJobs
+      ? "Showing first " + jobs.length + " jobs (more pages may be available)."
+      : "Showing all " + jobs.length + " jobs.";
+    footer.appendChild(summary);
+    if (hasMoreJobs) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.id = "btn-load-more-jobs";
+      moreBtn.textContent = "Load More Jobs";
+      moreBtn.disabled = loadingJobs;
+      moreBtn.addEventListener("click", () => {
+        loadJobsPage(jobsPage + 1, true);
+      });
+      footer.appendChild(moreBtn);
+    }
+    jobsSectionEl.appendChild(footer);
+
     jobsSectionEl.classList.remove("hidden");
     notifySize();
   }
@@ -445,18 +491,28 @@ export function renderPipelineViewerHtml(): string {
     }
   }
 
-  refreshBtn.addEventListener("click", async () => {
-    if (!toolArgs) return;
-    refreshBtn.disabled = true;
+  async function fetchPipelineProjected() {
+    if (!toolArgs || refreshing) return;
+    refreshing = true;
+    updateActionButtons();
     showNotice("Refreshing pipeline...", false);
     try {
       const result = await sendRequest("tools/call", {
         name: "get_pipeline",
-        arguments: { project_id: toolArgs.project_id, pipeline_id: toolArgs.pipeline_id },
+        arguments: {
+          project_id: toolArgs.project_id,
+          pipeline_id: toolArgs.pipeline_id,
+          jmespath: PIPELINE_JMESPATH,
+        },
       });
       const parsed = parseToolResultJson(result);
       if (result && result.isError) {
         showNotice((parsed && parsed._rawText) || "Failed to refresh pipeline.", true);
+      } else if (isCompactEnvelope(parsed)) {
+        showNotice(
+          "Pipeline payload was compacted by server settings. Increase GITLAB_MCP_COMPACT_RESULT_CHARS or disable compaction for get_pipeline.",
+          true
+        );
       } else if (parsed && !parsed._rawText) {
         showNotice("", false);
         renderPipeline(parsed);
@@ -464,37 +520,65 @@ export function renderPipelineViewerHtml(): string {
     } catch (err) {
       showNotice(err && err.message ? err.message : "Refresh failed.", true);
     } finally {
+      refreshing = false;
       updateActionButtons();
     }
-  });
+  }
 
-  jobsBtn.addEventListener("click", async () => {
-    if (!toolArgs) return;
-    jobsBtn.disabled = true;
-    showNotice("Loading pipeline jobs...", false);
+  async function loadJobsPage(page, append) {
+    if (!toolArgs || loadingJobs) return;
+    loadingJobs = true;
+    updateActionButtons();
+    const moreBtn = document.getElementById("btn-load-more-jobs");
+    if (moreBtn) moreBtn.disabled = true;
+    showNotice(append ? "Loading more pipeline jobs..." : "Loading pipeline jobs...", false);
     try {
       const result = await sendRequest("tools/call", {
         name: "list_pipeline_jobs",
         arguments: {
           project_id: toolArgs.project_id,
           pipeline_id: toolArgs.pipeline_id,
-          per_page: 50,
+          page,
+          per_page: JOBS_PER_PAGE,
+          jmespath: JOBS_JMESPATH,
         },
       });
       const parsed = parseToolResultJson(result);
       if (result && result.isError) {
         showNotice((parsed && parsed._rawText) || "Failed to load pipeline jobs.", true);
+      } else if (isCompactEnvelope(parsed)) {
+        showNotice(
+          "Job list was compacted by server settings. Increase GITLAB_MCP_COMPACT_RESULT_CHARS or disable compaction for list_pipeline_jobs.",
+          true
+        );
       } else if (Array.isArray(parsed)) {
         showNotice("", false);
-        renderJobs(parsed);
+        jobsPage = page;
+        loadedJobs = append ? loadedJobs.concat(parsed) : parsed;
+        hasMoreJobs = parsed.length === JOBS_PER_PAGE;
+        renderJobs(loadedJobs);
       } else {
         showNotice("Unexpected job list payload.", true);
       }
     } catch (err) {
       showNotice(err && err.message ? err.message : "Could not load jobs.", true);
     } finally {
+      loadingJobs = false;
       updateActionButtons();
+      const updatedMoreBtn = document.getElementById("btn-load-more-jobs");
+      if (updatedMoreBtn) updatedMoreBtn.disabled = false;
     }
+  }
+
+  refreshBtn.addEventListener("click", () => {
+    fetchPipelineProjected();
+  });
+
+  jobsBtn.addEventListener("click", () => {
+    loadedJobs = [];
+    jobsPage = 0;
+    hasMoreJobs = false;
+    loadJobsPage(1, false);
   });
 
   openBtn.addEventListener("click", () => {
@@ -521,6 +605,10 @@ export function renderPipelineViewerHtml(): string {
     if (msg.method === "ui/notifications/tool-input") {
       if (msg.params && msg.params.arguments && typeof msg.params.arguments === "object") {
         toolArgs = msg.params.arguments;
+        compactFallbackAttempted = false;
+        loadedJobs = [];
+        jobsPage = 0;
+        hasMoreJobs = false;
         updateActionButtons();
       }
     } else if (msg.method === "ui/notifications/tool-result") {
@@ -531,6 +619,17 @@ export function renderPipelineViewerHtml(): string {
         statusEl.className = "badge badge-failed";
         showNotice((parsed && parsed._rawText) || "Pipeline tool returned an error.", true);
         notifySize();
+      } else if (isCompactEnvelope(parsed)) {
+        if (toolArgs && !compactFallbackAttempted) {
+          compactFallbackAttempted = true;
+          fetchPipelineProjected();
+        } else {
+          showNotice(
+            "Pipeline payload was compacted by server settings. Increase GITLAB_MCP_COMPACT_RESULT_CHARS or disable compaction for get_pipeline.",
+            true
+          );
+          notifySize();
+        }
       } else if (parsed && !parsed._rawText) {
         showNotice("", false);
         renderPipeline(parsed);

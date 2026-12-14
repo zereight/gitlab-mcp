@@ -153,6 +153,9 @@ describe("MCP Apps pipeline viewer (unit)", () => {
     assert.equal(html.includes("ui/notifications/tool-result"), true);
     assert.equal(html.includes("list_pipeline_jobs"), true);
     assert.equal(html.includes("ui/open-link"), true);
+    assert.equal(html.includes("isCompactEnvelope"), true);
+    assert.equal(html.includes("Load More Jobs"), true);
+    assert.equal(html.includes("jmespath"), true);
     assert.equal(html.includes("innerHTML"), false);
   });
 });
