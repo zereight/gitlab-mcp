@@ -21,6 +21,7 @@ export const BOOLEAN_CLI_FLAG_NAMES = new Set([
   "oauth-stateless-mode",
   "compact-results",
   "list-summary-default",
+  "enable-mcp-apps",
 ]);
 
 const BOOLEAN_FLAG_LITERALS = new Set(["true", "false", "1", "0"]);

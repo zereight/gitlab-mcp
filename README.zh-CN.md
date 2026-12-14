@@ -302,7 +302,8 @@ v2.3.1 之后的每个 GitHub Release 都附带 `gitlab-mcp.mcpb` [MCP Bundle](h
 - `--compact-results=true` - 将过大的 MCP 工具回复截断为预览并附带 CLI 命令（替代 `GITLAB_MCP_COMPACT_RESULTS`，默认关闭）
 - `--compact-result-chars` - compact 字符阈值（替代 `GITLAB_MCP_COMPACT_RESULT_CHARS`，默认 `4000`）
 - `--compact-tools` - 以逗号分隔的工具名，仅在回复过大时对这些工具进行 compact，而不开启全局 compact（替代 `GITLAB_MCP_COMPACT_TOOLS`）
-- `--list-summary-default=true` - `list_*` 工具省略 `summary` 参数时按 `true` 处理；传 `summary: false` 仍返回完整 JSON（替代 `GITLAB_MCP_LIST_SUMMARY_DEFAULT`，默认关闭）
+- `--list-summary-default=true` - `list_*` 工具和 `mr_discussions` 省略 `summary` 参数时按 `true` 处理；传 `summary: false` 仍返回完整 JSON（替代 `GITLAB_MCP_LIST_SUMMARY_DEFAULT`，默认关闭）
+- `--enable-mcp-apps=true` - 可选试点：暴露 MCP Apps 流水线视图资源（`ui://gitlab-mcp/pipeline-viewer`）并为 `get_pipeline` 附加 `_meta.ui` 元数据（替代 `GITLAB_ENABLE_MCP_APPS`，默认关闭）
 - `--audit-log=true` - 可选的 MCP 工具调用 NDJSON 审计日志，供 SIEM 采集（替代 `GITLAB_AUDIT_LOG`，默认关闭）
 - `--audit-log-file` - 将审计行追加到该文件；未设置时写入 stderr 的 NDJSON，绝不写入 stdout（替代 `GITLAB_AUDIT_LOG_FILE`）
 - `--tool-profile` - `full`（默认）或 `slim`。`slim` 会从初始列表中移除 draft note、表情回应、标签、CI 目录工具以及 `create_group`。仅当 `GITLAB_TOOLSETS` 设置为非空白值时忽略（替代 `GITLAB_TOOL_PROFILE`）

@@ -1,8 +1,33 @@
 // npm ships build/ only, so the text is inlined.
 
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import {
+  MCP_APP_RESOURCE_MIME_TYPE,
+  PIPELINE_VIEWER_RESOURCE,
+  PIPELINE_VIEWER_RESOURCE_URI,
+  renderPipelineViewerHtml,
+} from "./mcp-apps/pipeline-viewer.js";
 
 const TEXT_MARKDOWN = "text/markdown";
+
+export interface McpResourceOptions {
+  readonly enableMcpApps?: boolean;
+}
+
+export interface ListedMcpResource {
+  readonly uri: string;
+  readonly name: string;
+  readonly description: string;
+  readonly mimeType: typeof TEXT_MARKDOWN | typeof MCP_APP_RESOURCE_MIME_TYPE;
+  readonly _meta?: Record<string, unknown>;
+}
+
+export interface ReadMcpResourceContent {
+  readonly uri: string;
+  readonly mimeType: typeof TEXT_MARKDOWN | typeof MCP_APP_RESOURCE_MIME_TYPE;
+  readonly text: string;
+  readonly _meta?: Record<string, unknown>;
+}
 
 const resources = [
   {
@@ -25,35 +50,46 @@ const resources = [
   },
 ];
 
-export function listMcpResources(): {
-  resources: readonly {
-    uri: string;
-    name: string;
-    description: string;
-    mimeType: "text/markdown";
-  }[];
+export function listMcpResources(options?: McpResourceOptions): {
+  resources: readonly ListedMcpResource[];
 } {
-  return {
-    resources: resources.map(resource => ({
-      uri: resource.uri,
-      name: resource.name,
-      description: resource.description,
-      mimeType: TEXT_MARKDOWN,
-    })),
-  };
+  const baseResources: ListedMcpResource[] = resources.map(resource => ({
+    uri: resource.uri,
+    name: resource.name,
+    description: resource.description,
+    mimeType: TEXT_MARKDOWN,
+  }));
+
+  if (options?.enableMcpApps === true) {
+    baseResources.push(PIPELINE_VIEWER_RESOURCE);
+  }
+
+  return { resources: baseResources };
 }
 
 export function listMcpResourceTemplates(): { resourceTemplates: readonly never[] } {
   return { resourceTemplates: [] };
 }
 
-export function readMcpResource(uri: string): {
-  contents: readonly {
-    uri: string;
-    mimeType: "text/markdown";
-    text: string;
-  }[];
+export function readMcpResource(
+  uri: string,
+  options?: McpResourceOptions
+): {
+  contents: readonly ReadMcpResourceContent[];
 } {
+  if (options?.enableMcpApps === true && uri === PIPELINE_VIEWER_RESOURCE_URI) {
+    return {
+      contents: [
+        {
+          uri: PIPELINE_VIEWER_RESOURCE_URI,
+          mimeType: MCP_APP_RESOURCE_MIME_TYPE,
+          text: renderPipelineViewerHtml(),
+          _meta: PIPELINE_VIEWER_RESOURCE._meta,
+        },
+      ],
+    };
+  }
+
   const resource = resources.find(entry => entry.uri === uri);
   if (resource === undefined) {
     throw new McpError(ErrorCode.InvalidParams, `Resource ${uri} not found`);

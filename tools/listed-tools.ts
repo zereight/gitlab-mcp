@@ -1,4 +1,8 @@
 import {
+  getMcpAppResourceUriForTool,
+  MCP_APP_RESOURCE_URI_META_KEY,
+} from "../server/mcp-apps/pipeline-viewer.js";
+import {
   LIST_SUMMARY_ARGUMENT,
   LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION,
   LIST_SUMMARY_ARGUMENT_DESCRIPTION,
@@ -21,6 +25,15 @@ export interface ListedToolDecorationContext {
   readonly jmespathArgumentDescription: string;
   /** GITLAB_MCP_LIST_SUMMARY_DEFAULT: an omitted `summary` on tools that pass toolUsesListSummaryDefault means true. */
   readonly listSummaryDefault?: boolean;
+  /** GITLAB_ENABLE_MCP_APPS: attach `_meta.ui` links for MCP Apps-enabled tools. */
+  readonly enableMcpApps?: boolean;
+}
+
+export interface ListedToolUiMeta {
+  readonly ui: {
+    readonly resourceUri: string;
+  };
+  readonly [MCP_APP_RESOURCE_URI_META_KEY]: string;
 }
 
 const CONFIRMED_ARGUMENT = "_confirmed";
@@ -118,7 +131,7 @@ function decorateInputSchema(
 export function decorateToolForList<T extends { readonly name: string; inputSchema?: unknown }>(
   tool: T,
   context: ListedToolDecorationContext
-): T & { annotations: ListedToolAnnotations } {
+): T & { annotations: ListedToolAnnotations; _meta?: ListedToolUiMeta } {
   const inputSchema = decorateInputSchema(tool.inputSchema, tool.name, context);
 
   const annotations: ListedToolAnnotations = { openWorldHint: true };
@@ -132,8 +145,24 @@ export function decorateToolForList<T extends { readonly name: string; inputSche
     annotations.confirmationHint = true;
   }
 
+  const uiResourceUri =
+    context.enableMcpApps === true ? getMcpAppResourceUriForTool(tool.name) : undefined;
+  const uiMeta: ListedToolUiMeta | undefined =
+    uiResourceUri !== undefined
+      ? {
+          ui: { resourceUri: uiResourceUri },
+          [MCP_APP_RESOURCE_URI_META_KEY]: uiResourceUri,
+        }
+      : undefined;
+
+  if (inputSchema && uiMeta) {
+    return { ...tool, inputSchema, annotations, _meta: uiMeta };
+  }
   if (inputSchema) {
     return { ...tool, inputSchema, annotations };
+  }
+  if (uiMeta) {
+    return { ...tool, annotations, _meta: uiMeta };
   }
   return { ...tool, annotations };
 }

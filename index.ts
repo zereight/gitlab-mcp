@@ -43,6 +43,7 @@ import {
   GITLAB_MCP_COMPACT_RESULTS,
   GITLAB_MCP_COMPACT_RESULT_CHARS,
   GITLAB_MCP_COMPACT_TOOL_NAMES,
+  GITLAB_ENABLE_MCP_APPS,
   GITLAB_MCP_LIST_SUMMARY_DEFAULT,
   GITLAB_TOOL_PROFILE,
   GITLAB_DOWNLOAD_DIR,
@@ -795,6 +796,7 @@ function createServer(): McpServer {
     jmespathArgument: JMESPATH_TOOL_ARGUMENT,
     jmespathArgumentDescription: JMESPATH_TOOL_ARGUMENT_DESCRIPTION,
     listSummaryDefault: GITLAB_MCP_LIST_SUMMARY_DEFAULT,
+    enableMcpApps: GITLAB_ENABLE_MCP_APPS,
   };
   const listedToolsCache: { revision: number } = { revision: 0 };
   const decorateListedTools = (tools: readonly (typeof filteredTools)[number][]) =>
@@ -826,12 +828,14 @@ function createServer(): McpServer {
     getMcpPrompt(request.params.name, (request.params.arguments ?? {}) as Record<string, string>)
   );
 
-  mcpServer.server.setRequestHandler(ListResourcesRequestSchema, async () => listMcpResources());
+  mcpServer.server.setRequestHandler(ListResourcesRequestSchema, async () =>
+    listMcpResources({ enableMcpApps: GITLAB_ENABLE_MCP_APPS })
+  );
   mcpServer.server.setRequestHandler(ListResourceTemplatesRequestSchema, async () =>
     listMcpResourceTemplates()
   );
   mcpServer.server.setRequestHandler(ReadResourceRequestSchema, async request =>
-    readMcpResource(request.params.uri)
+    readMcpResource(request.params.uri, { enableMcpApps: GITLAB_ENABLE_MCP_APPS })
   );
 
   mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => {
