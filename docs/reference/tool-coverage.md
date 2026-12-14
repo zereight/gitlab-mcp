@@ -377,12 +377,12 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="variables"></a>
 
-- [x] [`list_project_variables`](../tools/variables.md#list_project_variables) — `test/response-masking.test.ts`, `test/test-blank-filters.ts`, `test/test-ci-variables.ts`
+- [x] [`list_project_variables`](../tools/variables.md#list_project_variables) — `test/live/list-variables-environment-scope.test.ts`, `test/response-masking.test.ts`, `test/test-blank-filters.ts`, `test/test-ci-variables.ts`
 - [x] [`get_project_variable`](../tools/variables.md#get_project_variable) — `test/test-ci-variables.ts`
 - [x] [`create_project_variable`](../tools/variables.md#create_project_variable) — `test/test-ci-variables.ts`
 - [x] [`update_project_variable`](../tools/variables.md#update_project_variable) — `test/test-ci-variables.ts`
 - [x] [`delete_project_variable`](../tools/variables.md#delete_project_variable) — `test/test-ci-variables.ts`
-- [x] [`list_group_variables`](../tools/variables.md#list_group_variables) — `test/test-ci-variables.ts`, `test/test-geteffectiveprojectid.ts`
+- [x] [`list_group_variables`](../tools/variables.md#list_group_variables) — `test/live/list-variables-environment-scope.test.ts`, `test/test-ci-variables.ts`, `test/test-geteffectiveprojectid.ts`
 - [x] [`get_group_variable`](../tools/variables.md#get_group_variable) — `test/test-ci-variables.ts`, `test/test-geteffectiveprojectid.ts`
 - [x] [`create_group_variable`](../tools/variables.md#create_group_variable) — `test/test-ci-variables.ts`
 - [x] [`update_group_variable`](../tools/variables.md#update_group_variable) — `test/test-ci-variables.ts`
