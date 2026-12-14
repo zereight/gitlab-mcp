@@ -74,6 +74,21 @@ export interface VariableToolResult {
 
 // --- CI/CD Variables ---
 
+/**
+ * GitLab's list variables endpoints ignore `filter[environment_scope]` (only the single
+ * variable endpoints read it), so a list filter is applied to the variables returned.
+ */
+function filterByEnvironmentScope(
+  variables: GitLabCiVariable[],
+  filter?: { environment_scope: string }
+): GitLabCiVariable[] {
+  const scope = filter?.environment_scope;
+  if (scope === undefined || scope.trim() === "") {
+    return variables;
+  }
+  return variables.filter(variable => variable.environment_scope === scope);
+}
+
 async function listProjectVariables(
   projectId: string,
   options: Omit<z.infer<typeof ListProjectVariablesSchema>, "project_id"> = {}
@@ -95,7 +110,7 @@ async function listProjectVariables(
   const response = await fetch(url.toString(), getFetchConfig());
   await handleGitLabError(response);
   const data = await response.json();
-  return z.array(GitLabCiVariableSchema).parse(data);
+  return filterByEnvironmentScope(z.array(GitLabCiVariableSchema).parse(data), options.filter);
 }
 
 async function getProjectVariable(
@@ -188,7 +203,7 @@ async function listGroupVariables(
   const response = await fetch(url.toString(), getFetchConfig());
   await handleGitLabError(response);
   const data = await response.json();
-  return z.array(GitLabCiVariableSchema).parse(data);
+  return filterByEnvironmentScope(z.array(GitLabCiVariableSchema).parse(data), options.filter);
 }
 
 async function getGroupVariable(

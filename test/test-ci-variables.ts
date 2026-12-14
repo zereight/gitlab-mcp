@@ -41,6 +41,14 @@ const MOCK_HIDDEN_PROJECT_VARIABLE = {
   description: null,
 };
 
+const SCOPED_PROJECT_ID = "456";
+const SCOPED_GROUP_ID = "scoped-group";
+const SCOPED_VARIABLES = [
+  { ...MOCK_PROJECT_VARIABLE, environment_scope: "staging" },
+  { ...MOCK_PROJECT_VARIABLE, environment_scope: TEST_SCOPE },
+  { ...MOCK_PROJECT_VARIABLE, key: "LOG_LEVEL", environment_scope: "*" },
+];
+
 async function callTool(
   toolName: string,
   args: Record<string, unknown>,
@@ -144,6 +152,14 @@ describe("CI/CD variable tools", () => {
         res.status(204).send();
       }
     );
+
+    // GitLab's list endpoints ignore filter[environment_scope] and return every scope
+    mockServer.addMockHandler("get", `/projects/${SCOPED_PROJECT_ID}/variables`, (_req, res) => {
+      res.json(SCOPED_VARIABLES);
+    });
+    mockServer.addMockHandler("get", `/groups/${SCOPED_GROUP_ID}/variables`, (_req, res) => {
+      res.json(SCOPED_VARIABLES);
+    });
 
     // --- Group variable endpoints ---
     mockServer.addMockHandler("get", `/groups/${TEST_GROUP_ID}/variables`, (_req, res) => {
@@ -330,6 +346,30 @@ describe("CI/CD variable tools", () => {
   });
 
   // --- filter[environment_scope] tests ---
+
+  test("list_project_variables returns only the variables of filter.environment_scope", async () => {
+    const result = await callTool(
+      "list_project_variables",
+      { project_id: SCOPED_PROJECT_ID, filter: { environment_scope: TEST_SCOPE } },
+      baseEnv
+    );
+    assert.deepStrictEqual(
+      result.map((v: { environment_scope: string }) => v.environment_scope),
+      [TEST_SCOPE]
+    );
+  });
+
+  test("list_group_variables returns only the variables of filter.environment_scope", async () => {
+    const result = await callTool(
+      "list_group_variables",
+      { group_id: SCOPED_GROUP_ID, filter: { environment_scope: TEST_SCOPE } },
+      baseEnv
+    );
+    assert.deepStrictEqual(
+      result.map((v: { environment_scope: string }) => v.environment_scope),
+      [TEST_SCOPE]
+    );
+  });
 
   test("get_project_variable passes filter[environment_scope] to GitLab", async () => {
     lastReceivedFilterScope = undefined;
