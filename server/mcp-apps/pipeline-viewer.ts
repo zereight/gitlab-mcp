@@ -575,9 +575,6 @@ export function renderPipelineViewerHtml(): string {
   });
 
   jobsBtn.addEventListener("click", () => {
-    loadedJobs = [];
-    jobsPage = 0;
-    hasMoreJobs = false;
     loadJobsPage(1, false);
   });
 
