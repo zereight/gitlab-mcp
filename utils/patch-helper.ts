@@ -241,6 +241,8 @@ export function applyUnifiedDiff(
 function sourceLineBreak(text: string): "\r\n" | "\n" | undefined {
   const hasCrlf = text.includes("\r\n");
   const hasBareLf = /(?:^|[^\r])\n/.test(text);
+  // Without any line break there is no style to follow: leave the patch as written.
+  if (!hasCrlf && !hasBareLf) return undefined;
   if (hasCrlf && hasBareLf) return undefined;
   return hasCrlf ? "\r\n" : "\n";
 }

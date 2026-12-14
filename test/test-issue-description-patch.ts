@@ -251,6 +251,12 @@ describe("applySearchReplace with CRLF line breaks", () => {
     assert.strictEqual(result.changes, 1);
   });
 
+  test("does not pick a line break style for a source without line breaks", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nold\n=======\nnew\r\nline\n>>>>>>> REPLACE");
+    const result = applySearchReplace("old", blocks);
+    assert.strictEqual(result.description, "new\r\nline");
+  });
+
   test("keeps the source's CRLF in a multi-line replacement", () => {
     const blocks = parseSearchReplaceBlocks(
       "<<<<<<< SEARCH\n- [ ] two\n=======\n- [ ] two\n- [ ] three\n>>>>>>> REPLACE"
