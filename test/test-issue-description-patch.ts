@@ -295,6 +295,17 @@ describe("applySearchReplace with CRLF line breaks", () => {
     assert.strictEqual(result.description, "alpha\ngamma\ndelta\n");
   });
 
+  test("keeps a replacement that only changes line breaks", () => {
+    const blocks = [{ search: "A\r\nB", replace: "A\nB" }];
+    const result = applySearchReplace("A\r\nB", blocks);
+    assert.strictEqual(result.description, "A\nB");
+  });
+
+  test("still reports a replacement identical to its search as a no-op", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nA\nB\n=======\nA\nB\n>>>>>>> REPLACE");
+    assert.throws(() => applySearchReplace("A\r\nB", blocks), /identical result/);
+  });
+
   test("still reports a search that is absent from a CRLF source", () => {
     const blocks = parseSearchReplaceBlocks(
       "<<<<<<< SEARCH\n- [ ] one\n- [ ] four\n=======\nx\n>>>>>>> REPLACE"

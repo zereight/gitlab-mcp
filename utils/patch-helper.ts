@@ -150,8 +150,12 @@ export function applySearchReplace(
     }
 
     // Apply replacement
-    const replacement = replace;
-    const replaced = current.replace(regex, () => replacement);
+    let replaced = current.replace(regex, () => replace);
+    // A replacement that only changes line breaks becomes identical once it is spelled
+    // with the source's line break; keep it as written in that case.
+    if (replaced === current && block.replace !== block.search) {
+      replaced = current.replace(regex, () => block.replace);
+    }
 
     // Detect no-op
     if (replaced === current) {
