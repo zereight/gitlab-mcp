@@ -109,6 +109,21 @@ Passing `summary: true` to any of them works as before.
 
 CLI: `--list-summary-default`
 
+### `GITLAB_ENABLE_MCP_APPS`
+
+Opt-in pilot (default `false`). When set to `true`, the server exposes the
+interactive MCP Apps pipeline viewer resource (`ui://gitlab-mcp/pipeline-viewer`,
+MIME type `text/html;profile=mcp-app`) and attaches `_meta.ui.resourceUri`
+(plus the legacy `_meta["ui/resourceUri"]` key) to `get_pipeline` in
+`tools/list`.
+
+MCP Apps-capable hosts render the sandboxed HTML viewer on `get_pipeline` calls
+and can refresh the pipeline or load stage-grouped jobs (`list_pipeline_jobs`)
+directly from the view. Clients without MCP Apps support continue to receive
+the standard JSON text response unchanged.
+
+CLI: `--enable-mcp-apps`
+
 `get_pipeline_job_output` still defaults to the last 1000 lines (`limit` /
 `offset`). Pass those arguments instead of fetching a whole job trace.
 

@@ -9,8 +9,8 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | | |
 | --- | ---: |
 | Tools | 293 |
-| Invoked | 209 |
-| Coverage | 71.3% |
+| Invoked | 210 |
+| Coverage | 71.7% |
 
 ## By toolset
 
@@ -25,7 +25,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Labels](#labels) | 5 | 5 | 100.0% |
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
-| [Pipelines, Jobs & Deployments](#pipelines) | 33 | 58 | 56.9% |
+| [Pipelines, Jobs & Deployments](#pipelines) | 34 | 58 | 58.6% |
 | [Milestones](#milestones) | 17 | 17 | 100.0% |
 | [Wiki](#wiki) | 10 | 10 | 100.0% |
 | [Releases](#releases) | 7 | 7 | 100.0% |
@@ -240,7 +240,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 <a id="pipelines"></a>
 
 - [x] [`list_pipelines`](../tools/pipelines.md#list_pipelines) — `test/lazy-tool-schemas-stdio.test.ts`, `test/test-blank-filters.ts`, `test/test-permission-mode.ts`
-- [ ] [`get_pipeline`](../tools/pipelines.md#get_pipeline)
+- [x] [`get_pipeline`](../tools/pipelines.md#get_pipeline) — `test/mcp-apps-pipeline-viewer.test.ts`
 - [ ] [`get_pipeline_variables`](../tools/pipelines.md#get_pipeline_variables)
 - [ ] [`get_pipeline_test_report`](../tools/pipelines.md#get_pipeline_test_report)
 - [ ] [`get_pipeline_test_report_summary`](../tools/pipelines.md#get_pipeline_test_report_summary)
