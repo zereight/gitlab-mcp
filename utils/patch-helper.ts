@@ -48,9 +48,10 @@ export function parseSearchReplaceBlocks(patch: string): SearchReplaceBlock[] {
   while ((match = regex.exec(patch)) !== null) {
     let search = match[1];
     let replace = match[2];
-    // Trim trailing newline from each side (the \n before ======= and before >>>>>>>)
-    if (search.endsWith("\n")) search = search.slice(0, -1);
-    if (replace.endsWith("\n")) replace = replace.slice(0, -1);
+    // Trim the line break before ======= and before >>>>>>> REPLACE; a patch written
+    // with CRLF would otherwise leave a stray "\r" at the end of each side.
+    search = search.replace(/\r?\n$/, "");
+    replace = replace.replace(/\r?\n$/, "");
     // The divider is the first line that is exactly "=======". Another such line means
     // the SEARCH or REPLACE text contains one, and the split point cannot be known.
     if (/^=======[^\S\n]*$/m.test(replace)) {
@@ -117,8 +118,18 @@ export function applySearchReplace(
         "Block:\n---\n" + block.replace.slice(0, 200) + "\n---"
       );
     }
+    // Patches arrive with "\n" line breaks, but a CRLF source (for example a file from a
+    // Windows checkout) never contains a bare "\n".
+    // Spell the patch with the source's own line break; a source that mixes both
+    // is matched as written.
+    let { search, replace } = block;
+    const eol = sourceLineBreak(current);
+    if (eol) {
+      search = search.replace(/\r?\n/g, eol);
+      replace = replace.replace(/\r?\n/g, eol);
+    }
     // Count occurrences
-    const escapedSearch = escapeRegex(block.search);
+    const escapedSearch = escapeRegex(search);
     const regex = new RegExp(escapedSearch, "g");
     const occurrences = current.match(regex);
 
@@ -137,7 +148,7 @@ export function applySearchReplace(
     }
 
     // Apply replacement
-    const replacement = block.replace;
+    const replacement = replace;
     const replaced = current.replace(regex, () => replacement);
 
     // Detect no-op
@@ -224,6 +235,14 @@ export function applyUnifiedDiff(
     summary: summaryLines.join("\n"),
     preview,
   };
+}
+
+/** "\r\n" or "\n" when the text uses only that line break, undefined when it mixes both. */
+function sourceLineBreak(text: string): "\r\n" | "\n" | undefined {
+  const hasCrlf = text.includes("\r\n");
+  const hasBareLf = /(?:^|[^\r])\n/.test(text);
+  if (hasCrlf && hasBareLf) return undefined;
+  return hasCrlf ? "\r\n" : "\n";
 }
 
 function escapeRegex(str: string): string {
