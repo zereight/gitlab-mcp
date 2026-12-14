@@ -257,6 +257,19 @@ describe("applySearchReplace with CRLF line breaks", () => {
     assert.strictEqual(result.description, "new\r\nline");
   });
 
+  test("matches a multi-line search across a source that mixes both line breaks", () => {
+    const mixed = "# T\r\n- [ ] one\r\n- [ ] two\n- [ ] three\r\n";
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\n- [ ] one\n- [ ] two\n=======\n- [x] one\n- [x] two\n>>>>>>> REPLACE");
+    const result = applySearchReplace(mixed, blocks);
+    assert.strictEqual(result.description, "# T\r\n- [x] one\n- [x] two\n- [ ] three\r\n");
+  });
+
+  test("keeps a trailing carriage return of SEARCH when the marker lines end in LF", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nfoo\r\n=======\nbar\r\n>>>>>>> REPLACE");
+    const result = applySearchReplace("foo\r\nfoobar\r\n", blocks);
+    assert.strictEqual(result.description, "bar\r\nfoobar\r\n");
+  });
+
   test("keeps the source's CRLF in a multi-line replacement", () => {
     const blocks = parseSearchReplaceBlocks(
       "<<<<<<< SEARCH\n- [ ] two\n=======\n- [ ] two\n- [ ] three\n>>>>>>> REPLACE"

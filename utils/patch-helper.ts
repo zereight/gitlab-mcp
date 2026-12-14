@@ -48,10 +48,12 @@ export function parseSearchReplaceBlocks(patch: string): SearchReplaceBlock[] {
   while ((match = regex.exec(patch)) !== null) {
     let search = match[1];
     let replace = match[2];
-    // Trim the line break before ======= and before >>>>>>> REPLACE; a patch written
-    // with CRLF would otherwise leave a stray "\r" at the end of each side.
-    search = search.replace(/\r?\n$/, "");
-    replace = replace.replace(/\r?\n$/, "");
+    // Trim the line break before ======= and before >>>>>>> REPLACE. A "\r" goes with it
+    // only when the marker lines themselves end in CRLF; otherwise a "\r" at the end of
+    // SEARCH is part of the text to match.
+    const lineEnd = /^[^\n]*\r\n/.test(match[0]) ? /\r?\n$/ : /\n$/;
+    search = search.replace(lineEnd, "");
+    replace = replace.replace(lineEnd, "");
     // The divider is the first line that is exactly "=======". Another such line means
     // the SEARCH or REPLACE text contains one, and the split point cannot be known.
     if (/^=======[^\S\n]*$/m.test(replace)) {
@@ -120,8 +122,8 @@ export function applySearchReplace(
     }
     // Patches arrive with "\n" line breaks, but a CRLF source (for example a file from a
     // Windows checkout) never contains a bare "\n".
-    // Spell the patch with the source's own line break; a source that mixes both
-    // is matched as written.
+    // Spell the patch with the source's own line break; a source that mixes both lets
+    // each SEARCH line break match either style (REPLACE is written as given).
     let { search, replace } = block;
     const eol = sourceLineBreak(current);
     if (eol) {
@@ -130,7 +132,7 @@ export function applySearchReplace(
     }
     // Count occurrences
     const escapedSearch = escapeRegex(search);
-    const regex = new RegExp(escapedSearch, "g");
+    const regex = new RegExp(eol ? escapedSearch : escapedSearch.replace(/\r?\n/g, "\\r?\\n"), "g");
     const occurrences = current.match(regex);
 
     if (!occurrences || occurrences.length === 0) {
