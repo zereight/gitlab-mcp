@@ -238,6 +238,82 @@ describe("applySearchReplace", () => {
   });
 });
 
+describe("applySearchReplace with CRLF line breaks", () => {
+  // Files from Windows checkouts use "\r\n"; the patch text a client sends uses "\n".
+  const crlfSource = "# Title\r\n\r\n- [ ] one\r\n- [ ] two\r\n";
+
+  test("matches a multi-line LF search against a CRLF source", () => {
+    const blocks = parseSearchReplaceBlocks(
+      "<<<<<<< SEARCH\n- [ ] one\n- [ ] two\n=======\n- [x] one\n- [x] two\n>>>>>>> REPLACE"
+    );
+    const result = applySearchReplace(crlfSource, blocks);
+    assert.strictEqual(result.description, "# Title\r\n\r\n- [x] one\r\n- [x] two\r\n");
+    assert.strictEqual(result.changes, 1);
+  });
+
+  test("does not pick a line break style for a source without line breaks", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nold\n=======\nnew\r\nline\n>>>>>>> REPLACE");
+    const result = applySearchReplace("old", blocks);
+    assert.strictEqual(result.description, "new\r\nline");
+  });
+
+  test("matches a multi-line search across a source that mixes both line breaks", () => {
+    const mixed = "# T\r\n- [ ] one\r\n- [ ] two\n- [ ] three\r\n";
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\n- [ ] one\n- [ ] two\n=======\n- [x] one\n- [x] two\n>>>>>>> REPLACE");
+    const result = applySearchReplace(mixed, blocks);
+    assert.strictEqual(result.description, "# T\r\n- [x] one\n- [x] two\n- [ ] three\r\n");
+  });
+
+  test("keeps a trailing carriage return of SEARCH when the marker lines end in LF", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nfoo\r\n=======\nbar\r\n>>>>>>> REPLACE");
+    const result = applySearchReplace("foo\r\nfoobar\r\n", blocks);
+    assert.strictEqual(result.description, "bar\r\nfoobar\r\n");
+  });
+
+  test("keeps the source's CRLF in a multi-line replacement", () => {
+    const blocks = parseSearchReplaceBlocks(
+      "<<<<<<< SEARCH\n- [ ] two\n=======\n- [ ] two\n- [ ] three\n>>>>>>> REPLACE"
+    );
+    const result = applySearchReplace(crlfSource, blocks);
+    assert.strictEqual(result.description, "# Title\r\n\r\n- [ ] one\r\n- [ ] two\r\n- [ ] three\r\n");
+  });
+
+  test("parses a CRLF patch without a stray carriage return on each side", () => {
+    const blocks = parseSearchReplaceBlocks(
+      "<<<<<<< SEARCH\r\n- [ ] one\r\n- [ ] two\r\n=======\r\n- [x] one\r\n- [x] two\r\n>>>>>>> REPLACE"
+    );
+    assert.deepStrictEqual(blocks, [
+      { search: "- [ ] one\r\n- [ ] two", replace: "- [x] one\r\n- [x] two" },
+    ]);
+  });
+
+  test("matches a CRLF patch against an LF source", () => {
+    const blocks = parseSearchReplaceBlocks(
+      "<<<<<<< SEARCH\r\nalpha\r\nbeta\r\n=======\r\nalpha\r\ngamma\r\n>>>>>>> REPLACE"
+    );
+    const result = applySearchReplace("alpha\nbeta\ndelta\n", blocks);
+    assert.strictEqual(result.description, "alpha\ngamma\ndelta\n");
+  });
+
+  test("keeps a replacement that only changes line breaks", () => {
+    const blocks = [{ search: "A\r\nB", replace: "A\nB" }];
+    const result = applySearchReplace("A\r\nB", blocks);
+    assert.strictEqual(result.description, "A\nB");
+  });
+
+  test("still reports a replacement identical to its search as a no-op", () => {
+    const blocks = parseSearchReplaceBlocks("<<<<<<< SEARCH\nA\nB\n=======\nA\nB\n>>>>>>> REPLACE");
+    assert.throws(() => applySearchReplace("A\r\nB", blocks), /identical result/);
+  });
+
+  test("still reports a search that is absent from a CRLF source", () => {
+    const blocks = parseSearchReplaceBlocks(
+      "<<<<<<< SEARCH\n- [ ] one\n- [ ] four\n=======\nx\n>>>>>>> REPLACE"
+    );
+    assert.throws(() => applySearchReplace(crlfSource, blocks), /Search text not found/);
+  });
+});
+
 describe("applyUnifiedDiff", () => {
   test("applies simple diff", () => {
     const source = "Line 1\nLine 2\nLine 3\n";

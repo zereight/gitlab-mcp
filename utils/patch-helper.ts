@@ -48,9 +48,12 @@ export function parseSearchReplaceBlocks(patch: string): SearchReplaceBlock[] {
   while ((match = regex.exec(patch)) !== null) {
     let search = match[1];
     let replace = match[2];
-    // Trim trailing newline from each side (the \n before ======= and before >>>>>>>)
-    if (search.endsWith("\n")) search = search.slice(0, -1);
-    if (replace.endsWith("\n")) replace = replace.slice(0, -1);
+    // Trim the line break before ======= and before >>>>>>> REPLACE. A "\r" goes with it
+    // only when the marker lines themselves end in CRLF; otherwise a "\r" at the end of
+    // SEARCH is part of the text to match.
+    const lineEnd = /^[^\n]*\r\n/.test(match[0]) ? /\r?\n$/ : /\n$/;
+    search = search.replace(lineEnd, "");
+    replace = replace.replace(lineEnd, "");
     // The divider is the first line that is exactly "=======". Another such line means
     // the SEARCH or REPLACE text contains one, and the split point cannot be known.
     if (/^=======[^\S\n]*$/m.test(replace)) {
@@ -117,9 +120,19 @@ export function applySearchReplace(
         "Block:\n---\n" + block.replace.slice(0, 200) + "\n---"
       );
     }
+    // Patches arrive with "\n" line breaks, but a CRLF source (for example a file from a
+    // Windows checkout) never contains a bare "\n".
+    // Spell the patch with the source's own line break; a source that mixes both lets
+    // each SEARCH line break match either style (REPLACE is written as given).
+    let { search, replace } = block;
+    const eol = sourceLineBreak(current);
+    if (eol) {
+      search = search.replace(/\r?\n/g, eol);
+      replace = replace.replace(/\r?\n/g, eol);
+    }
     // Count occurrences
-    const escapedSearch = escapeRegex(block.search);
-    const regex = new RegExp(escapedSearch, "g");
+    const escapedSearch = escapeRegex(search);
+    const regex = new RegExp(eol ? escapedSearch : escapedSearch.replace(/\r?\n/g, "\\r?\\n"), "g");
     const occurrences = current.match(regex);
 
     if (!occurrences || occurrences.length === 0) {
@@ -137,8 +150,12 @@ export function applySearchReplace(
     }
 
     // Apply replacement
-    const replacement = block.replace;
-    const replaced = current.replace(regex, () => replacement);
+    let replaced = current.replace(regex, () => replace);
+    // A replacement that only changes line breaks becomes identical once it is spelled
+    // with the source's line break; keep it as written in that case.
+    if (replaced === current && block.replace !== block.search) {
+      replaced = current.replace(regex, () => block.replace);
+    }
 
     // Detect no-op
     if (replaced === current) {
@@ -224,6 +241,16 @@ export function applyUnifiedDiff(
     summary: summaryLines.join("\n"),
     preview,
   };
+}
+
+/** "\r\n" or "\n" when the text uses only that line break, undefined when it mixes both. */
+function sourceLineBreak(text: string): "\r\n" | "\n" | undefined {
+  const hasCrlf = text.includes("\r\n");
+  const hasBareLf = /(?:^|[^\r])\n/.test(text);
+  // Without any line break there is no style to follow: leave the patch as written.
+  if (!hasCrlf && !hasBareLf) return undefined;
+  if (hasCrlf && hasBareLf) return undefined;
+  return hasCrlf ? "\r\n" : "\n";
 }
 
 function escapeRegex(str: string): string {
