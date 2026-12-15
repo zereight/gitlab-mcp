@@ -377,6 +377,7 @@ import { configureWebhookTools, handleWebhookToolCall } from "./tools/webhooks.j
 import { configureSnippetTools, handleSnippetToolCall } from "./tools/snippets.js";
 import { configureTodoTools, handleTodoToolCall } from "./tools/todos.js";
 import { configureEventTools, handleEventToolCall } from "./tools/events.js";
+import { configureNamespaceTools, handleNamespaceToolCall } from "./tools/namespaces.js";
 import { configureTimeTrackingTools, handleTimeTrackingToolCall } from "./tools/time-tracking.js";
 import { configureOrbitTools, handleOrbitToolCall } from "./tools/orbit.js";
 import {
@@ -487,7 +488,6 @@ import {
   CreatePipelineTriggerSchema,
   UpdatePipelineTriggerSchema,
   TriggerPipelineSchema,
-  GetNamespaceSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -548,8 +548,6 @@ import {
   type GitLabMergeRequestPipeline,
   GitLabMergeRequestPipelineSchema,
   GitLabMergeRequestSchema,
-  GitLabNamespaceExistsResponseSchema,
-  GitLabNamespaceSchema,
   type GitLabPipeline,
   type GitLabPipelineJob,
   type GitLabDeployment,
@@ -632,7 +630,6 @@ import {
   GitLabMergeRequestVersionDetailSchema,
   type GitLabMergeRequestVersion,
   type GitLabMergeRequestVersionDetail,
-  ListNamespacesSchema,
   type ListPipelineJobsOptions,
   ListPipelineJobsSchema,
   type ListPipelinesOptions,
@@ -688,7 +685,6 @@ import {
   UpdateMergeRequestNoteSchema,
   UpdateMergeRequestDiscussionNoteSchema,
   UpdateMergeRequestSchema,
-  VerifyNamespaceSchema,
   ExecuteGraphQLSchema,
   GetMergeRequestNotesSchema,
   GetMergeRequestNoteSchema,
@@ -1577,6 +1573,11 @@ configureEventTools({
   getFetch: () => fetch,
   handleGitLabError,
   getEffectiveProjectId,
+  rejectIfStrictProjectScope,
+});
+configureNamespaceTools({
+  getFetch: () => fetch,
+  handleGitLabError,
   rejectIfStrictProjectScope,
 });
 configureOrbitTools({
@@ -10834,78 +10835,10 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_namespaces": {
-        rejectIfStrictProjectScope("list_namespaces");
-        const args = ListNamespacesSchema.parse(params.arguments);
-        const url = new URL(`${getEffectiveApiUrl()}/namespaces`);
-
-        if (args.search) {
-          url.searchParams.append("search", args.search);
-        }
-        if (args.page) {
-          url.searchParams.append("page", args.page.toString());
-        }
-        if (args.per_page) {
-          url.searchParams.append("per_page", args.per_page.toString());
-        }
-        if (args.owned) {
-          // GitLab's namespaces API calls this filter owned_only and ignores `owned`
-          url.searchParams.append("owned_only", args.owned.toString());
-        }
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const namespaces = z.array(GitLabNamespaceSchema).parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(namespaces) }],
-        };
-      }
-
-      case "get_namespace": {
-        rejectIfStrictProjectScope("get_namespace");
-        const args = GetNamespaceSchema.parse(params.arguments);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/namespaces/${encodeGitLabPathSegment(args.namespace_id)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const namespace = GitLabNamespaceSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(namespace) }],
-        };
-      }
-
-      case "verify_namespace": {
-        rejectIfStrictProjectScope("verify_namespace");
-        const args = VerifyNamespaceSchema.parse(params.arguments);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/namespaces/${encodeGitLabPathSegment(args.path)}/exists`
-        );
-        if (args.parent_id !== undefined) url.searchParams.set("parent_id", String(args.parent_id));
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const namespaceExists = GitLabNamespaceExistsResponseSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(namespaceExists) }],
-        };
-      }
+      case "list_namespaces":
+      case "get_namespace":
+      case "verify_namespace":
+        return await handleNamespaceToolCall(params);
 
       case "get_project": {
         const args = GetProjectSchema.parse(params.arguments);
