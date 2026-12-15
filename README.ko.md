@@ -341,6 +341,11 @@ CLI 인자는 환경 변수보다 우선합니다.
 
 - sse
 
+> [!WARNING]
+> `SSE=true`는 사용 중단되었고 v4.0.0에서 제거됩니다. `STREAMABLE_HTTP=true`와
+> `STREAMABLE_HTTP_AUTH_TOKEN`을 쓰고 클라이언트 주소를 `/mcp`로 바꾸세요. 절차는
+> [`SSE`](./docs/configuration/environment-variables.md#sse)를 참고하세요.
+
 변수 이름만 넘기세요. Docker 클라이언트는 export한 `GITLAB_PERSONAL_ACCESS_TOKEN` 값을 컨테이너로 복사합니다.
 
 ```shell
