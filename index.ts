@@ -723,6 +723,7 @@ import {
 import { createLogger, flushBufferedLogs, flushStartupLogs } from "./utils/logger.js";
 import { startStdioServer } from "./server/stdio-transport.js";
 import { startSSEServer } from "./server/sse-transport.js";
+import { sseDeprecationWarning } from "./server/sse-deprecation.js";
 import { startStreamableHTTPServer } from "./server/streamable-http-transport.js";
 import type { TransportDeps } from "./server/transport-shared.js";
 
@@ -1422,6 +1423,7 @@ function emitStartupConfigWarnings(): void {
   hasEmittedStartupConfigWarnings = true;
   const warnings = [
     ...(CONFIGURED_GITLAB_API_URLS.hadUserinfo ? [apiUrlUserinfoWarning(API_URL_SOURCE)] : []),
+    ...(SSE ? [sseDeprecationWarning()] : []),
   ];
   for (const warning of warnings) {
     logger.warn(warning);

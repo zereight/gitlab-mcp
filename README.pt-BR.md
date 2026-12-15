@@ -342,6 +342,11 @@ O mesmo binário também é uma CLI do GitLab no estilo `gh` (`tool <name>` ou f
 
 - sse
 
+> [!WARNING]
+> `SSE=true` está obsoleto e será removido na v4.0.0. Use `STREAMABLE_HTTP=true` com
+> `STREAMABLE_HTTP_AUTH_TOKEN` e aponte os clientes para `/mcp`. Veja
+> [`SSE`](./docs/configuration/environment-variables.md#sse) para os passos.
+
 Passe só o nome da variável. O cliente Docker copia o `GITLAB_PERSONAL_ACCESS_TOKEN` exportado para o contêiner.
 
 ```shell

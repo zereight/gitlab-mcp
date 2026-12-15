@@ -339,6 +339,11 @@ CLI 参数优先于环境变量。
 
 - sse
 
+> [!WARNING]
+> `SSE=true` 已弃用，将在 v4.0.0 中移除。请改用 `STREAMABLE_HTTP=true` 和
+> `STREAMABLE_HTTP_AUTH_TOKEN`，并把客户端地址改为 `/mcp`。步骤见
+> [`SSE`](./docs/configuration/environment-variables.md#sse)。
+
 只传变量名。Docker 客户端把已 export 的 `GITLAB_PERSONAL_ACCESS_TOKEN` 复制进容器。
 
 ```shell
