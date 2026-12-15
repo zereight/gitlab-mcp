@@ -1,6 +1,6 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { GitLabClientPool } from "../gitlab-client-pool.js";
 import type { FetchFn } from "../auth-retry.js";
 import type { StatelessKeyMaterial } from "../stateless/index.js";

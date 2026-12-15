@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
   listMcpResources,
   listMcpResourceTemplates,
@@ -119,7 +119,7 @@ describe("When reading an MCP resource", () => {
           readMcpResource("gitlab-mcp://docs/nope");
         },
         (error: unknown): boolean =>
-          error instanceof McpError && error.code === ErrorCode.InvalidParams
+          error instanceof ProtocolError && error.code === ProtocolErrorCode.InvalidParams
       );
     });
   });

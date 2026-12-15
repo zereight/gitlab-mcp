@@ -13,7 +13,7 @@ import { describe, test, after, before } from "node:test";
 import assert from "node:assert";
 import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import {
   launchServer,
   findAvailablePort,
@@ -190,8 +190,11 @@ describe("Allowed groups — OAuth provider", () => {
 
   function hasErrorCode(code: string) {
     return (err: unknown) => {
+      // v2 OAuthError (bearer checks) carries `code`; the server-legacy
+      // classes (authorization-server paths) carry `errorCode`.
+      const e = err as { code?: unknown; errorCode?: string };
       assert.strictEqual(
-        (err as { errorCode?: string }).errorCode,
+        typeof e.code === "string" ? e.code : e.errorCode,
         code,
         `unexpected error: ${String(err)}`
       );

@@ -11,7 +11,7 @@ import { StdioTestClient } from './clients/stdio-client.js';
 import { SSETestClient } from './clients/sse-client.js';
 import { StreamableHTTPTestClient } from './clients/streamable-http-client.js';
 import { MCPClientInterface } from './clients/client.js';
-import { ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsResult } from "@modelcontextprotocol/server";
 
 console.log('🚀 GitLab MCP Server Tests');
 console.log('');

@@ -28,12 +28,14 @@ interface RemoteHttpStack {
   readonly express: ExpressFactory;
   readonly rateLimit: typeof import("express-rate-limit").default;
   readonly ipKeyGenerator: typeof import("express-rate-limit").ipKeyGenerator;
-  readonly SSEServerTransport: typeof import("@modelcontextprotocol/sdk/server/sse.js").SSEServerTransport;
-  readonly StreamableHTTPServerTransport: typeof import("@modelcontextprotocol/sdk/server/streamableHttp.js").StreamableHTTPServerTransport;
-  readonly mcpAuthRouter: typeof import("@modelcontextprotocol/sdk/server/auth/router.js").mcpAuthRouter;
-  readonly createOAuthMetadata: typeof import("@modelcontextprotocol/sdk/server/auth/router.js").createOAuthMetadata;
-  readonly metadataHandler: typeof import("@modelcontextprotocol/sdk/server/auth/handlers/metadata.js").metadataHandler;
-  readonly requireBearerAuth: typeof import("@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js").requireBearerAuth;
+  // SSE and the OAuth authorization-server router have no v2 replacement;
+  // they come from the frozen v1 copy in @modelcontextprotocol/server-legacy.
+  readonly SSEServerTransport: typeof import("@modelcontextprotocol/server-legacy/sse").SSEServerTransport;
+  readonly StreamableHTTPServerTransport: typeof import("@modelcontextprotocol/node").NodeStreamableHTTPServerTransport;
+  readonly mcpAuthRouter: typeof import("@modelcontextprotocol/server-legacy/auth").mcpAuthRouter;
+  readonly createOAuthMetadata: typeof import("@modelcontextprotocol/server-legacy/auth").createOAuthMetadata;
+  readonly metadataHandler: typeof import("@modelcontextprotocol/server-legacy/auth").metadataHandler;
+  readonly requireBearerAuth: typeof import("@modelcontextprotocol/express").requireBearerAuth;
 }
 
 const remoteHttpStackCache: { current?: RemoteHttpStack } = {};
@@ -48,17 +50,15 @@ export async function loadRemoteHttpStack(): Promise<RemoteHttpStack> {
     rateLimitModule,
     sseModule,
     streamableModule,
-    authRouterModule,
-    metadataModule,
+    authServerModule,
     bearerModule,
   ] = await Promise.all([
     import("express"),
     import("express-rate-limit"),
-    import("@modelcontextprotocol/sdk/server/sse.js"),
-    import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
-    import("@modelcontextprotocol/sdk/server/auth/router.js"),
-    import("@modelcontextprotocol/sdk/server/auth/handlers/metadata.js"),
-    import("@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js"),
+    import("@modelcontextprotocol/server-legacy/sse"),
+    import("@modelcontextprotocol/node"),
+    import("@modelcontextprotocol/server-legacy/auth"),
+    import("@modelcontextprotocol/express"),
   ]);
 
   remoteHttpStackCache.current = {
@@ -66,10 +66,10 @@ export async function loadRemoteHttpStack(): Promise<RemoteHttpStack> {
     rateLimit: rateLimitModule.default,
     ipKeyGenerator: rateLimitModule.ipKeyGenerator,
     SSEServerTransport: sseModule.SSEServerTransport,
-    StreamableHTTPServerTransport: streamableModule.StreamableHTTPServerTransport,
-    mcpAuthRouter: authRouterModule.mcpAuthRouter,
-    createOAuthMetadata: authRouterModule.createOAuthMetadata,
-    metadataHandler: metadataModule.metadataHandler,
+    StreamableHTTPServerTransport: streamableModule.NodeStreamableHTTPServerTransport,
+    mcpAuthRouter: authServerModule.mcpAuthRouter,
+    createOAuthMetadata: authServerModule.createOAuthMetadata,
+    metadataHandler: authServerModule.metadataHandler,
     requireBearerAuth: bearerModule.requireBearerAuth,
   };
   return remoteHttpStackCache.current;

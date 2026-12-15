@@ -1103,7 +1103,7 @@ describe("MCP OAuth — Group Allowlist", () => {
   };
   function exchange(provider: Provider) {
     return provider.exchangeAuthorizationCode(
-      {} as import("@modelcontextprotocol/sdk/shared/auth.js").OAuthClientInformationFull,
+      {} as import("@modelcontextprotocol/server").OAuthClientInformationFull,
       "mock-auth-code"
     );
   }
@@ -1239,7 +1239,7 @@ describe("MCP OAuth — Group Allowlist", () => {
     const tokens = await provider.exchangeAuthorizationCode(
       {
         client_id: clientId,
-      } as import("@modelcontextprotocol/sdk/shared/auth.js").OAuthClientInformationFull,
+      } as import("@modelcontextprotocol/server").OAuthClientInformationFull,
       proxyCode,
       undefined,
       redirectUri
@@ -1276,7 +1276,7 @@ describe("MCP OAuth — Group Allowlist", () => {
         provider.exchangeAuthorizationCode(
           {
             client_id: clientId,
-          } as import("@modelcontextprotocol/sdk/shared/auth.js").OAuthClientInformationFull,
+          } as import("@modelcontextprotocol/server").OAuthClientInformationFull,
           proxyCode,
           undefined,
           redirectUri

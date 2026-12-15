@@ -80,7 +80,11 @@
     "format:check": "prettier --check \"**/*.{js,ts,json,md}\""
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/core": "^2.5.0",
+    "@modelcontextprotocol/express": "^2.0.2",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server-legacy": "^2.5.0",
     "diff": "^9.0.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.5.2",
@@ -99,6 +103,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.27.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/express": "^5.0.2",
     "@types/jmespath": "^0.15.2",
     "@types/node": "^22.13.10",

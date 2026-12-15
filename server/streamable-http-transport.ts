@@ -1,4 +1,4 @@
-import type { StreamableHTTPServerTransport as StreamableTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { NodeStreamableHTTPServerTransport as StreamableTransport } from "@modelcontextprotocol/node";
 import type { NextFunction, Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { URL } from "node:url";

@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, describe, test } from "node:test";
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
 import { GitLabOAuth } from "../oauth.js";
 import { runDeviceAuthorizationGrantAsync } from "../oauth-device-flow.js";

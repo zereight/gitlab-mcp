@@ -1,4 +1,4 @@
-import type { SSEServerTransport as SseServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import type { SSEServerTransport as SseServerTransport } from "@modelcontextprotocol/server-legacy/sse";
 import type { NextFunction, Request, Response } from "express";
 import { URL } from "node:url";
 import {

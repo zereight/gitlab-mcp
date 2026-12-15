@@ -21,12 +21,8 @@ import * as url from "node:url";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import express from "express";
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
-import { tokenHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/token.js";
-import type {
-  OAuthClientInformationFull,
-  OAuthTokens,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
-
+import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/server";
+import { tokenHandler } from "@modelcontextprotocol/server-legacy/auth";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
 import { loadKeyMaterialFromEnv, openStoredTokensCode } from "../stateless/index.js";
 

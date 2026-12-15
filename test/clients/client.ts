@@ -2,7 +2,7 @@
  * MCP Client Interface and error classes for testing
  */
 
-import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/server";
 
 export interface MCPClientInterface {
   /**

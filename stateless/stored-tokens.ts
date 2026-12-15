@@ -30,7 +30,7 @@ import {
   type StatelessKeyMaterial,
 } from "./types.js";
 
-import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { OAuthTokens } from "@modelcontextprotocol/server";
 
 export interface StoredTokensPayload extends StatelessBasePayload {
   v: 1;

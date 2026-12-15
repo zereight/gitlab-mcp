@@ -2,10 +2,9 @@
  * Stdio MCP Client for testing
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
-import type { JSONRPCMessage, ServerCapabilities } from "@modelcontextprotocol/sdk/types.js";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client, CallToolResult, ListToolsResult } from "@modelcontextprotocol/client";
+import type { JSONRPCMessage, ServerCapabilities } from "@modelcontextprotocol/client";
 import { MCPClientInterface, MCPConnectionError, MCPToolCallError } from "./client.js";
 
 export interface StdioConnectOptions {

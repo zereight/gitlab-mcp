@@ -1,6 +1,6 @@
 // npm ships build/ only, so the text is inlined.
 
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
   MCP_APP_RESOURCE_MIME_TYPE,
   PIPELINE_VIEWER_RESOURCE,
@@ -92,7 +92,7 @@ export function readMcpResource(
 
   const resource = resources.find(entry => entry.uri === uri);
   if (resource === undefined) {
-    throw new McpError(ErrorCode.InvalidParams, `Resource ${uri} not found`);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Resource ${uri} not found`);
   }
 
   return {

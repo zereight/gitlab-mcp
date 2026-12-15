@@ -8,10 +8,10 @@ import ts from "typescript";
 const HTTP_STACK_SPECIFIERS = [
   "express",
   "express-rate-limit",
-  "@modelcontextprotocol/sdk/server/sse.js",
-  "@modelcontextprotocol/sdk/server/streamableHttp.js",
-  "@modelcontextprotocol/sdk/server/auth/router.js",
-  "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js",
+  "@modelcontextprotocol/server-legacy/sse",
+  "@modelcontextprotocol/server-legacy/auth",
+  "@modelcontextprotocol/node",
+  "@modelcontextprotocol/express",
 ];
 
 function readServerEntry(): string {
