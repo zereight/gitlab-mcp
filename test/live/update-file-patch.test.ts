@@ -3,8 +3,9 @@
  * Creates a scratch branch from the default branch of TEST_PROJECT_ID and a file on
  * it over REST, then patches the file through the MCP server over stdio in modify
  * mode. Checks that dry_run does not commit, that a search_replace commit keeps every
- * untouched byte, and that a stale last_commit_id is rejected. Deletes the scratch
- * branch afterwards; the file only ever exists on that branch.
+ * untouched byte, that a multi-line LF search_replace matches a CRLF file and keeps its
+ * CRLF line breaks, and that a stale last_commit_id is rejected. Deletes the scratch
+ * branch afterwards; the files only ever exist on that branch.
  *
  * Skips without a token or TEST_PROJECT_ID, like test/validate-api.js. With both set,
  * a fixture failure (e.g. a token without `api` scope) fails the run.
@@ -50,6 +51,14 @@ const ORIGINAL = [
   "suspend: false",
   "",
 ].join("\n");
+// The same text as a file from a Windows checkout stores it.
+const CRLF_ORIGINAL = ORIGINAL.replace(/\n/g, "\r\n");
+
+// A multi-line LF SEARCH/REPLACE that raises the cpu request in ORIGINAL and CRLF_ORIGINAL.
+const RAISE_CPU_PATCH =
+  "<<<<<<< SEARCH\n# ==========\n# resources\n# ==========\nresources:\n  requests:\n    cpu: 50m   \n" +
+  "=======\n# ==========\n# resources\n# ==========\nresources:\n  requests:\n    cpu: 500m   \n" +
+  ">>>>>>> REPLACE";
 
 // Callers retry a 429: gitlabJson and other reads through fetchWithBackoff, the
 // cleanup DELETE through deleteScratch.
@@ -95,16 +104,18 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
   const branch = `gitlab-mcp-e2e/update-file-patch-${stamp}`;
   const filePath = `gitlab-mcp-e2e/update-file-patch-${stamp}.md`;
   const fileApiPath = `${projectPath}/repository/files/${encodeURIComponent(filePath)}`;
+  const crlfFilePath = `gitlab-mcp-e2e/update-file-patch-${stamp}-crlf.md`;
+  const crlfFileApiPath = `${projectPath}/repository/files/${encodeURIComponent(crlfFilePath)}`;
   let branchCreated = false;
   let initialLastCommitId: string;
   let client: StdioTestClient | undefined;
 
-  async function rawBytes(): Promise<Buffer> {
+  async function rawBytes(apiPath: string = fileApiPath): Promise<Buffer> {
     const response = await fetchWithBackoff(() =>
-      gitlab("GET", `${fileApiPath}/raw?ref=${encodeURIComponent(branch)}`)
+      gitlab("GET", `${apiPath}/raw?ref=${encodeURIComponent(branch)}`)
     );
     if (!response.ok) {
-      assert.fail(`reading ${filePath} failed: ${response.status} ${await response.text()}`);
+      assert.fail(`reading ${apiPath} failed: ${response.status} ${await response.text()}`);
     }
     return Buffer.from(await response.arrayBuffer());
   }
@@ -144,6 +155,12 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
     });
     const file = await gitlabJson("GET", `${fileApiPath}?ref=${encodeURIComponent(branch)}`);
     initialLastCommitId = String(file.last_commit_id);
+
+    await gitlabJson("POST", crlfFileApiPath, {
+      branch,
+      content: CRLF_ORIGINAL,
+      commit_message: "gitlab-mcp e2e: add CRLF update_file_patch fixture",
+    });
 
     client = new StdioTestClient();
     await client.connect("build/index.js", {
@@ -185,12 +202,7 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
 
   test("search_replace commits the change and keeps every other byte", async () => {
     const headBefore = await branchHead();
-    const result = await callPatch({
-      patch:
-        "<<<<<<< SEARCH\n# ==========\n# resources\n# ==========\nresources:\n  requests:\n    cpu: 50m   \n" +
-        "=======\n# ==========\n# resources\n# ==========\nresources:\n  requests:\n    cpu: 500m   \n" +
-        ">>>>>>> REPLACE",
-    });
+    const result = await callPatch({ patch: RAISE_CPU_PATCH });
     assert.notStrictEqual(result.isError, true, resultText(result));
     const data = JSON.parse(resultText(result));
     assert.strictEqual(data.status, "success");
@@ -201,6 +213,28 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
     assert.ok(
       (await rawBytes()).equals(expected),
       "the file must differ from the original only in the patched line"
+    );
+  });
+
+  test("a multi-line LF search_replace matches a CRLF file and keeps its CRLF line breaks", async () => {
+    const headBefore = await branchHead();
+    assert.ok(
+      (await rawBytes(crlfFileApiPath)).equals(Buffer.from(CRLF_ORIGINAL, "utf8")),
+      "the CRLF fixture must be stored with CRLF line breaks before the patch"
+    );
+    const result = await callPatch({ file_path: crlfFilePath, patch: RAISE_CPU_PATCH });
+    assert.notStrictEqual(result.isError, true, resultText(result));
+    const data = JSON.parse(resultText(result));
+    assert.strictEqual(data.status, "success");
+    assert.strictEqual(data.changes, 1);
+    assert.notStrictEqual(await branchHead(), headBefore, "a commit should be added");
+
+    // Byte equality covers both: the LF block matched and replaced, and every line,
+    // including the replaced ones, still ends in CRLF.
+    const expected = Buffer.from(CRLF_ORIGINAL.replace("cpu: 50m   ", "cpu: 500m   "), "utf8");
+    assert.ok(
+      (await rawBytes(crlfFileApiPath)).equals(expected),
+      "the CRLF file must differ only in the patched line, with CRLF line breaks throughout"
     );
   });
 
