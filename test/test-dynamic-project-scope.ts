@@ -10,7 +10,7 @@ import {
   TransportMode,
 } from "./utils/server-launcher.js";
 import { MockGitLabServer, findMockServerPort } from "./utils/mock-gitlab-server.js";
-import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResult } from "@modelcontextprotocol/server";
 import { CustomHeaderClient } from "./clients/custom-header-client.js";
 
 // The token key is derived at module load, so the secret must be set before importing it.

@@ -34,12 +34,8 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client, ProtocolError } from "@modelcontextprotocol/client";
 import { ALL_TOOLSET_IDS, allTools } from "../tools/registry.js";
 import {
   auditToolTraffic,
@@ -372,19 +368,21 @@ async function callTool(
   args: Record<string, unknown>
 ): Promise<CallOutcome> {
   try {
-    const result = await client.callTool({ name, arguments: args }, undefined, {
-      timeout: CALL_TIMEOUT_MS,
-    });
+    const result = await client.callTool(
+      { name, arguments: args },
+      {
+        timeout: CALL_TIMEOUT_MS,
+      }
+    );
     const content = (result.content ?? []) as Array<{ text?: string }>;
     return {
       kind: result.isError === true ? "tool-error" : "ok",
       text: content.map(part => part.text ?? "").join(""),
     };
   } catch (error) {
-    const answered =
-      error instanceof McpError &&
-      error.code !== ErrorCode.RequestTimeout &&
-      error.code !== ErrorCode.ConnectionClosed;
+    // SDK v2 raises timeouts and closed connections as SdkError, so a
+    // ProtocolError is always an error the server sent back.
+    const answered = error instanceof ProtocolError;
     return {
       kind: answered ? "rpc-error" : "no-answer",
       text: error instanceof Error ? error.message : String(error),

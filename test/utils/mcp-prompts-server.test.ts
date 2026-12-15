@@ -92,7 +92,10 @@ describe("When the stdio server exposes workflow prompts", () => {
       await withServer(async client => {
         await assert.rejects(client.getPrompt("nope"), (error: unknown) => {
           assert.ok(error instanceof Error);
-          assert.match(error.message, /-32603/);
+          // SDK v2 no longer puts "MCP error <code>:" in the message; read the
+          // JSON-RPC code from the wrapped ProtocolError instead.
+          const cause = (error as Error & { cause?: unknown }).cause;
+          assert.strictEqual((cause as { code?: unknown } | undefined)?.code, -32603);
           assert.match(error.message, /Unknown prompt: nope/);
           return true;
         });

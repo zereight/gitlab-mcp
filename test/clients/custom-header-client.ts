@@ -3,9 +3,7 @@
  * Extends StreamableHTTPTestClient to support custom headers
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, StreamableHTTPClientTransport, CallToolResult, ListToolsResult } from "@modelcontextprotocol/client";
 
 export interface CustomHeaderClientOptions {
   headers?: Record<string, string>;

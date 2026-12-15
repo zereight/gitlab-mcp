@@ -2,9 +2,7 @@
  * SSE MCP Client for testing
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, SSEClientTransport, CallToolResult, ListToolsResult } from "@modelcontextprotocol/client";
 import { MCPClientInterface, MCPConnectionError, MCPToolCallError } from "./client.js";
 
 export class SSETestClient implements MCPClientInterface {

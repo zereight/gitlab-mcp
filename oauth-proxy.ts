@@ -45,23 +45,11 @@
  * Activated when GITLAB_MCP_OAUTH=true. All other auth modes are unaffected.
  */
 
-import {
-  CustomOAuthError,
-  InsufficientScopeError,
-  InvalidGrantError,
-  InvalidRequestError,
-  InvalidTokenError,
-  ServerError,
-} from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
-import type {
-  OAuthClientInformationFull,
-  OAuthTokens,
-  OAuthTokenRevocationRequest,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
-import { OAuthTokensSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
-import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
-import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
+import { OAuthTokensSchema } from "@modelcontextprotocol/core";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import type { AuthInfo, OAuthClientInformationFull, OAuthTokens, OAuthTokenRevocationRequest } from "@modelcontextprotocol/server";
+import { CustomOAuthError, InvalidGrantError, InvalidRequestError, ServerError } from "@modelcontextprotocol/server-legacy/auth";
+import type { OAuthRegisteredClientsStore, AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import type { Response } from "express";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import type { Request } from "express";
@@ -942,16 +930,29 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       );
     }
 
+    // This method backs requireBearerAuth from @modelcontextprotocol/express,
+    // which maps only the v2 OAuthError to 401/403. The authorization-server
+    // paths below still run on the frozen server-legacy router and keep its
+    // error classes.
     if (!res.ok) {
-      throw new InvalidTokenError("Invalid or expired GitLab OAuth token");
+      throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid or expired GitLab OAuth token");
     }
 
     const info = (await res.json()) as GitLabTokenInfo;
 
     // 403 rather than 401: the token itself is valid, so asking the client to
     // re-authenticate as the same user would not help.
-    if (!(await this.isAllowedGroupMember(token))) {
-      throw new InsufficientScopeError(GROUP_ACCESS_DENIED_MESSAGE);
+    let isMember: boolean;
+    try {
+      isMember = await this.isAllowedGroupMember(token);
+    } catch (error) {
+      if (error instanceof ServerError) {
+        throw new OAuthError(OAuthErrorCode.ServerError, error.message);
+      }
+      throw error;
+    }
+    if (!isMember) {
+      throw new OAuthError(OAuthErrorCode.InsufficientScope, GROUP_ACCESS_DENIED_MESSAGE);
     }
 
     return {

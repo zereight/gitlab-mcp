@@ -8,12 +8,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, test, type TestContext } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import {
   MCP_APP_PROTOCOL_VERSION,
   MCP_APP_RESOURCE_MIME_TYPE,
@@ -106,7 +102,7 @@ describe("MCP Apps pipeline viewer (unit)", () => {
 
     assert.throws(
       () => readMcpResource(PIPELINE_VIEWER_RESOURCE_URI),
-      (err: unknown) => err instanceof McpError && err.code === ErrorCode.InvalidParams
+      (err: unknown) => err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
     );
 
     const decorated = decorateToolForList(

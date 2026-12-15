@@ -2,9 +2,7 @@
  * Streamable HTTP MCP Client for testing
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, StreamableHTTPClientTransport, CallToolResult, ListToolsResult } from "@modelcontextprotocol/client";
 import { MCPClientInterface, MCPConnectionError, MCPToolCallError } from "./client.js";
 
 export class StreamableHTTPTestClient implements MCPClientInterface {

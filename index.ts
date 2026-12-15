@@ -154,17 +154,16 @@ function buildSignedDownloadUrl(type: string, resourceParams: Record<string, str
 
 import { loadKeyMaterialFromEnv } from "./stateless/index.js";
 import type { StatelessKeyMaterial } from "./stateless/index.js";
-
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  ListPromptsRequestSchema,
-  GetPromptRequestSchema,
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ReadResourceRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import type {
+  CallToolResult,
+  GetPromptResult,
+  ListPromptsResult,
+  ListResourcesResult,
+  ListResourceTemplatesResult,
+  ListToolsResult,
+  ReadResourceResult,
+} from "@modelcontextprotocol/server";
 import type { NextFunction, Request, Response } from "express";
 import fs from "node:fs";
 import { pipeline as streamPipeline } from "node:stream/promises";
@@ -818,430 +817,457 @@ function createServer(): McpServer {
     }
   );
 
-  mcpServer.server.setRequestHandler(ListPromptsRequestSchema, async () => listMcpPrompts());
-
-  mcpServer.server.setRequestHandler(GetPromptRequestSchema, async (request: any) =>
-    getMcpPrompt(request.params.name, (request.params.arguments ?? {}) as Record<string, string>)
+  // SDK v2 types each handler's result by method. The helpers below return
+  // readonly arrays, so the results are asserted to the SDK result types; the
+  // JSON sent on the wire is unchanged.
+  mcpServer.server.setRequestHandler(
+    "prompts/list",
+    async () => listMcpPrompts() as ListPromptsResult
   );
 
-  mcpServer.server.setRequestHandler(ListResourcesRequestSchema, async () =>
-    listMcpResources({ enableMcpApps: GITLAB_ENABLE_MCP_APPS })
-  );
-  mcpServer.server.setRequestHandler(ListResourceTemplatesRequestSchema, async () =>
-    listMcpResourceTemplates()
-  );
-  mcpServer.server.setRequestHandler(ReadResourceRequestSchema, async request =>
-    readMcpResource(request.params.uri, { enableMcpApps: GITLAB_ENABLE_MCP_APPS })
+  mcpServer.server.setRequestHandler(
+    "prompts/get",
+    async (request: any) =>
+      getMcpPrompt(
+        request.params.name,
+        (request.params.arguments ?? {}) as Record<string, string>
+      ) as GetPromptResult
   );
 
-  mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => {
+  mcpServer.server.setRequestHandler(
+    "resources/list",
+    async () => listMcpResources({ enableMcpApps: GITLAB_ENABLE_MCP_APPS }) as ListResourcesResult
+  );
+  mcpServer.server.setRequestHandler(
+    "resources/templates/list",
+    async (): Promise<ListResourceTemplatesResult> => ({
+      resourceTemplates: [...listMcpResourceTemplates().resourceTemplates],
+    })
+  );
+  mcpServer.server.setRequestHandler(
+    "resources/read",
+    async request =>
+      readMcpResource(request.params.uri, {
+        enableMcpApps: GITLAB_ENABLE_MCP_APPS,
+      }) as ReadResourceResult
+  );
+
+  mcpServer.server.setRequestHandler("tools/list", async () => {
     return {
       tools: getListedTools(filteredTools, listedToolsCache.revision),
-    };
+    } as ListToolsResult;
   });
 
-  mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request: any, extra) => {
-    // Manually retrieve the session context using the session ID passed in the request.
-    // This is a robust workaround for AsyncLocalStorage context loss.
-    const sessionId = request.params.sessionId;
-    const toolName = request.params.name;
-    const start = Date.now();
-    let maskingEngine: MaskingEngine | undefined;
-    const requestArguments = readOwnRecord(request.params.arguments);
-    const auditor = createToolCallAuditor({
-      toolName,
-      sessionId: extra.sessionId ?? sessionId,
-      args: requestArguments,
-      startedAtMs: start,
-      gitlabUserId: readKnownGitLabUserId(extra.authInfo?.extra),
-      gitlabUsername: readKnownGitLabUsername(extra.authInfo?.extra),
-    });
-    const jmespathExpression = readJmespathExpression(
-      requestArguments === undefined ? undefined : { ...requestArguments }
-    );
-    const listSummaryRequested =
-      toolAcceptsDecoratedSummary(toolName) &&
-      readListSummaryRequested(
-        requestArguments === undefined ? undefined : { ...requestArguments },
-        GITLAB_MCP_LIST_SUMMARY_DEFAULT && toolUsesListSummaryDefault(toolName, requestArguments)
-      );
-
-    const logCompletion = (result: any, completionOptions?: { skipJmespath?: boolean }) => {
-      const durationMs = Date.now() - start;
-      logger.info(
-        { tool: toolName, event: "tool_call_done", durationMs },
-        `tool_call_done: ${toolName} (${durationMs}ms)`
-      );
-      const isPlainTextResult =
-        toolName === "get_pipeline_job_output" ||
-        toolName === "get_job_artifact_file" ||
-        (toolName === "download_release_asset" && !IS_REMOTE);
-      const summarized = applyListSummaryToToolResult(
-        redactErrorResultUrls(result),
-        listSummaryRequested,
-        toolName
-      );
-      // A result its handler masked is not masked again; only what a JMESPath
-      // expression derives from it is.
-      const policy = maskingEngine;
-      const handlerMasked = policy !== undefined && isMaskedByHandler(result);
-      const engine = handlerMasked ? undefined : policy;
-      const filtered = applyJmespathToToolResult(summarized, jmespathExpression, {
-        ...completionOptions,
-        maskValue: engine ? (value: unknown) => engine.maskValue(value) : undefined,
-        maskDerivedValue: handlerMasked
-          ? (value: unknown, maskedStrings: ReadonlySet<string>) =>
-              policy.maskValue(value, { masked: maskedStrings })
-          : undefined,
-      });
-      const masked = engine
-        ? engine.maskToolResult(filtered, {
-            textFormat: isPlainTextResult ? "plain" : "json",
-          })
-        : filtered;
-      // Last exit for successful results: structuredContent is object-or-absent (#675).
-      const finalized = finalizeToolCallResult({
-        result: masked,
-        enabled: shouldCompactToolResult(
-          toolName,
-          GITLAB_MCP_COMPACT_RESULTS,
-          GITLAB_MCP_COMPACT_TOOL_NAMES
-        ),
-        maxChars: GITLAB_MCP_COMPACT_RESULT_CHARS,
+  mcpServer.server.setRequestHandler(
+    "tools/call",
+    async (request: any, ctx): Promise<CallToolResult> => {
+      // Manually retrieve the session context using the session ID passed in the request.
+      // This is a robust workaround for AsyncLocalStorage context loss.
+      const sessionId = request.params.sessionId;
+      const toolName = request.params.name;
+      const start = Date.now();
+      let maskingEngine: MaskingEngine | undefined;
+      const requestArguments = readOwnRecord(request.params.arguments);
+      const auditor = createToolCallAuditor({
         toolName,
-        args: readOwnRecord(request.params.arguments),
-        inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+        sessionId: ctx.sessionId ?? sessionId,
+        args: requestArguments,
+        startedAtMs: start,
+        gitlabUserId: readKnownGitLabUserId(ctx.http?.authInfo?.extra),
+        gitlabUsername: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
       });
-      auditor.recordResult(result);
-      return finalized;
-    };
-
-    const logError = (error: unknown): unknown => {
-      const durationMs = Date.now() - start;
-      // fetch() and new URL() quote the URL they rejected, userinfo included. The
-      // redacted error is what gets logged, returned, or rethrown to the client.
-      const redactedError = redactUrlSecretsInError(error);
-      const safeError = maskingEngine ? maskingEngine.maskError(redactedError) : redactedError;
-      logger.error(
-        {
-          tool: toolName,
-          event: "tool_call_error",
-          durationMs,
-          error: safeError instanceof Error ? safeError.message : String(safeError),
-        },
-        `tool_call_error: ${toolName} (${durationMs}ms)`
+      const jmespathExpression = readJmespathExpression(
+        requestArguments === undefined ? undefined : { ...requestArguments }
       );
-      flushBufferedLogs(logger);
-      auditor.recordError(safeError);
-      return safeError;
-    };
-
-    try {
-      const authData =
-        (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId
-          ? authBySession[sessionId]
-          : undefined;
-      const sessionContext: SessionAuth | undefined = authData
-        ? {
-            sessionId,
-            header: authData.header,
-            token: authData.token,
-            lastUsed: authData.lastUsed,
-            apiUrl: authData.apiUrl,
-            publicBaseUrl: authData.publicBaseUrl,
-            allowedProjectIds: authData.allowedProjectIds,
-          }
-        : undefined;
-      auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
-      const selectMaskingPolicy = () => {
-        const isToolDiscovery = toolName === "discover_tools";
-        const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
-        // Optional project fields can be filters on global queries. Only supply
-        // the default when the corresponding handler actually uses it. The per-tool
-        // declaration is in tools/default-project-usage.ts.
-        const usesDefaultProject = toolUsesDefaultProject(toolName, inputSchema, {
-          hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-          hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-          strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-        });
-        const maskingScope = maskingPolicyResolver
-          ? getManagedMaskingProjectIds(
-              inputSchema,
-              request.params.arguments,
-              maskingPolicyResolver.managed && usesDefaultProject
-                ? () => getEffectiveProjectId("")
-                : undefined
-            )
-          : undefined;
-        return maskingPolicyResolver?.select({
-          gitlabInstance: getEffectiveApiUrl(),
-          ...maskingScope,
-          // Tool discovery does not access GitLab data and must remain available
-          // under the default managed-policy setting.
-          allowBuiltinForUnscoped: isToolDiscovery,
-        });
-      };
-      maskingEngine = sessionContext
-        ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
-        : selectMaskingPolicy();
-
-      const jmespathSyntaxError = jmespathExpression
-        ? getJmespathSyntaxError(jmespathExpression)
-        : undefined;
-      if (jmespathSyntaxError) {
-        return logCompletion(
-          { content: [{ type: "text", text: jmespathSyntaxError }], isError: true },
-          { skipJmespath: true }
+      const listSummaryRequested =
+        toolAcceptsDecoratedSummary(toolName) &&
+        readListSummaryRequested(
+          requestArguments === undefined ? undefined : { ...requestArguments },
+          GITLAB_MCP_LIST_SUMMARY_DEFAULT && toolUsesListSummaryDefault(toolName, requestArguments)
         );
-      }
 
-      // Enforce list-time filtering on direct calls: clients can call names that tools/list omits.
-      // filteredTools is extended by discover_tools; hidden-policy tools stay callable only while
-      // the other list filters still expose them, so hiding a tool never enables it.
-      // Permission-mode denials fall through so handleToolCall reports its mode-specific error.
-      if (
-        isToolAllowedByPermissionMode(toolName) &&
-        !callableHiddenToolNames.has(toolName) &&
-        !filteredTools.some(t => t.name === toolName)
-      ) {
-        throw new Error(buildToolUnavailableMessage(toolName));
-      }
+      const logCompletion = (
+        result: any,
+        completionOptions?: { skipJmespath?: boolean }
+      ): CallToolResult => {
+        const durationMs = Date.now() - start;
+        logger.info(
+          { tool: toolName, event: "tool_call_done", durationMs },
+          `tool_call_done: ${toolName} (${durationMs}ms)`
+        );
+        const isPlainTextResult =
+          toolName === "get_pipeline_job_output" ||
+          toolName === "get_job_artifact_file" ||
+          (toolName === "download_release_asset" && !IS_REMOTE);
+        const summarized = applyListSummaryToToolResult(
+          redactErrorResultUrls(result),
+          listSummaryRequested,
+          toolName
+        );
+        // A result its handler masked is not masked again; only what a JMESPath
+        // expression derives from it is.
+        const policy = maskingEngine;
+        const handlerMasked = policy !== undefined && isMaskedByHandler(result);
+        const engine = handlerMasked ? undefined : policy;
+        const filtered = applyJmespathToToolResult(summarized, jmespathExpression, {
+          ...completionOptions,
+          maskValue: engine ? (value: unknown) => engine.maskValue(value) : undefined,
+          maskDerivedValue: handlerMasked
+            ? (value: unknown, maskedStrings: ReadonlySet<string>) =>
+                policy.maskValue(value, { masked: maskedStrings })
+            : undefined,
+        });
+        const masked = engine
+          ? engine.maskToolResult(filtered, {
+              textFormat: isPlainTextResult ? "plain" : "json",
+            })
+          : filtered;
+        // Last exit for successful results: structuredContent is object-or-absent (#675).
+        const finalized = finalizeToolCallResult({
+          result: masked,
+          enabled: shouldCompactToolResult(
+            toolName,
+            GITLAB_MCP_COMPACT_RESULTS,
+            GITLAB_MCP_COMPACT_TOOL_NAMES
+          ),
+          maxChars: GITLAB_MCP_COMPACT_RESULT_CHARS,
+          toolName,
+          args: readOwnRecord(request.params.arguments),
+          inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+        });
+        auditor.recordResult(result);
+        // Every handler result carries `content`; finalizeToolCallResult keeps
+        // the generic record type it shares with the CLI.
+        return finalized as CallToolResult;
+      };
 
-      if (toolName === "help") {
-        const topic = readHelpTopic(request.params.arguments?.topic);
-        if (topic === "invalid") {
+      const logError = (error: unknown): unknown => {
+        const durationMs = Date.now() - start;
+        // fetch() and new URL() quote the URL they rejected, userinfo included. The
+        // redacted error is what gets logged, returned, or rethrown to the client.
+        const redactedError = redactUrlSecretsInError(error);
+        const safeError = maskingEngine ? maskingEngine.maskError(redactedError) : redactedError;
+        logger.error(
+          {
+            tool: toolName,
+            event: "tool_call_error",
+            durationMs,
+            error: safeError instanceof Error ? safeError.message : String(safeError),
+          },
+          `tool_call_error: ${toolName} (${durationMs}ms)`
+        );
+        flushBufferedLogs(logger);
+        auditor.recordError(safeError);
+        return safeError;
+      };
+
+      try {
+        const authData =
+          (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId
+            ? authBySession[sessionId]
+            : undefined;
+        const sessionContext: SessionAuth | undefined = authData
+          ? {
+              sessionId,
+              header: authData.header,
+              token: authData.token,
+              lastUsed: authData.lastUsed,
+              apiUrl: authData.apiUrl,
+              publicBaseUrl: authData.publicBaseUrl,
+              allowedProjectIds: authData.allowedProjectIds,
+            }
+          : undefined;
+        auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
+        const selectMaskingPolicy = () => {
+          const isToolDiscovery = toolName === "discover_tools";
+          const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+          // Optional project fields can be filters on global queries. Only supply
+          // the default when the corresponding handler actually uses it. The per-tool
+          // declaration is in tools/default-project-usage.ts.
+          const usesDefaultProject = toolUsesDefaultProject(toolName, inputSchema, {
+            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+          });
+          const maskingScope = maskingPolicyResolver
+            ? getManagedMaskingProjectIds(
+                inputSchema,
+                request.params.arguments,
+                maskingPolicyResolver.managed && usesDefaultProject
+                  ? () => getEffectiveProjectId("")
+                  : undefined
+              )
+            : undefined;
+          return maskingPolicyResolver?.select({
+            gitlabInstance: getEffectiveApiUrl(),
+            ...maskingScope,
+            // Tool discovery does not access GitLab data and must remain available
+            // under the default managed-policy setting.
+            allowBuiltinForUnscoped: isToolDiscovery,
+          });
+        };
+        maskingEngine = sessionContext
+          ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
+          : selectMaskingPolicy();
+
+        const jmespathSyntaxError = jmespathExpression
+          ? getJmespathSyntaxError(jmespathExpression)
+          : undefined;
+        if (jmespathSyntaxError) {
+          return logCompletion(
+            { content: [{ type: "text", text: jmespathSyntaxError }], isError: true },
+            { skipJmespath: true }
+          );
+        }
+
+        // Enforce list-time filtering on direct calls: clients can call names that tools/list omits.
+        // filteredTools is extended by discover_tools; hidden-policy tools stay callable only while
+        // the other list filters still expose them, so hiding a tool never enables it.
+        // Permission-mode denials fall through so handleToolCall reports its mode-specific error.
+        if (
+          isToolAllowedByPermissionMode(toolName) &&
+          !callableHiddenToolNames.has(toolName) &&
+          !filteredTools.some(t => t.name === toolName)
+        ) {
+          throw new Error(buildToolUnavailableMessage(toolName));
+        }
+
+        if (toolName === "help") {
+          const topic = readHelpTopic(request.params.arguments?.topic);
+          if (topic === "invalid") {
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: formatUnknownHelpTopic(request.params.arguments?.topic),
+                },
+              ],
+              isError: true,
+            });
+          }
           return logCompletion({
-            content: [
-              {
-                type: "text",
-                text: formatUnknownHelpTopic(request.params.arguments?.topic),
-              },
-            ],
-            isError: true,
+            content: [{ type: "text", text: getWorkflowGuide(topic) }],
           });
         }
-        return logCompletion({
-          content: [{ type: "text", text: getWorkflowGuide(topic) }],
-        });
-      }
 
-      // Handle discover_tools meta-tool directly (needs access to mcpServer and filteredTools)
-      if (toolName === "discover_tools") {
-        const category = request.params.arguments?.category?.trim()?.toLowerCase();
-        const currentToolNames = new Set(filteredTools.map(t => t.name));
-        const isActivationSkipped = (name: string, hidden: boolean): boolean =>
-          isSkippedByDiscoverActivation({
-            allowedByPermissionMode: isToolAllowedByPermissionMode(name),
-            deniedByRegex: GITLAB_DENIED_TOOLS_REGEX?.test(name) === true,
-            hidden,
-            excludedBySlimProfile: isExcludedFromToolsetListing(name),
-          });
-        const isNotActivatable = (name: string): boolean =>
-          isActivationSkipped(name, hiddenToolSet.has(name));
+        // Handle discover_tools meta-tool directly (needs access to mcpServer and filteredTools)
+        if (toolName === "discover_tools") {
+          const category = request.params.arguments?.category?.trim()?.toLowerCase();
+          const currentToolNames = new Set(filteredTools.map(t => t.name));
+          const isActivationSkipped = (name: string, hidden: boolean): boolean =>
+            isSkippedByDiscoverActivation({
+              allowedByPermissionMode: isToolAllowedByPermissionMode(name),
+              deniedByRegex: GITLAB_DENIED_TOOLS_REGEX?.test(name) === true,
+              hidden,
+              excludedBySlimProfile: isExcludedFromToolsetListing(name),
+            });
+          const isNotActivatable = (name: string): boolean =>
+            isActivationSkipped(name, hiddenToolSet.has(name));
 
-        if (!category) {
-          // Fully listed only. Partial overlap with `core` must stay inactive so
-          // clients still call discover_tools to add the missing tools. Tools this
-          // handler skips (slim profile, regex, permission mode, hidden) do not
-          // keep a toolset inactive.
-          const categories = listDiscoverableCategories(currentToolNames, isNotActivatable);
+          if (!category) {
+            // Fully listed only. Partial overlap with `core` must stay inactive so
+            // clients still call discover_tools to add the missing tools. Tools this
+            // handler skips (slim profile, regex, permission mode, hidden) do not
+            // keep a toolset inactive.
+            const categories = listDiscoverableCategories(currentToolNames, isNotActivatable);
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    categories,
+                    hint: "Call discover_tools with a category name to activate it for this session. Prefer a category over GITLAB_TOOLSETS=all. Session-only; with OAUTH_STATELESS_MODE=true persist GITLAB_TOOLSETS=core,<category> (if GITLAB_TOOLSETS is already set, append the category and keep core).",
+                  }),
+                },
+              ],
+            });
+          }
+
+          if (isExplicitOnlyToolsetId(category)) {
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: `Category "${category}" cannot be activated with discover_tools. Add "${category}" to GITLAB_TOOLSETS. GITLAB_TOOLSETS=all does not enable it.`,
+                },
+              ],
+              isError: true,
+            });
+          }
+
+          let discoverableCategory = false;
+          for (const id of DISCOVERABLE_TOOLSET_IDS) {
+            if (id === category) {
+              discoverableCategory = true;
+            }
+          }
+          if (!discoverableCategory) {
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: `Unknown category "${category}". Available: ${[...DISCOVERABLE_TOOLSET_IDS].join(", ")}`,
+                },
+              ],
+              isError: true,
+            });
+          }
+
+          const toolsetDef = TOOLSET_DEFINITIONS.find(d => d.id === category);
+          if (!toolsetDef) {
+            return logCompletion({
+              content: [{ type: "text", text: `Category "${category}" not found.` }],
+              isError: true,
+            });
+          }
+
+          // Hidden tools in this toolset stay unlisted but become callable like the rest of it.
+          // Runs before the `active` check because hidden tools never keep a toolset inactive.
+          for (const name of toolsetDef.tools) {
+            if (hiddenToolSet.has(name) && !isActivationSkipped(name, false)) {
+              callableHiddenToolNames.add(name);
+            }
+          }
+
+          // Same predicate as the category listing `active` flag.
+          const alreadyActive = isToolsetFullyActive(
+            toolsetDef.tools,
+            currentToolNames,
+            isNotActivatable
+          );
+          if (alreadyActive) {
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: `Category "${category}" is already active (${toolsetDef.tools.size} tools).`,
+                },
+              ],
+            });
+          }
+
+          // Add tools from this toolset, respecting all filtering policies
+          const newTools: typeof allTools = [];
+          for (const tool of allTools) {
+            if (!toolsetDef.tools.has(tool.name)) continue;
+            if (currentToolNames.has(tool.name)) continue;
+            if (isNotActivatable(tool.name)) continue;
+            newTools.push(tool);
+          }
+
+          if (newTools.length === 0) {
+            return logCompletion({
+              content: [
+                {
+                  type: "text",
+                  text: `Category "${category}" has no additional tools to activate (all already active or filtered).`,
+                },
+              ],
+            });
+          }
+
+          filteredTools.push(...newTools);
+          listedToolsCache.revision += 1;
+
+          // Notify client that tool list has changed
+          try {
+            await mcpServer.server.sendToolListChanged();
+          } catch {
+            // Client may not support notifications - safe to ignore
+          }
+
+          const addedNames = newTools.map(t => t.name);
+          logger.info(
+            { event: "toolset_activated", category, toolCount: addedNames.length },
+            `Activated toolset: ${category} (+${addedNames.length} tools)`
+          );
+
           return logCompletion({
             content: [
               {
                 type: "text",
                 text: JSON.stringify({
-                  categories,
-                  hint: "Call discover_tools with a category name to activate it for this session. Prefer a category over GITLAB_TOOLSETS=all. Session-only; with OAUTH_STATELESS_MODE=true persist GITLAB_TOOLSETS=core,<category> (if GITLAB_TOOLSETS is already set, append the category and keep core).",
+                  activated: category,
+                  addedTools: addedNames,
+                  totalTools: filteredTools.length,
                 }),
               },
             ],
           });
         }
 
-        if (isExplicitOnlyToolsetId(category)) {
-          return logCompletion({
-            content: [
+        // Check approve policy: tool is exposed but requires explicit confirmation
+        if (approveToolSet.has(toolName)) {
+          const confirmed = request.params.arguments?._confirmed === true;
+          if (!confirmed) {
+            logger.info(
+              { tool: toolName, event: "tool_call_approval_required" },
+              `Approval required: ${toolName}`
+            );
+            return logCompletion(
               {
-                type: "text",
-                text: `Category "${category}" cannot be activated with discover_tools. Add "${category}" to GITLAB_TOOLSETS. GITLAB_TOOLSETS=all does not enable it.`,
+                content: [
+                  {
+                    type: "text",
+                    text: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
+                  },
+                ],
               },
-            ],
-            isError: true,
-          });
-        }
-
-        let discoverableCategory = false;
-        for (const id of DISCOVERABLE_TOOLSET_IDS) {
-          if (id === category) {
-            discoverableCategory = true;
+              { skipJmespath: true }
+            );
           }
-        }
-        if (!discoverableCategory) {
-          return logCompletion({
-            content: [
-              {
-                type: "text",
-                text: `Unknown category "${category}". Available: ${[...DISCOVERABLE_TOOLSET_IDS].join(", ")}`,
-              },
-            ],
-            isError: true,
-          });
+          // Strip _confirmed from args before forwarding to handler
+          const { _confirmed, ...cleanArgs } = request.params.arguments || {};
+          request.params.arguments = cleanArgs;
         }
 
-        const toolsetDef = TOOLSET_DEFINITIONS.find(d => d.id === category);
-        if (!toolsetDef) {
-          return logCompletion({
-            content: [{ type: "text", text: `Category "${category}" not found.` }],
-            isError: true,
-          });
-        }
-
-        // Hidden tools in this toolset stay unlisted but become callable like the rest of it.
-        // Runs before the `active` check because hidden tools never keep a toolset inactive.
-        for (const name of toolsetDef.tools) {
-          if (hiddenToolSet.has(name) && !isActivationSkipped(name, false)) {
-            callableHiddenToolNames.add(name);
+        const ownedArguments = readOwnRecord(request.params.arguments);
+        if (ownedArguments) {
+          let cleanedArguments = omitJmespathArgument({ ...ownedArguments });
+          if (toolAcceptsDecoratedSummary(toolName)) {
+            cleanedArguments = omitListSummaryArgument(cleanedArguments);
           }
+          request.params.arguments = cleanedArguments;
         }
 
-        // Same predicate as the category listing `active` flag.
-        const alreadyActive = isToolsetFullyActive(
-          toolsetDef.tools,
-          currentToolNames,
-          isNotActivatable
-        );
-        if (alreadyActive) {
-          return logCompletion({
-            content: [
-              {
-                type: "text",
-                text: `Category "${category}" is already active (${toolsetDef.tools.size} tools).`,
-              },
-            ],
-          });
-        }
-
-        // Add tools from this toolset, respecting all filtering policies
-        const newTools: typeof allTools = [];
-        for (const tool of allTools) {
-          if (!toolsetDef.tools.has(tool.name)) continue;
-          if (currentToolNames.has(tool.name)) continue;
-          if (isNotActivatable(tool.name)) continue;
-          newTools.push(tool);
-        }
-
-        if (newTools.length === 0) {
-          return logCompletion({
-            content: [
-              {
-                type: "text",
-                text: `Category "${category}" has no additional tools to activate (all already active or filtered).`,
-              },
-            ],
-          });
-        }
-
-        filteredTools.push(...newTools);
-        listedToolsCache.revision += 1;
-
-        // Notify client that tool list has changed
-        try {
-          await mcpServer.server.sendToolListChanged();
-        } catch {
-          // Client may not support notifications - safe to ignore
-        }
-
-        const addedNames = newTools.map(t => t.name);
-        logger.info(
-          { event: "toolset_activated", category, toolCount: addedNames.length },
-          `Activated toolset: ${category} (+${addedNames.length} tools)`
-        );
-
-        return logCompletion({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                activated: category,
-                addedTools: addedNames,
-                totalTools: filteredTools.length,
-              }),
-            },
-          ],
-        });
-      }
-
-      // Check approve policy: tool is exposed but requires explicit confirmation
-      if (approveToolSet.has(toolName)) {
-        const confirmed = request.params.arguments?._confirmed === true;
-        if (!confirmed) {
-          logger.info(
-            { tool: toolName, event: "tool_call_approval_required" },
-            `Approval required: ${toolName}`
+        const toolCallContext = toolCallContextFor(maskingEngine);
+        if (sessionContext) {
+          // Policy selection and the tool handler must use the same request-local
+          // API URL and project allowlist.
+          const result = await sessionAuthStore.run(sessionContext, () =>
+            handleToolCall(request.params, toolCallContext)
           );
-          return logCompletion(
-            {
-              content: [
-                {
-                  type: "text",
-                  text: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
-                },
-              ],
-            },
-            { skipJmespath: true }
-          );
+          return logCompletion(result);
         }
-        // Strip _confirmed from args before forwarding to handler
-        const { _confirmed, ...cleanArgs } = request.params.arguments || {};
-        request.params.arguments = cleanArgs;
-      }
-
-      const ownedArguments = readOwnRecord(request.params.arguments);
-      if (ownedArguments) {
-        let cleanedArguments = omitJmespathArgument({ ...ownedArguments });
-        if (toolAcceptsDecoratedSummary(toolName)) {
-          cleanedArguments = omitListSummaryArgument(cleanedArguments);
-        }
-        request.params.arguments = cleanedArguments;
-      }
-
-      const toolCallContext = toolCallContextFor(maskingEngine);
-      if (sessionContext) {
-        // Policy selection and the tool handler must use the same request-local
-        // API URL and project allowlist.
-        const result = await sessionAuthStore.run(sessionContext, () =>
-          handleToolCall(request.params, toolCallContext)
-        );
+        // Fallback for non-remote-auth mode or if session is not found
+        const result = await handleToolCall(request.params, toolCallContext);
         return logCompletion(result);
+      } catch (error) {
+        const isRecoverableToolError =
+          error instanceof GitLabApiError ||
+          error instanceof ToolInputError ||
+          error instanceof ProjectAccessDeniedError;
+        const safeError = logError(error);
+        if (isRecoverableToolError) {
+          const meta =
+            safeError instanceof GitLabApiError ? gitLabApiErrorMetadata(safeError) : undefined;
+          return {
+            content: [
+              {
+                type: "text",
+                text: appendRecoveryHint(
+                  safeError instanceof Error ? safeError.message : String(safeError)
+                ),
+              },
+            ],
+            isError: true,
+            ...(meta ? { _meta: { "io.github.zereight.gitlab-mcp/http-error": meta } } : {}),
+          };
+        }
+        throw safeError;
       }
-      // Fallback for non-remote-auth mode or if session is not found
-      const result = await handleToolCall(request.params, toolCallContext);
-      return logCompletion(result);
-    } catch (error) {
-      const isRecoverableToolError =
-        error instanceof GitLabApiError ||
-        error instanceof ToolInputError ||
-        error instanceof ProjectAccessDeniedError;
-      const safeError = logError(error);
-      if (isRecoverableToolError) {
-        const meta =
-          safeError instanceof GitLabApiError ? gitLabApiErrorMetadata(safeError) : undefined;
-        return {
-          content: [
-            {
-              type: "text",
-              text: appendRecoveryHint(
-                safeError instanceof Error ? safeError.message : String(safeError)
-              ),
-            },
-          ],
-          isError: true,
-          ...(meta ? { _meta: { "io.github.zereight.gitlab-mcp/http-error": meta } } : {}),
-        };
-      }
-      throw safeError;
     }
-  });
+  );
 
   return mcpServer;
 }

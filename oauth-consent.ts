@@ -15,10 +15,9 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
-import { redirectUriMatches } from "@modelcontextprotocol/sdk/server/auth/handlers/authorize.js";
-import type { AuthorizationParams } from "@modelcontextprotocol/sdk/server/auth/provider.js";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
-
+import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
+import { redirectUriMatches } from "@modelcontextprotocol/server-legacy/auth";
+import type { AuthorizationParams } from "@modelcontextprotocol/server-legacy/auth";
 import { deriveSubkey, STATELESS_PURPOSES } from "./stateless/index.js";
 import type { StatelessKeyMaterial } from "./stateless/index.js";
 

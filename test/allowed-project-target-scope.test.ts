@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { describe, test, type TestContext } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client } from "@modelcontextprotocol/client";
 
 const ALLOWED_PROJECT_ID = "123";
 const ALLOWED_PROJECT_PATH = "group/allowed";

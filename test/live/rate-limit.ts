@@ -10,8 +10,8 @@
  * so a real failure still fails the test.
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 
 export const MAX_ATTEMPTS = 5;
 export const MAX_WAIT_MS = 30_000;

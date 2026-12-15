@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { tokenHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/token.js";
+import { tokenHandler } from "@modelcontextprotocol/server-legacy/auth";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
 
 const base = "https://gitlab.example.com";
