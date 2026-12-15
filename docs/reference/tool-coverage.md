@@ -50,9 +50,9 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`update_project`](../tools/projects.md#update_project) — `test/project-response-redaction.test.ts`, `test/test-update-project.ts`
 - [x] [`list_project_members`](../tools/projects.md#list_project_members) — `test/test-list-project-members.ts`
 - [x] [`list_group_members`](../tools/projects.md#list_group_members) — `test/gitlab-api-tool-errors.test.ts`, `test/test-list-group-members.ts`
-- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`, `test/list-namespaces-owned.test.ts`
-- [x] [`get_namespace`](../tools/projects.md#get_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`
-- [x] [`verify_namespace`](../tools/projects.md#verify_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/lazy-tool-schemas-stdio.test.ts`
+- [x] [`list_namespaces`](../tools/projects.md#list_namespaces) — `test/dynamic-api-url-allowlist.test.ts`, `test/list-namespaces-owned.test.ts`, `test/namespaces-tools.test.ts`
+- [x] [`get_namespace`](../tools/projects.md#get_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/namespaces-tools.test.ts`
+- [x] [`verify_namespace`](../tools/projects.md#verify_namespace) — `test/dynamic-api-url-allowlist.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/lazy-tool-schemas-stdio.test.ts`, `test/namespaces-tools.test.ts`
 - [ ] [`list_group_projects`](../tools/projects.md#list_group_projects)
 - [x] [`list_group_iterations`](../tools/projects.md#list_group_iterations) — `test/live/group-not-found-hint.test.ts`
 - [x] [`get_group_iteration`](../tools/projects.md#get_group_iteration) — `test/test-group-iterations.ts`
