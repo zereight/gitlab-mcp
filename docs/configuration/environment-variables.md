@@ -1382,8 +1382,9 @@ Comma-separated extra allowed browser origins for `/mcp`, for example
 Set to `true` to run the legacy SSE transport.
 
 **Deprecated: removed in v4.0.0.** MCP TypeScript SDK v2 dropped the SSE server
-transport, so the server prints a warning at startup when `SSE=true` is set. To move
-to Streamable HTTP:
+transport from `@modelcontextprotocol/server`. The server runs it on the frozen v1
+copy in the deprecated `@modelcontextprotocol/server-legacy` package, and prints a
+warning at startup when `SSE=true` is set. To move to Streamable HTTP:
 
 1. Replace `SSE=true` with `STREAMABLE_HTTP=true`.
 2. Replace `SSE_AUTH_TOKEN` with [`STREAMABLE_HTTP_AUTH_TOKEN`](#streamable_http_auth_token)
