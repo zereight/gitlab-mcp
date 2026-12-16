@@ -1395,6 +1395,11 @@ warning at startup when `SSE=true` is set. To move to Streamable HTTP:
    With server-side GitLab credentials (a token, job token, cookie, or `GITLAB_USE_OAUTH`),
    Streamable HTTP does not start without `STREAMABLE_HTTP_AUTH_TOKEN`,
    `REMOTE_AUTHORIZATION=true`, or `GITLAB_MCP_OAUTH=true`.
+5. Behind a reverse proxy on a public hostname, set `MCP_SERVER_URL` to the public URL
+   or list the host in [`MCP_ALLOWED_HOSTS`](#mcp_allowed_hosts) (and browser origins in
+   `MCP_ALLOWED_ORIGINS`). SSE accepts the forwarded host when `MCP_TRUST_PROXY=true`;
+   Streamable HTTP checks `/mcp` hosts only against those settings and answers `403`
+   otherwise.
 
 Notes:
 
