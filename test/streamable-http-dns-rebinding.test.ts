@@ -218,4 +218,36 @@ describe("Streamable HTTP DNS rebinding protection", () => {
     });
     assert.equal(ok.status, 200);
   });
+
+  test("treats a default port in Host as the host without a port", async () => {
+    const port = await findAvailablePort(4730);
+    await startAuthenticatedServer({ MCP_SERVER_URL: "https://mcp.example.test" }, port);
+    await waitForHealth(port);
+
+    // Some reverse proxies forward Host with the default port kept.
+    const withHttpsPort = await postMcp(port, { Host: "mcp.example.test:443" });
+    assert.equal(withHttpsPort.status, 200);
+
+    const withHttpPort = await postMcp(port, { Host: "mcp.example.test:80" });
+    assert.equal(withHttpPort.status, 200);
+
+    const otherPort = await postMcp(port, { Host: "mcp.example.test:8443" });
+    assert.equal(otherPort.status, 403);
+
+    const attacker = await postMcp(port, { Host: "attacker.example.test:443" });
+    assert.equal(attacker.status, 403);
+    assert.match(attacker.body, /Host header is not allowed/);
+  });
+
+  test("keeps a non-default MCP_SERVER_URL port in the allowed host", async () => {
+    const port = await findAvailablePort(4740);
+    await startAuthenticatedServer({ MCP_SERVER_URL: "https://mcp.example.test:8443" }, port);
+    await waitForHealth(port);
+
+    const withPort = await postMcp(port, { Host: "mcp.example.test:8443" });
+    assert.equal(withPort.status, 200);
+
+    const withoutPort = await postMcp(port, { Host: "mcp.example.test" });
+    assert.equal(withoutPort.status, 403);
+  });
 });

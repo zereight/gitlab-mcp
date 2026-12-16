@@ -13,6 +13,7 @@ import {
   isCleartextRemoteUrl,
   normalizeGitLabApiUrl,
   parseConfiguredGitLabApiUrls,
+  toAllowedMcpHost,
   uploadFilenameForms,
 } from "../../utils/url.js";
 
@@ -774,5 +775,39 @@ describe("When uploadFilenameForms runs", () => {
 
   test("should leave out a form that would decode further", () => {
     assert.deepEqual(uploadFilenameForms("50%1\u00c1.txt"), ["50%1\u00c1.txt"]);
+  });
+});
+
+describe("When toAllowedMcpHost runs", () => {
+  test("should drop the default HTTPS port from a Host header", () => {
+    assert.equal(toAllowedMcpHost("mcp.example.com:443"), "mcp.example.com");
+  });
+
+  test("should drop the default HTTP port from a Host header", () => {
+    assert.equal(toAllowedMcpHost("mcp.example.com:80"), "mcp.example.com");
+  });
+
+  test("should drop either default port from a URL, whatever its scheme", () => {
+    assert.equal(toAllowedMcpHost("https://mcp.example.com:443"), "mcp.example.com");
+    assert.equal(toAllowedMcpHost("https://mcp.example.com:80"), "mcp.example.com");
+    assert.equal(toAllowedMcpHost("http://mcp.example.com:443"), "mcp.example.com");
+  });
+
+  test("should keep a non-default port", () => {
+    assert.equal(toAllowedMcpHost("mcp.example.com:8443"), "mcp.example.com:8443");
+    assert.equal(toAllowedMcpHost("https://mcp.example.com:8443"), "mcp.example.com:8443");
+  });
+
+  test("should drop a default port from a bracketed IPv6 host", () => {
+    assert.equal(toAllowedMcpHost("[2001:db8::1]:443"), "[2001:db8::1]");
+    assert.equal(toAllowedMcpHost("[2001:db8::1]:8443"), "[2001:db8::1]:8443");
+  });
+
+  test("should lower-case the host", () => {
+    assert.equal(toAllowedMcpHost("MCP.Example.COM:443"), "mcp.example.com");
+  });
+
+  test("should still reject a value with a path", () => {
+    assert.equal(toAllowedMcpHost("mcp.example.com/mcp"), null);
   });
 });
