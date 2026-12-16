@@ -12,6 +12,7 @@
 import type { Response as UndiciResponse } from "undici";
 import type { FetchFn } from "../auth-retry.js";
 import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { redactUrlSecretsInText } from "../utils/redact-url.js";
 import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 
@@ -280,7 +281,11 @@ export async function addMergeRequestBlockedBy(
         parseMergeRequestRef(ref, getEffectiveApiUrl())
       );
     } catch (error) {
-      errors.push({ ref, error: errorMessage(error) });
+      // Returned in a normal result, which the central isError redaction does not see.
+      errors.push({
+        ref: redactUrlSecretsInText(ref),
+        error: redactUrlSecretsInText(errorMessage(error)),
+      });
     }
   }
   return errors;

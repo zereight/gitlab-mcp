@@ -14,6 +14,7 @@ const PROJECT_ID = "456";
 const MR_IID = "42";
 const UNLICENSED_MR_IID = "43";
 const BLOCK_ID = "31";
+const DEFAULT_PROJECT_ID = "999";
 
 const MERGE_REQUEST = {
   id: 9042,
@@ -195,6 +196,15 @@ describe("merge request dependencies", () => {
       record("DELETE", req.path, undefined);
       res.status(204).end();
     });
+    // GITLAB_PROJECT_ID points here; no dependency may land on this project's MR.
+    mockGitLab.addMockHandler(
+      "post",
+      `/projects/${DEFAULT_PROJECT_ID}/merge_requests/${MR_IID}/blocks`,
+      (req, res) => {
+        record("POST", req.path, req.body);
+        res.status(201).json({ id: 41, blocking_merge_request: BLOCKING_MR });
+      }
+    );
     // Free/CE: the MR exists, the dependency endpoints do not.
     mockGitLab.addMockHandler("get", unlicensedPath, (req, res) => {
       record("GET", req.path, undefined);
@@ -334,6 +344,52 @@ describe("merge request dependencies", () => {
       );
       assert.match(result.dependency_errors[0].error, /403/);
       assert.match(result.dependency_errors[1].error, /Unrecognized merge request reference/);
+    });
+
+    test("should add blocks to the created MR when target_project_id is empty", async () => {
+      await callTool(
+        "create_merge_request",
+        {
+          project_id: PROJECT_ID,
+          target_project_id: "",
+          title: "t",
+          source_branch: "deploy",
+          target_branch: "main",
+          blocked_by: ["!7"],
+        },
+        env({ GITLAB_PROJECT_ID: DEFAULT_PROJECT_ID })
+      );
+
+      assert.deepEqual(calls(), [
+        `POST /projects/${PROJECT_ID}/merge_requests`,
+        `POST ${mrPath}/blocks`,
+      ]);
+    });
+
+    test("should redact URL userinfo in dependency_errors", async () => {
+      const ref = `${mockGitLabUrl.replace("://", "://alice:s3cretpw@")}/g/p/pull/1`;
+      const [response] = await rpc(
+        [
+          {
+            method: "tools/call",
+            params: {
+              name: "create_merge_request",
+              arguments: {
+                project_id: PROJECT_ID,
+                title: "t",
+                source_branch: "deploy",
+                target_branch: "main",
+                blocked_by: [ref],
+              },
+            },
+          },
+        ],
+        env()
+      );
+      const text = response.result?.content?.[0]?.text ?? "";
+
+      assert.match(text, /dependency_errors/);
+      assert.equal(text.includes("s3cretpw"), false, text);
     });
 
     test("should not add dependency_errors when every ref was added", async () => {

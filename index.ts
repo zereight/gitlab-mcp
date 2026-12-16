@@ -10358,9 +10358,10 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           };
         }
         // With target_project_id the MR lives in the target project. The caller's id (not
-        // GitLab's numeric one) keeps a path-based allowlist matching.
+        // GitLab's numeric one) keeps a path-based allowlist matching. `||` matches
+        // createMergeRequest, which treats an empty target_project_id as absent.
         const dependencyErrors = await addMergeRequestBlockedBy(
-          options.target_project_id ?? project_id,
+          options.target_project_id || project_id,
           mergeRequest.iid,
           blocked_by
         );
