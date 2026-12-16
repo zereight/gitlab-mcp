@@ -578,17 +578,27 @@ export function readProjectIdFromApiRelativePath(relativePath: string): string |
   return projectId;
 }
 
+// A Host header carries no scheme, so `mcp.example.com:443` from a proxy and
+// `https://mcp.example.com` from MCP_SERVER_URL name the same host. Both default
+// ports are dropped on both sides of the comparison; any other port is kept.
+function hostWithoutDefaultPort(url: URL): string {
+  const hostname = url.hostname.toLowerCase();
+  return url.port === "" || url.port === "80" || url.port === "443"
+    ? hostname
+    : `${hostname}:${url.port}`;
+}
+
 export function toAllowedMcpHost(value: string): string | null {
   const trimmed = value.trim().toLowerCase();
   if (!trimmed || trimmed.includes(" ")) return null;
 
   try {
-    if (trimmed.includes("://")) return new URL(trimmed).host.toLowerCase();
+    if (trimmed.includes("://")) return hostWithoutDefaultPort(new URL(trimmed));
     if (trimmed.includes("/")) return null;
-    return new URL(`http://${trimmed}`).host.toLowerCase();
+    return hostWithoutDefaultPort(new URL(`http://${trimmed}`));
   } catch {
     try {
-      return new URL(`http://[${trimmed}]`).host.toLowerCase();
+      return hostWithoutDefaultPort(new URL(`http://[${trimmed}]`));
     } catch {
       return null;
     }

@@ -1370,7 +1370,9 @@ credentials without `REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH`.
 
 Comma-separated extra allowed `Host` header values for `/mcp`.
 Use this when the public host clients send differs from `MCP_SERVER_URL`.
-Values may be bare hosts (`mcp.example.com`) or host:port pairs.
+Values may be bare hosts (`mcp.example.com`) or host:port pairs. The default ports
+`:80` and `:443` are ignored, so `mcp.example.com` and `mcp.example.com:443` match each
+other; any other port must match exactly.
 
 ### `MCP_ALLOWED_ORIGINS`
 
@@ -1401,11 +1403,11 @@ warning at startup when `SSE=true` is set. To move to Streamable HTTP:
    Streamable HTTP checks `/mcp` hosts only against those settings and answers `403`
    otherwise. That check reads the `Host` header the proxy sends, not `X-Forwarded-Host`,
    even with `MCP_TRUST_PROXY=true`: allow that host, or have the proxy forward the
-   public `Host`. `MCP_SERVER_URL` allows only its normalized host: a default port is
-   dropped (`https://mcp.example.com` and `https://mcp.example.com:443` both allow
-   `mcp.example.com`), and a non-default port is kept (`https://mcp.example.com:8443`
-   allows `mcp.example.com:8443`, not `mcp.example.com`). If the proxy sends a different
-   `Host`, such as `mcp.example.com:443`, add that exact value to `MCP_ALLOWED_HOSTS`.
+   public `Host`. The default ports `:80` and `:443` are ignored on both sides, so
+   `MCP_SERVER_URL=https://mcp.example.com` also accepts `Host: mcp.example.com:443`.
+   Any other port must match: `https://mcp.example.com:8443` allows
+   `mcp.example.com:8443`, not `mcp.example.com`. For a different `Host`, add that exact
+   value to `MCP_ALLOWED_HOSTS`.
 
 Notes:
 
