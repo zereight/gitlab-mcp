@@ -58,6 +58,8 @@ const GUIDES: Record<HelpTopic, string> = {
     "Lookup: project_id plus merge_request_iid (or source_branch).",
     "Inspect: get_merge_request, get_merge_request_approval_state, get_merge_request_conflicts.",
     "Discussions: mr_discussions, create_merge_request_thread, resolve_merge_request_thread.",
+    "Merge order: blocked_by on create_merge_request, add_blocked_by on update_merge_request,",
+    "include_dependencies on get_merge_request, delete_merge_request_block to remove one.",
     "merge_merge_request needs merge permission and often sha from get_merge_request.",
     "Time tracking: set_time_estimate (duration like 3h30m, or reset: true) and add_spent_time",
     "(noteable_type merge_request; a negative duration such as -30m subtracts).",

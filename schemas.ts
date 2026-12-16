@@ -2327,6 +2327,15 @@ export const MarkTodoDoneSchema = z.object({
 
 export const MarkAllTodosDoneSchema = z.object({});
 
+// Merge request dependencies (GitLab `blocks` API). The same accepted forms on every param.
+const MergeRequestRefsSchema = (meaning: string) =>
+  z
+    .array(z.coerce.string())
+    .optional()
+    .describe(
+      `${meaning}. Each: \`12\` or \`!12\` (IID in this project), \`group/project!12\`, or a merge request URL on this GitLab.`
+    );
+
 const MergeRequestOptionsSchema = {
   title: z.string().describe("Merge request title"),
   description: z.string().optional().describe("Merge request description"),
@@ -2345,7 +2354,11 @@ const MergeRequestOptionsSchema = {
   squash: coerceBooleanString.nullable().optional().describe("Squash commits on merge"),
 };
 export const CreateMergeRequestOptionsSchema = z.object(MergeRequestOptionsSchema);
-export const CreateMergeRequestSchema = ProjectParamsSchema.extend(MergeRequestOptionsSchema);
+export const CreateMergeRequestSchema = ProjectParamsSchema.extend(MergeRequestOptionsSchema).extend({
+  blocked_by: MergeRequestRefsSchema(
+    "MRs that must merge before this one, added after it is created; failures in `dependency_errors`"
+  ),
+});
 
 export const ForkRepositorySchema = ProjectParamsSchema.extend({
   namespace: z.string().optional().describe("Namespace to fork to (full path)"),
@@ -2646,6 +2659,9 @@ export const GetMergeRequestSchema = MergeRequestParamsSchema.extend({
   include_summaries: flexibleBooleanOptional.describe(
     "If true, include deployment, commit, and approval summaries (extra API calls). Default false."
   ),
+  include_dependencies: flexibleBooleanOptional.describe(
+    "If true, add `blocked_by` (MRs that must merge first) and `blocking` (MRs waiting on this one); 2 extra API calls. Default false."
+  ),
 });
 
 export const UpdateMergeRequestSchema = MergeRequestParamsSchema.extend({
@@ -2662,6 +2678,16 @@ export const UpdateMergeRequestSchema = MergeRequestParamsSchema.extend({
   milestone_id: z
     .preprocess(val => (val === null ? undefined : val), z.coerce.string().optional())
     .describe("Milestone ID. 0 unassigns. Null is omitted."),
+  add_blocked_by: MergeRequestRefsSchema(
+    "MRs that must merge before this one; failures in `dependency_errors`. Remove with delete_merge_request_block"
+  ),
+});
+
+export const DeleteMergeRequestBlockSchema = ProjectParamsSchema.extend({
+  merge_request_iid: z.coerce.string().describe("IID of the blocked merge request"),
+  block_id: z.coerce
+    .string()
+    .describe("`blocked_by[].block_id` from get_merge_request with include_dependencies=true"),
 });
 
 export const MergeMergeRequestSchema = ProjectParamsSchema.extend({
