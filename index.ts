@@ -370,6 +370,13 @@ import {
 import { configureWikiTools, handleWikiToolCall } from "./tools/wiki.js";
 import { configureMilestoneTools, handleMilestoneToolCall } from "./tools/milestones.js";
 import { configureLabelTools, handleLabelToolCall } from "./tools/labels.js";
+import {
+  addMergeRequestBlockedBy,
+  configureMergeRequestDependencyTools,
+  deleteMergeRequestBlock,
+  getMergeRequestDependencies,
+  withDependencyErrors,
+} from "./tools/merge-request-dependencies.js";
 import { configureTagTools, handleTagToolCall } from "./tools/tags.js";
 import { configureVariableTools, handleVariableToolCall } from "./tools/variables.js";
 import { configureWebhookTools, handleWebhookToolCall } from "./tools/webhooks.js";
@@ -450,6 +457,7 @@ import {
   UpdateDefaultBranchSchema,
   DeleteDraftNoteSchema,
   DeleteIssueLinkSchema,
+  DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteIssueEmojiReactionSchema,
   DeleteIssueNoteEmojiReactionSchema,
@@ -1565,6 +1573,11 @@ configureMilestoneTools({
   rejectIfStrictProjectScope,
 });
 configureLabelTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+});
+configureMergeRequestDependencyTools({
   getFetch: () => fetch,
   handleGitLabError,
   getEffectiveProjectId,
@@ -10337,10 +10350,43 @@ async function handleToolCall(params: any, context: ToolCallContext) {
 
       case "create_merge_request": {
         const args = CreateMergeRequestSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
+        const { project_id, blocked_by, ...options } = args;
         const mergeRequest = await createMergeRequest(project_id, options);
+        if (!blocked_by?.length) {
+          return {
+            content: [{ type: "text", text: JSON.stringify(mergeRequest) }],
+          };
+        }
+        // With target_project_id the MR lives in the target project. The caller's id (not
+        // GitLab's numeric one) keeps a path-based allowlist matching.
+        const dependencyErrors = await addMergeRequestBlockedBy(
+          options.target_project_id ?? project_id,
+          mergeRequest.iid,
+          blocked_by
+        );
         return {
-          content: [{ type: "text", text: JSON.stringify(mergeRequest) }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(withDependencyErrors(mergeRequest, dependencyErrors)),
+            },
+          ],
+        };
+      }
+
+      case "delete_merge_request_block": {
+        const args = DeleteMergeRequestBlockSchema.parse(params.arguments);
+        await deleteMergeRequestBlock(args.project_id, args.merge_request_iid, args.block_id);
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                status: "success",
+                message: "Merge request dependency deleted successfully",
+              }),
+            },
+          ],
         };
       }
 
@@ -10635,9 +10681,13 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           args.merge_request_iid,
           args.source_branch
         );
+        // Opt-in like include_summaries: the keys are present only when asked for.
+        const dependencies = args.include_dependencies
+          ? await getMergeRequestDependencies(args.project_id, mergeRequest.iid)
+          : {};
         if (!args.include_summaries) {
           return {
-            content: [{ type: "text", text: JSON.stringify(mergeRequest) }],
+            content: [{ type: "text", text: JSON.stringify({ ...mergeRequest, ...dependencies }) }],
           };
         }
         const deploymentSummary = await buildMergeRequestDeploymentSummary(
@@ -10654,6 +10704,7 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         );
         const mergeRequestWithDeploymentSummary: GitLabMergeRequestWithDeploymentSummary = {
           ...mergeRequest,
+          ...dependencies,
           deployment_summary: deploymentSummary,
           commit_addition_summary: commitAdditionSummary,
           approval_summary: approvalSummary,
@@ -10756,15 +10807,31 @@ async function handleToolCall(params: any, context: ToolCallContext) {
 
       case "update_merge_request": {
         const args = UpdateMergeRequestSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, source_branch, ...options } = args;
-        const mergeRequest = await updateMergeRequest(
+        const { project_id, merge_request_iid, source_branch, add_blocked_by, ...options } = args;
+        const addBlockedBy = add_blocked_by ?? [];
+        // GitLab rejects a PUT with no fields, so a dependency-only update reads the MR instead.
+        const hasFieldChanges = Object.values(options).some(value => value !== undefined);
+        const mergeRequest =
+          hasFieldChanges || addBlockedBy.length === 0
+            ? await updateMergeRequest(project_id, options, merge_request_iid, source_branch)
+            : await getMergeRequest(project_id, merge_request_iid, source_branch);
+        if (addBlockedBy.length === 0) {
+          return {
+            content: [{ type: "text", text: JSON.stringify(mergeRequest) }],
+          };
+        }
+        const dependencyErrors = await addMergeRequestBlockedBy(
           project_id,
-          options,
-          merge_request_iid,
-          source_branch
+          mergeRequest.iid,
+          addBlockedBy
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(mergeRequest) }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(withDependencyErrors(mergeRequest, dependencyErrors)),
+            },
+          ],
         };
       }
 

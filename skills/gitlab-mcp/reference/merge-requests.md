@@ -38,6 +38,20 @@ update_merge_request
   labels: "feature,reviewed"
 ```
 
+## Dependencies (merge order)
+
+An MR that is blocked by another cannot merge until that one merges (Premium/Ultimate).
+Refs: `12` or `!12` (IID in the same project), `group/project!12`, or a merge request URL.
+
+```
+create_merge_request ... blocked_by: ["group/app!7"]   -> blocks added after create
+update_merge_request ... add_blocked_by: ["!7"]         -> add blocks; no other field needed
+  - a ref that fails is listed in dependency_errors; the MR change is kept
+get_merge_request ... include_dependencies: true       -> blocked_by / blocking lists
+  - null plus dependencies_error when GitLab does not return them (Free/CE, no access)
+delete_merge_request_block                              -> remove one, block_id from blocked_by[].block_id
+```
+
 ## Review & Approve
 
 See [code-review.md](code-review.md) for the full diff review workflow.

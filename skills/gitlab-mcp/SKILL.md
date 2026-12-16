@@ -5,7 +5,7 @@ description: Use this skill when working with the GitLab MCP server tools for me
 
 # gitlab-mcp
 
-GitLab MCP server providing 293 tools: 290 tools across 24 toolsets, plus `execute_graphql`, the always-available `discover_tools` meta-tool, and `help`.
+GitLab MCP server providing 294 tools: 291 tools across 24 toolsets, plus `execute_graphql`, the always-available `discover_tools` meta-tool, and `help`.
 
 For exact generated parameter tables, see `docs/tools/`. Use this file for workflow shape and high-signal parameter hints.
 
@@ -14,7 +14,7 @@ For exact generated parameter tables, see `docs/tools/`. Use this file for workf
 | Toolset | Default | Enable with |
 |---|---|---|
 | core (38 tools) | yes | default lean starter set |
-| merge_requests (48 tools) | no | `GITLAB_TOOLSETS=merge_requests` |
+| merge_requests (49 tools) | no | `GITLAB_TOOLSETS=merge_requests` |
 | issues (29 tools) | no | `GITLAB_TOOLSETS=issues` |
 | repositories (8 tools) | no | `GITLAB_TOOLSETS=repositories` |
 | branches (16 tools) | no | `GITLAB_TOOLSETS=branches` |
@@ -45,7 +45,7 @@ Prefer `discover_tools` to list and activate an opt-in category for this session
 The per-toolset counts above sum to 332 because the 38 `core` tools are each also listed
 in their full category (`get_branch` and `list_branches` additionally appear in both
 `merge_requests` and `branches`, and `set_time_estimate` and `add_spent_time` appear in both
-`merge_requests` and `issues`); the unique tool count across all toolsets is 290.
+`merge_requests` and `issues`); the unique tool count across all toolsets is 291.
 
 ## Key Workflows
 
@@ -153,7 +153,7 @@ Enable with `GITLAB_TOOLSETS=vulnerabilities` (requires GitLab Ultimate).
 
 ## Destructive Tools (require caution)
 
-`cancel_pipeline`, `cancel_pipeline_job`, `delete_branch`, `delete_deployment`, `approve_deployment`, `delete_draft_note`, `delete_environment`, `erase_pipeline_job`, `delete_group_iteration`, `delete_group_iteration_cadence`, `delete_group_milestone`, `delete_group_variable`, `delete_group_wiki_page`, `delete_issue`, `delete_issue_emoji_reaction`, `delete_issue_link`, `delete_issue_note_emoji_reaction`, `delete_label`, `delete_merge_request_discussion_note`, `delete_merge_request_emoji_reaction`, `delete_merge_request_note`, `delete_merge_request_note_emoji_reaction`, `delete_milestone`, `delete_pipeline`, `delete_pipeline_schedule`, `delete_pipeline_schedule_variable`, `delete_pipeline_trigger`, `delete_project_variable`, `delete_release`, `delete_review_app_environments`, `delete_snippet`, `delete_tag`, `delete_webhook`, `delete_wiki_page`, `delete_work_item_emoji_reaction`, `delete_work_item_note_emoji_reaction`, `merge_merge_request`, `protect_branch`, `protect_tag`, `purge_dependency_proxy_cache`, `push_files`, `rebase_merge_request`, `stop_environment`, `stop_stale_environments`, `unprotect_branch`, `unprotect_tag`, `update_default_branch`, `update_protected_branch`, `gitlab_api_request`
+`cancel_pipeline`, `cancel_pipeline_job`, `delete_branch`, `delete_deployment`, `approve_deployment`, `delete_draft_note`, `delete_environment`, `erase_pipeline_job`, `delete_group_iteration`, `delete_group_iteration_cadence`, `delete_group_milestone`, `delete_group_variable`, `delete_group_wiki_page`, `delete_issue`, `delete_issue_emoji_reaction`, `delete_issue_link`, `delete_issue_note_emoji_reaction`, `delete_label`, `delete_merge_request_block`, `delete_merge_request_discussion_note`, `delete_merge_request_emoji_reaction`, `delete_merge_request_note`, `delete_merge_request_note_emoji_reaction`, `delete_milestone`, `delete_pipeline`, `delete_pipeline_schedule`, `delete_pipeline_schedule_variable`, `delete_pipeline_trigger`, `delete_project_variable`, `delete_release`, `delete_review_app_environments`, `delete_snippet`, `delete_tag`, `delete_webhook`, `delete_wiki_page`, `delete_work_item_emoji_reaction`, `delete_work_item_note_emoji_reaction`, `merge_merge_request`, `protect_branch`, `protect_tag`, `purge_dependency_proxy_cache`, `push_files`, `rebase_merge_request`, `stop_environment`, `stop_stale_environments`, `unprotect_branch`, `unprotect_tag`, `update_default_branch`, `update_protected_branch`, `gitlab_api_request`
 
 ## Advanced
 

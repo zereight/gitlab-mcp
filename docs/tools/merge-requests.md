@@ -34,6 +34,7 @@ MR lifecycle — create, update, merge, approve, plus diff/conflict inspection a
 - [`get_merge_request_discussion`](#get_merge_request_discussion) — 📖 Read-only
 - [`create_merge_request_note`](#create_merge_request_note) — ✏️ Writes
 - [`update_merge_request_note`](#update_merge_request_note) — ✏️ Writes
+- [`delete_merge_request_block`](#delete_merge_request_block) — ✏️ Writes
 - [`delete_merge_request_note`](#delete_merge_request_note) — ✏️ Writes
 - [`get_merge_request_note`](#get_merge_request_note) — 📖 Read-only
 - [`get_merge_request_notes`](#get_merge_request_notes) — 📖 Read-only
@@ -206,6 +207,7 @@ Get details of a merge request (merge_request_iid or source_branch required). Se
 | `merge_request_iid` | string |  | Merge request IID |
 | `source_branch` | string |  | Source branch name |
 | `include_summaries` | boolean |  | If true, include deployment, commit, and approval summaries (extra API calls). Default false. |
+| `include_dependencies` | boolean |  | If true, add `blocked_by` (MRs that must merge first) and `blocking` (MRs waiting on this one); 2 extra API calls. Default false. |
 
 ### `get_merge_request_diffs`
 
@@ -323,6 +325,7 @@ Update a merge request (merge_request_iid or source_branch required). Use the cr
 | `squash` | boolean |  | Squash commits on merge |
 | `draft` | boolean |  | Draft / WIP |
 | `milestone_id` | string |  | Milestone ID. 0 unassigns. Null is omitted. |
+| `add_blocked_by` | array<string> |  | MRs that must merge before this one; failures in `dependency_errors`. Remove with delete_merge_request_block. Each: `12` or `!12` (IID in this project), `group/project!12`, or a merge request URL on this GitLab. |
 
 ### `set_time_estimate`
 
@@ -379,6 +382,7 @@ Create a new merge request. Open a merge request from an existing source branch 
 | `allow_collaboration` | boolean |  | Allow eligible upstream members to push to the fork source branch |
 | `remove_source_branch` | boolean \| null |  | Remove source branch on merge |
 | `squash` | boolean \| null |  | Squash commits on merge |
+| `blocked_by` | array<string> |  | MRs that must merge before this one, added after it is created; failures in `dependency_errors`. Each: `12` or `!12` (IID in this project), `group/project!12`, or a merge request URL on this GitLab. |
 
 ### `list_merge_requests`
 
@@ -527,6 +531,20 @@ Modify an existing merge request note. Use the create tool for new resources.
 | `merge_request_iid` | string | ✓ | The IID of a merge request |
 | `note_id` | string | ✓ | The ID of a thread note |
 | `body` | string | ✓ | The content of the note or reply |
+
+### `delete_merge_request_block`
+
+*✏️ Writes*
+
+Remove a merge request dependency, so the MR no longer waits for the blocking MR to merge. Verify the target first with a get or list tool.
+
+**Parameters**
+
+| Parameter | Type | Required | Description |
+|---|---|:-:|---|
+| `project_id` | string | ✓ | Project ID or complete URL-encoded path to project |
+| `merge_request_iid` | string | ✓ | IID of the blocked merge request |
+| `block_id` | string | ✓ | `blocked_by[].block_id` from get_merge_request with include_dependencies=true |
 
 ### `delete_merge_request_note`
 
