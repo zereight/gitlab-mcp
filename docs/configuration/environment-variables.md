@@ -1401,7 +1401,9 @@ warning at startup when `SSE=true` is set. To move to Streamable HTTP:
    Streamable HTTP checks `/mcp` hosts only against those settings and answers `403`
    otherwise. That check reads the `Host` header the proxy sends, not `X-Forwarded-Host`,
    even with `MCP_TRUST_PROXY=true`: allow that host, or have the proxy forward the
-   public `Host`.
+   public `Host`. If the proxy keeps a port in `Host` (for example
+   `mcp.example.com:443`), add that exact host and port to `MCP_ALLOWED_HOSTS`;
+   `MCP_SERVER_URL` only allows the host without a port.
 
 Notes:
 
