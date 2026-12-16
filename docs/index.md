@@ -54,8 +54,8 @@ artifacts). Human CLI is never compacted.
   issues, pipelines, wiki, releases, tags, labels, milestones, and more.
 - **Flexible auth** — Personal Access Token, local OAuth2 browser flow, MCP
   OAuth proxy, and per-request remote authorization.
-- **Multiple transports** — stdio for local clients, SSE for legacy clients,
-  and Streamable HTTP for modern remote deployments.
+- **Multiple transports** — stdio for local clients, Streamable HTTP for
+  remote deployments, and SSE for legacy clients (deprecated, removed in v4.0.0).
 - **Client-friendly setup** — examples for Claude Code, Codex, Antigravity,
   OpenCode, Copilot, Cline, Roo Code, Cursor, Kilo Code, and Amp Code.
 - **Self-hosted ready** — works with custom GitLab instances, proxy settings,

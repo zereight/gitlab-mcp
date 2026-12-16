@@ -16,7 +16,7 @@ Facts about the official server come from its documentation as read on 2026-10-2
 | **GitLab version** | Any instance with REST API v4; no documented minimum                                               | GitLab 18.3 or later (experiment); generally available in 19.5                                                  |
 | **Turned on by**   | Nothing on the GitLab side; you supply a token                                                     | "Allow access to the MCP server" for the top-level group (GitLab.com) or the instance (Self-Managed, Dedicated) |
 | **Tokens**         | Personal, project, and group access tokens, CI job tokens, OAuth, cookie file                      | OAuth token with the `mcp` scope, or a fine-grained personal access token                                       |
-| **Transports**     | stdio, Streamable HTTP, legacy SSE                                                                 | HTTP (GitLab 18.6 and later); stdio through `mcp-remote`                                                        |
+| **Transports**     | stdio, Streamable HTTP, legacy SSE (deprecated, removed in v4.0.0)                                 | HTTP (GitLab 18.6 and later); stdio through `mcp-remote`                                                        |
 | **Node.js**        | >=20.0.0                                                                                           | 20 or later for stdio; none for HTTP                                                                            |
 | **Rate limits**    | GitLab API limits for the token's user, plus `MAX_REQUESTS_PER_MINUTE` over Streamable HTTP or SSE | Separate MCP endpoint limit (GitLab.com, flags off by default: 60/min Free, 600/min Premium and Ultimate)       |
 | **Tool selection** | `GITLAB_TOOLSETS`, `GITLAB_TOOLS`, `discover_tools`                                                | `X-Gitlab-Enabled-Mcp-Server-Toolsets` and `X-Gitlab-Enabled-Mcp-Server-Tools` headers                          |
@@ -69,7 +69,8 @@ proxy, which needs Node.js 20 or later.
 
 `@zereight/mcp-gitlab` runs over stdio by default with Node.js 20 or later. Set
 [`STREAMABLE_HTTP=true`](../configuration/environment-variables.md#streamable_http) or
-[`SSE=true`](../configuration/environment-variables.md#sse) (legacy) to serve it over HTTP.
+[`SSE=true`](../configuration/environment-variables.md#sse) (deprecated, removed in v4.0.0) to serve it
+over HTTP.
 
 ## Rate limits
 
