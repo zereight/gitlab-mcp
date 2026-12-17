@@ -303,6 +303,16 @@ Optional GitLab CI job token.
 
 Optional Netscape cookie file path for cookie-based authentication.
 
+Each entry is loaded the way curl and browsers read it. An entry with `FALSE` in the
+second (include subdomains) column and no leading `.` on its domain is a host-only
+cookie: it is sent to that host only. This also works when GitLab is reached by an IP
+address (`192.168.1.10`, `[::1]`) or a single-label host such as `gitlab`. An entry
+with `TRUE` or a leading `.` is a domain cookie and is also sent to subdomains. A
+domain cookie cannot use an IP address: such an entry is never used, an IPv4 address or
+an IPv6 address without brackets stops the whole file from loading, and the server logs
+a warning with the cookie name and domain. Set its second column to `FALSE` and remove
+the leading `.`, or use a hostname.
+
 If GitLab sits behind a single sign-on proxy, an OIDC gateway or an identity provider on
 another host, the cookies are sent on a redirect to that host only when it is listed in
 `GITLAB_ALLOWED_HOSTS`. See [Single sign-on redirects](#single-sign-on-redirects) for

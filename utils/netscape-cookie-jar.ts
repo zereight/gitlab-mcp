@@ -100,7 +100,7 @@ export function loadNetscapeCookies(
     if (!hostOnly && isIpCookieDomain(domain)) {
       log.warn(
         { cookieName: name, domain },
-        "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Use a hostname instead."
+        "Cookie file entry uses an IP address as its domain with subdomains included (TRUE in the second column, or a leading dot), so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Set the second column to FALSE and remove the leading dot to load it as a host-only cookie, or use a hostname instead."
       );
     }
   }
