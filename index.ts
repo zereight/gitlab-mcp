@@ -7780,6 +7780,10 @@ async function getPipelineJobOutput(
   jobId: number | string,
   query: PipelineJobTraceQuery = {}
 ): Promise<string> {
+  if (query.pattern === undefined || query.pattern.length === 0) {
+    assertJobTraceLineCount("limit", query.limit);
+    assertJobTraceLineCount("offset", query.offset);
+  }
   projectId = decodeURIComponent(projectId); // Decode project ID
   const url = new URL(
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/jobs/${encodeGitLabPathSegment(jobId)}/trace`
@@ -7807,8 +7811,6 @@ async function getPipelineJobOutput(
   }
 
   const { limit, offset } = query;
-  assertJobTraceLineCount("limit", limit);
-  assertJobTraceLineCount("offset", offset);
   const startOffset = offset || 0;
   const maxLines = Math.min(limit || MAX_JOB_TRACE_LINES, MAX_JOB_TRACE_LINES);
   const window = await readJobLogWindow(
