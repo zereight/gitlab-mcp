@@ -506,7 +506,7 @@ export async function readJobLogWindow(
     totalLines += 1;
     while (
       kept.length - head > keepLines ||
-      (keptChars > JOB_LOG_MAX_WINDOW_CHARS && kept.length - head > 1)
+      (keptChars - 1 > JOB_LOG_MAX_WINDOW_CHARS && kept.length - head > 1)
     ) {
       keptChars -= kept[head].length + 1;
       kept[head] = "";

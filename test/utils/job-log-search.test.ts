@@ -779,6 +779,16 @@ describe("When readJobLogWindow reads a job log", () => {
     });
   });
 
+  describe("with a log whose text is exactly the window character limit", () => {
+    it("should keep every line of it", async () => {
+      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS - 1)}\n`;
+
+      const window = await readJobLogWindow(byteChunks(log), 2);
+
+      assert.deepEqual(formatJobLogPage(window, 0, 2), wholeLogPage(log, 0, 2));
+    });
+  });
+
   describe("with one line longer than the window character limit", () => {
     it("should keep only the end of that line", async () => {
       const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
