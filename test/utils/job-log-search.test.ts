@@ -789,36 +789,44 @@ describe("When readJobLogWindow reads a job log", () => {
     });
   });
 
-  describe("with one line longer than the window character limit", () => {
-    it("should keep only the end of that line", async () => {
-      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
+  describe("with a line longer than the window character limit", () => {
+    const longLine = `glpat-${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
 
-      const window = await readJobLogWindow(byteChunks(log), 1);
+    it("should withhold the whole line whether or not a newline ends it", async () => {
+      for (const log of [longLine, `${longLine}\n`]) {
+        for (const chunkBytes of [65_536, log.length]) {
+          const window = await readJobLogWindow(byteChunks(log, chunkBytes), 2);
+          const page = formatJobLogPage(window, 0, 2);
 
-      assert.equal(window.lines.length, 1);
-      assert.equal(window.lines[0].length, JOB_LOG_MAX_WINDOW_CHARS);
-      assert.ok(window.lines[0].endsWith("END"));
-      assert.equal(window.lastLineSkippedChars, 3);
+          assert.deepEqual(window.withheldLines, [0]);
+          assert.doesNotMatch(page.text, /x|END/);
+          assert.deepEqual(page.headers, [
+            `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: 1.]`,
+          ]);
+        }
+      }
     });
 
-    it("should say how many characters of that line are not shown", async () => {
-      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
+    it("should keep the lines around it", async () => {
+      const log = `before\n${longLine}\nafter`;
+
+      const page = formatJobLogPage(await readJobLogWindow(byteChunks(log), 3), 0, 3);
+
+      assert.equal(page.text, "before\n\nafter");
+      assert.deepEqual(page.headers, [
+        `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: 2.]`,
+      ]);
+    });
+
+    it("should not report it outside the requested range", async () => {
+      const log = `${longLine}\nlast`;
 
       const page = formatJobLogPage(await readJobLogWindow(byteChunks(log), 1), 0, 1);
 
-      assert.match(
-        page.headers.join("\n"),
-        /Line 1 is longer than \d+ characters: its first 3 characters are not shown/
-      );
-    });
-
-    it("should not report a cut line that a later line replaced", async () => {
-      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END\nlast`;
-
-      const window = await readJobLogWindow(byteChunks(log), 2);
-
-      assert.equal(window.lastLineSkippedChars, 0);
-      assert.deepEqual(formatJobLogPage(window, 0, 2).headers.length, 1);
+      assert.equal(page.text, "last");
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 1 of 2 lines, skipped 1 from start, 0 from end]",
+      ]);
     });
   });
 });
@@ -831,7 +839,7 @@ function keptWindow(totalLines: number, firstLine: number) {
     ),
     totalLines,
     firstLine,
-    lastLineSkippedChars: 0,
+    withheldLines: [],
   };
 }
 
