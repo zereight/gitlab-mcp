@@ -310,8 +310,10 @@ address (`192.168.1.10`, `[::1]`) or a single-label host such as `gitlab`. An en
 with `TRUE` or a leading `.` is a domain cookie and is also sent to subdomains. A
 domain cookie cannot use an IP address: such an entry is never used, an IPv4 address or
 an IPv6 address without brackets stops the whole file from loading, and the server logs
-a warning with the cookie name and domain. Set its second column to `FALSE` and remove
-the leading `.`, or use a hostname.
+a warning with the cookie name and domain. A single-label host such as `gitlab` cannot be a
+domain cookie either: the cookie library rejects it, and the file stops loading at that
+entry. Set its second column to `FALSE` and remove the leading `.`, or use a multi-label
+hostname.
 
 If GitLab sits behind a single sign-on proxy, an OIDC gateway or an identity provider on
 another host, the cookies are sent on a redirect to that host only when it is listed in
