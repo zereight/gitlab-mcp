@@ -472,6 +472,89 @@ export async function readJobLogTail(chunks: AsyncIterable<Uint8Array>): Promise
   };
 }
 
+export const JOB_LOG_MAX_WINDOW_CHARS = JOB_LOG_MAX_SEARCH_CHARS;
+const JOB_LOG_WINDOW_COMPACT_LINES = 4096;
+
+export interface JobLogWindow {
+  readonly lines: readonly string[];
+  readonly totalLines: number;
+  readonly firstLine: number;
+}
+
+export interface JobLogPage {
+  readonly headers: readonly string[];
+  readonly text: string;
+}
+
+export async function readJobLogWindow(
+  chunks: AsyncIterable<Uint8Array>,
+  keepLines: number
+): Promise<JobLogWindow> {
+  const kept: string[] = [];
+  let head = 0;
+  let keptChars = 0;
+  let totalLines = 0;
+  let partial = "";
+  const keep = (line: string) => {
+    kept.push(line);
+    keptChars += line.length + 1;
+    totalLines += 1;
+    while (
+      kept.length - head > keepLines ||
+      (keptChars > JOB_LOG_MAX_WINDOW_CHARS && kept.length - head > 1)
+    ) {
+      keptChars -= kept[head].length + 1;
+      kept[head] = "";
+      head += 1;
+    }
+    if (head >= JOB_LOG_WINDOW_COMPACT_LINES && head * 2 >= kept.length) {
+      kept.splice(0, head);
+      head = 0;
+    }
+  };
+  for await (const decoded of decodeChunks(chunks)) {
+    let start = 0;
+    let newline = decoded.indexOf("\n");
+    while (newline !== -1) {
+      keep(partial + decoded.slice(start, newline));
+      partial = "";
+      start = newline + 1;
+      newline = decoded.indexOf("\n", start);
+    }
+    partial += decoded.slice(start);
+    if (partial.length > JOB_LOG_MAX_WINDOW_CHARS) {
+      partial = partial.slice(partial.length - JOB_LOG_MAX_WINDOW_CHARS);
+    }
+  }
+  keep(partial);
+  const lines = kept.slice(head);
+  return { lines, totalLines, firstLine: totalLines - lines.length };
+}
+
+export function formatJobLogPage(
+  window: JobLogWindow,
+  offset: number,
+  maxLines: number
+): JobLogPage {
+  const { lines, totalLines, firstLine } = window;
+  const endIndex = Math.max(0, totalLines - offset);
+  const startIndex = Math.max(0, endIndex - maxLines);
+  const firstShown = Math.max(startIndex, firstLine);
+  const selected = lines.slice(firstShown - firstLine, Math.max(firstShown, endIndex) - firstLine);
+  const headers: string[] = [];
+  if (startIndex > 0 || endIndex < totalLines) {
+    headers.push(
+      `[Log truncated: showing ${selected.length} of ${totalLines} lines, skipped ${firstShown} from start, ${offset} from end]`
+    );
+  }
+  if (firstShown > startIndex) {
+    headers.push(
+      `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines ${startIndex + 1}-${firstShown} of the requested range are not available.]`
+    );
+  }
+  return { headers, text: selected.join("\n") };
+}
+
 interface JobLogWorkerInput {
   readonly log: string;
   readonly lineOffset: number;

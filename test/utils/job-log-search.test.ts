@@ -11,10 +11,13 @@ import {
   JOB_LOG_MAX_PATTERN_LENGTH,
   JOB_LOG_MAX_REGEX_PROGRAM_SIZE,
   JOB_LOG_MAX_SEARCH_CHARS,
+  JOB_LOG_MAX_WINDOW_CHARS,
   JOB_LOG_MIN_CHUNK_CHARS,
   JOB_LOG_SEARCH_BUDGET_MS,
   JobLogSearchError,
+  formatJobLogPage,
   readJobLogTail,
+  readJobLogWindow,
   searchJobLog,
 } from "../../utils/job-log-search.js";
 
@@ -689,6 +692,102 @@ describe("When formatting a job log search", () => {
 
       assert.match(text, new RegExp(`\\n1\\|${JOB_LOG_CUT_MARKER}x+NEEDLE$`));
       assert.match(text, /cut to 4000 characters; … marks omitted text/);
+    });
+  });
+});
+
+function wholeLogPage(log: string, offset: number, maxLines: number) {
+  const lines = log.split("\n");
+  const endIndex = Math.max(0, lines.length - offset);
+  const startIndex = Math.max(0, endIndex - maxLines);
+  const selected = lines.slice(startIndex, endIndex);
+  const headers =
+    startIndex > 0 || endIndex < lines.length
+      ? [
+          `[Log truncated: showing ${selected.length} of ${lines.length} lines, skipped ${startIndex} from start, ${offset} from end]`,
+        ]
+      : [];
+  return { headers, text: selected.join("\n") };
+}
+
+const WINDOW_LOGS = [
+  "",
+  "single",
+  "trailing newline\n",
+  "a\nb\nc",
+  "crlf\r\nlines\r\n",
+  "\n\n\n",
+  "✓ ünïcödé line\n".repeat(300),
+];
+
+describe("When readJobLogWindow reads a job log", () => {
+  describe("in chunks of any size", () => {
+    it("should keep the same last lines and line count as splitting the whole log", async () => {
+      for (const log of WINDOW_LOGS) {
+        const lines = log.split("\n");
+        for (const chunkBytes of [1, 3, 64, 65_536]) {
+          for (const keepLines of [1, 2, 5, 1000]) {
+            const window = await readJobLogWindow(byteChunks(log, chunkBytes), keepLines);
+
+            assert.deepEqual(window.lines, lines.slice(-keepLines));
+            assert.equal(window.totalLines, lines.length);
+            assert.equal(window.firstLine, lines.length - window.lines.length);
+          }
+        }
+      }
+    });
+  });
+
+  describe("and formatJobLogPage pages it", () => {
+    it("should return the same page as the whole log for every offset and limit", async () => {
+      const log = Array.from({ length: 50 }, (_, index) => `line ${index + 1}`).join("\n");
+      for (const offset of [0, 1, 10, 49, 50, 80]) {
+        for (const maxLines of [1, 7, 50, 1000]) {
+          const window = await readJobLogWindow(byteChunks(log, 16), offset + maxLines);
+
+          assert.deepEqual(
+            formatJobLogPage(window, offset, maxLines),
+            wholeLogPage(log, offset, maxLines)
+          );
+        }
+      }
+    });
+  });
+
+  describe("with a log over the window character limit", () => {
+    it("should keep no more than the window limit and still count every line", async () => {
+      const log = streamedOversizedLog();
+
+      const window = await readJobLogWindow(byteChunks(log), Number.MAX_SAFE_INTEGER);
+
+      const keptChars = window.lines.reduce((sum, line) => sum + line.length, 0);
+      assert.ok(keptChars <= JOB_LOG_MAX_WINDOW_CHARS);
+      assert.equal(window.totalLines, log.split("\n").length);
+      assert.ok(window.firstLine > 0);
+    });
+
+    it("should say which requested lines are not available", async () => {
+      const log = streamedOversizedLog();
+      const offset = 1;
+      const maxLines = log.split("\n").length;
+
+      const window = await readJobLogWindow(byteChunks(log), offset + maxLines);
+      const page = formatJobLogPage(window, offset, maxLines);
+
+      assert.match(page.headers.join("\n"), /lines 1-\d+ of the requested range are not available/);
+      assert.ok(page.text.length <= JOB_LOG_MAX_WINDOW_CHARS);
+    });
+  });
+
+  describe("with one line longer than the window character limit", () => {
+    it("should keep only the end of that line", async () => {
+      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
+
+      const window = await readJobLogWindow(byteChunks(log), 1);
+
+      assert.equal(window.lines.length, 1);
+      assert.equal(window.lines[0].length, JOB_LOG_MAX_WINDOW_CHARS);
+      assert.ok(window.lines[0].endsWith("END"));
     });
   });
 });

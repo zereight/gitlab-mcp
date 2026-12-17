@@ -163,6 +163,21 @@ describe("When get_pipeline_job_output reads a job trace", () => {
     });
   });
 
+  describe("with limit and offset and no pattern", () => {
+    it("should return the lines before the skipped end with the truncation header", async () => {
+      const result = await callTool(
+        "get_pipeline_job_output",
+        { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, limit: 1, offset: 1 },
+        toolEnv()
+      );
+      const text = readToolText(result);
+
+      assert.notEqual(result.isError, true);
+      assert.match(text, /showing 1 of 3 lines, skipped 1 from start, 1 from end/);
+      assert.match(text, /\n\nmiddle$/);
+    });
+  });
+
   describe("with no pattern and no limit", () => {
     it("should return the raw log including ANSI codes", async () => {
       const result = await callTool(
