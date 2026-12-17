@@ -13,13 +13,14 @@ import { findAvailablePort } from "./utils/server-launcher.js";
 
 const SERVER_PATH = path.resolve(process.cwd(), "build/index.js");
 
-async function startServer(token: string) {
+async function startServer(token: string, extraEnv: Record<string, string> = {}) {
   const child = spawn(process.execPath, [SERVER_PATH], {
     env: {
       PATH: process.env.PATH ?? "",
       HOME: process.env.HOME ?? "",
       GITLAB_API_URL: "http://127.0.0.1:9/api/v4",
       GITLAB_PERSONAL_ACCESS_TOKEN: token,
+      ...extraEnv,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -135,6 +136,18 @@ describe("When the server starts", () => {
       assert.equal(/was not expanded/.test(output), false, output);
     });
   }
+
+  test("should ignore an unused placeholder PAT with GITLAB_USE_OAUTH", async () => {
+    // Every tool call gets the OAuth token first and fails instead of falling back to the PAT.
+    const { code, output } = await startServer("${env:UNUSED_GITLAB_TOKEN}", {
+      GITLAB_USE_OAUTH: "true",
+      GITLAB_OAUTH_CLIENT_ID: "test-client-id",
+      GITLAB_OAUTH_REDIRECT_URI: "http://127.0.0.1:8888/callback",
+    });
+
+    assert.equal(code, 0, output);
+    assert.equal(/was not expanded/.test(output), false, output);
+  });
 
   test("should still start with a real token", async () => {
     const { code, output } = await startServer("glpat-abcdefghijklmnopqrst");

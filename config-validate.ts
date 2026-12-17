@@ -198,10 +198,12 @@ export function validateConfiguration({
     );
   }
 
-  // REMOTE_AUTHORIZATION and GITLAB_MCP_OAUTH send only the caller's session token
-  // (buildAuthHeaders), so an unused PAT placeholder there must not block startup.
+  // Only reject the placeholder when the PAT is what gets sent. REMOTE_AUTHORIZATION and
+  // GITLAB_MCP_OAUTH send the caller's session token (buildAuthHeaders), and with
+  // GITLAB_USE_OAUTH every tool call gets the OAuth token first (ensureValidOAuthToken)
+  // and fails rather than fall back to the PAT.
   const placeholderError =
-    remoteAuth || mcpOAuth
+    remoteAuth || mcpOAuth || useOAuth
       ? null
       : unexpandedPlaceholderError("GITLAB_PERSONAL_ACCESS_TOKEN", GITLAB_PERSONAL_ACCESS_TOKEN);
   if (placeholderError) {
