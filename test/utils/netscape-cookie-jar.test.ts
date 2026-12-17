@@ -131,6 +131,74 @@ describe("isIpCookieDomain", () => {
   });
 });
 
+/** Host-only cookie as curl and browser exporters write it: no leading dot, flag FALSE. */
+function hostOnlyLine(host: string, name: string, secure = "FALSE"): string {
+  return [host, "FALSE", "/", secure, "0", name, SECRET].join("\t");
+}
+
+describe("loadNetscapeCookies with host-only entries", () => {
+  // A GitLab on a LAN address or a single-label intranet name: its session cookie is
+  // host-only, so the exported file carries the bare host with the flag FALSE.
+  for (const host of ["192.168.1.10", "10.0.0.5", "gitlab"]) {
+    test(`loads a host-only cookie for ${host} and sends it back to that host`, () => {
+      const jar = new CookieJar();
+      const log = fakeLogger();
+
+      loadNetscapeCookies(
+        ["# Netscape HTTP Cookie File", hostOnlyLine(host, "_gitlab_session")].join("\n"),
+        jar,
+        log
+      );
+
+      assert.deepEqual(cookieKeys(jar, `http://${host}/api/v4/user`), ["_gitlab_session"]);
+      assert.equal(log.calls.length, 0);
+    });
+  }
+
+  test("loads a host-only IPv6 cookie written without brackets", () => {
+    const jar = new CookieJar();
+
+    loadNetscapeCookies(hostOnlyLine("::1", "_gitlab_session"), jar, fakeLogger());
+
+    assert.deepEqual(cookieKeys(jar, "http://[::1]/"), ["_gitlab_session"]);
+  });
+
+  test("does not stop the load at a host-only IP entry", () => {
+    const jar = new CookieJar();
+    const content = [
+      hostOnlyLine("192.168.1.10", "ip_cookie"),
+      netscapeLine("gitlab.example.com", "later_cookie", SECRET),
+    ].join("\n");
+
+    loadNetscapeCookies(content, jar, fakeLogger());
+
+    assert.deepEqual(cookieKeys(jar, "https://gitlab.example.com"), ["later_cookie"]);
+    assert.deepEqual(cookieKeys(jar, "http://192.168.1.10"), ["ip_cookie"]);
+  });
+
+  test("keeps a host-only hostname cookie off its subdomains", () => {
+    const jar = new CookieJar();
+
+    loadNetscapeCookies(
+      hostOnlyLine("gitlab.example.com", "_gitlab_session", "TRUE"),
+      jar,
+      fakeLogger()
+    );
+
+    assert.deepEqual(cookieKeys(jar, "https://gitlab.example.com"), ["_gitlab_session"]);
+    assert.deepEqual(cookieKeys(jar, "https://evil.gitlab.example.com"), []);
+  });
+
+  test("still stores a leading-dot domain as a domain cookie when the flag is FALSE", () => {
+    const jar = new CookieJar();
+    const line = [".example.com", "FALSE", "/", "TRUE", "0", "sso", SECRET].join("\t");
+
+    loadNetscapeCookies(line, jar, fakeLogger());
+
+    assert.deepEqual(cookieKeys(jar, "https://gitlab.example.com"), ["sso"]);
+  });
+});
+
 describe("loadNetscapeCookies", () => {
   describe("with hostname domains", () => {
     test("loads hostname and leading-dot hostname cookies without a warning", () => {
