@@ -8,6 +8,7 @@
  */
 
 import { getConfig, GITLAB_PERSONAL_ACCESS_TOKEN } from "./config.js";
+import { unexpandedPlaceholderError } from "./config-personal-access-token.js";
 import { RedirectUriPolicy, parseAllowedRedirectUris } from "./oauth-consent.js";
 import type { createLogger } from "./utils/logger.js";
 import {
@@ -195,6 +196,18 @@ export function validateConfiguration({
     errors.push(
       "Either --token, --job-token, --cookie-path, --use-oauth=true, --remote-auth=true, or --mcp-oauth=true must be set (or use environment variables)"
     );
+  }
+
+  // Only reject the placeholder when the PAT is what gets sent. REMOTE_AUTHORIZATION and
+  // GITLAB_MCP_OAUTH send the caller's session token (buildAuthHeaders), and with
+  // GITLAB_USE_OAUTH every tool call gets the OAuth token first (ensureValidOAuthToken)
+  // and fails rather than fall back to the PAT.
+  const placeholderError =
+    remoteAuth || mcpOAuth || useOAuth
+      ? null
+      : unexpandedPlaceholderError("GITLAB_PERSONAL_ACCESS_TOKEN", GITLAB_PERSONAL_ACCESS_TOKEN);
+  if (placeholderError) {
+    errors.push(placeholderError);
   }
 
   const streamableHttpAuthToken = getConfig(

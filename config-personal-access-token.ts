@@ -91,3 +91,27 @@ export function resolvePersonalAccessToken(source: PersonalAccessTokenSource): s
   }
   return token;
 }
+
+// `${env:NAME}`, `${NAME}`, `${input:id}`: the substitution syntax of MCP client configs.
+// A GitLab token never contains `${`, so any value with one is a placeholder left as is.
+const UNEXPANDED_PLACEHOLDER = /\$\{[^}]*\}/;
+
+/**
+ * An MCP client that does not expand a placeholder in its `env` block passes the
+ * literal text, which GitLab rejects with 401 (#1202). Returns the startup error for
+ * that case, or null. The message never includes the value.
+ */
+export function unexpandedPlaceholderError(
+  envName: string,
+  value: string | undefined
+): string | null {
+  if (value === undefined || !UNEXPANDED_PLACEHOLDER.test(value)) {
+    return null;
+  }
+  return (
+    `${envName} is a \${...} placeholder that was not expanded: the MCP client passed it as is, ` +
+    "so it would be sent to GitLab as the token. Set the token value directly in the client's " +
+    'env, or load it from a file the client reads (Cursor: "envFile"). ' +
+    "See https://zereight.github.io/gitlab-mcp/clients/cursor/"
+  );
+}
