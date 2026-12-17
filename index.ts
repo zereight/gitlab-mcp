@@ -254,6 +254,7 @@ import {
   type RepoFileEncoding,
 } from "./utils/gitlab-commit-actions.js";
 import { redactSensitiveGitLabFields } from "./utils/redact-sensitive.js";
+import { applyCreateMergeRequestDraftTitle } from "./utils/merge-request-draft.js";
 import {
   formatJobLogSearch,
   JobLogSearchError,
@@ -4780,7 +4781,7 @@ async function createMergeRequest(
     ...getFetchConfig(),
     method: "POST",
     body: JSON.stringify({
-      title: options.title,
+      title: applyCreateMergeRequestDraftTitle(options.title, options.draft),
       description: options.description,
       source_branch: options.source_branch,
       target_branch: options.target_branch,
@@ -4789,7 +4790,6 @@ async function createMergeRequest(
       reviewer_ids: options.reviewer_ids,
       labels: options.labels?.join(","),
       allow_collaboration: options.allow_collaboration,
-      draft: options.draft,
       remove_source_branch: options.remove_source_branch,
       squash: options.squash,
     }),
