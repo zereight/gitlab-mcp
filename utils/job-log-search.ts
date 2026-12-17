@@ -479,6 +479,7 @@ export interface JobLogWindow {
   readonly lines: readonly string[];
   readonly totalLines: number;
   readonly firstLine: number;
+  readonly lastLineSkippedChars: number;
 }
 
 export interface JobLogPage {
@@ -495,7 +496,11 @@ export async function readJobLogWindow(
   let keptChars = 0;
   let totalLines = 0;
   let partial = "";
+  let partialSkippedChars = 0;
+  let lastLineSkippedChars = 0;
   const keep = (line: string) => {
+    lastLineSkippedChars = partialSkippedChars;
+    partialSkippedChars = 0;
     kept.push(line);
     keptChars += line.length + 1;
     totalLines += 1;
@@ -523,12 +528,13 @@ export async function readJobLogWindow(
     }
     partial += decoded.slice(start);
     if (partial.length > JOB_LOG_MAX_WINDOW_CHARS) {
+      partialSkippedChars += partial.length - JOB_LOG_MAX_WINDOW_CHARS;
       partial = partial.slice(partial.length - JOB_LOG_MAX_WINDOW_CHARS);
     }
   }
   keep(partial);
   const lines = kept.slice(head);
-  return { lines, totalLines, firstLine: totalLines - lines.length };
+  return { lines, totalLines, firstLine: totalLines - lines.length, lastLineSkippedChars };
 }
 
 export function formatJobLogPage(
@@ -536,20 +542,26 @@ export function formatJobLogPage(
   offset: number,
   maxLines: number
 ): JobLogPage {
-  const { lines, totalLines, firstLine } = window;
+  const { lines, totalLines, firstLine, lastLineSkippedChars } = window;
   const endIndex = Math.max(0, totalLines - offset);
   const startIndex = Math.max(0, endIndex - maxLines);
-  const firstShown = Math.max(startIndex, firstLine);
-  const selected = lines.slice(firstShown - firstLine, Math.max(firstShown, endIndex) - firstLine);
+  const firstShown = Math.min(Math.max(startIndex, firstLine), endIndex);
+  const selected = lines.slice(firstShown - firstLine, endIndex - firstLine);
   const headers: string[] = [];
   if (startIndex > 0 || endIndex < totalLines) {
     headers.push(
       `[Log truncated: showing ${selected.length} of ${totalLines} lines, skipped ${firstShown} from start, ${offset} from end]`
     );
   }
-  if (firstShown > startIndex) {
+  const unavailableEnd = Math.min(endIndex, firstLine);
+  if (unavailableEnd > startIndex) {
     headers.push(
-      `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines ${startIndex + 1}-${firstShown} of the requested range are not available.]`
+      `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines ${startIndex + 1}-${unavailableEnd} of the requested range are not available.]`
+    );
+  }
+  if (lastLineSkippedChars > 0 && endIndex === totalLines && selected.length > 0) {
+    headers.push(
+      `[Line ${totalLines} is longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters: its first ${lastLineSkippedChars} characters are not shown.]`
     );
   }
   return { headers, text: selected.join("\n") };

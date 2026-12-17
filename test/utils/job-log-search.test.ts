@@ -788,6 +788,72 @@ describe("When readJobLogWindow reads a job log", () => {
       assert.equal(window.lines.length, 1);
       assert.equal(window.lines[0].length, JOB_LOG_MAX_WINDOW_CHARS);
       assert.ok(window.lines[0].endsWith("END"));
+      assert.equal(window.lastLineSkippedChars, 3);
+    });
+
+    it("should say how many characters of that line are not shown", async () => {
+      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
+
+      const page = formatJobLogPage(await readJobLogWindow(byteChunks(log), 1), 0, 1);
+
+      assert.match(
+        page.headers.join("\n"),
+        /Line 1 is longer than \d+ characters: its first 3 characters are not shown/
+      );
+    });
+
+    it("should not report a cut line that a later line replaced", async () => {
+      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END\nlast`;
+
+      const window = await readJobLogWindow(byteChunks(log), 2);
+
+      assert.equal(window.lastLineSkippedChars, 0);
+      assert.deepEqual(formatJobLogPage(window, 0, 2).headers.length, 1);
+    });
+  });
+});
+
+function keptWindow(totalLines: number, firstLine: number) {
+  return {
+    lines: Array.from(
+      { length: totalLines - firstLine },
+      (_, index) => `line ${firstLine + index + 1}`
+    ),
+    totalLines,
+    firstLine,
+    lastLineSkippedChars: 0,
+  };
+}
+
+describe("When formatJobLogPage pages a window that dropped early lines", () => {
+  describe("with a requested range entirely before the kept lines", () => {
+    it("should report only the requested lines as not available", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 80, 10);
+
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 0 of 100 lines, skipped 20 from start, 80 from end]",
+        `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines 11-20 of the requested range are not available.]`,
+      ]);
+      assert.equal(page.text, "");
+    });
+  });
+
+  describe("with a requested range that starts before the kept lines", () => {
+    it("should show the kept part and report the rest", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 5, 10);
+
+      assert.equal(page.text, ["line 91", "line 92", "line 93", "line 94", "line 95"].join("\n"));
+      assert.match(page.headers.join("\n"), /lines 86-90 of the requested range are not available/);
+    });
+  });
+
+  describe("with an offset past the start of the log", () => {
+    it("should not report unavailable lines", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 150, 10);
+
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 0 of 100 lines, skipped 0 from start, 150 from end]",
+      ]);
     });
   });
 });

@@ -7769,6 +7769,12 @@ interface PipelineJobTraceQuery {
  * Get the output/trace of a pipeline job.
  * Without pattern, limit/offset page from the end. With pattern, the full log is searched.
  */
+function assertJobTraceLineCount(name: string, value: number | undefined): void {
+  if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+    throw new ToolInputError(`${name} must be a nonnegative integer`);
+  }
+}
+
 async function getPipelineJobOutput(
   projectId: string,
   jobId: number | string,
@@ -7801,6 +7807,8 @@ async function getPipelineJobOutput(
   }
 
   const { limit, offset } = query;
+  assertJobTraceLineCount("limit", limit);
+  assertJobTraceLineCount("offset", offset);
   const startOffset = offset || 0;
   const maxLines = Math.min(limit || MAX_JOB_TRACE_LINES, MAX_JOB_TRACE_LINES);
   const window = await readJobLogWindow(

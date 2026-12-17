@@ -178,6 +178,34 @@ describe("When get_pipeline_job_output reads a job trace", () => {
     });
   });
 
+  describe("with a negative or fractional limit or offset", () => {
+    it("should return a tool error", async () => {
+      for (const args of [{ limit: -1 }, { offset: -2 }, { offset: 0.5 }, { limit: 1.5 }]) {
+        const result = await callTool(
+          "get_pipeline_job_output",
+          { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, ...args },
+          toolEnv()
+        );
+
+        assert.equal(result.isError, true);
+        assert.match(readToolText(result), /must be a nonnegative integer/);
+      }
+    });
+  });
+
+  describe("with limit 0", () => {
+    it("should return the whole short log as the default limit does", async () => {
+      const result = await callTool(
+        "get_pipeline_job_output",
+        { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, limit: 0 },
+        toolEnv()
+      );
+
+      assert.notEqual(result.isError, true);
+      assert.match(readToolText(result), /UNIQUE_HEAD[\s\S]*tail only/);
+    });
+  });
+
   describe("with no pattern and no limit", () => {
     it("should return the raw log including ANSI codes", async () => {
       const result = await callTool(
