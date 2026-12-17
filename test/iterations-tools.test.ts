@@ -67,6 +67,8 @@ function textOf(response: ToolResponse): string {
 describe("iteration tools", () => {
   let mockGitLab: MockGitLabServer;
   let env: NodeJS.ProcessEnv;
+  // URLs that reached the route a "../../user" traversal would resolve to.
+  let traversalRequests: string[] = [];
 
   before(async () => {
     mockGitLab = new MockGitLabServer({
@@ -78,6 +80,15 @@ describe("iteration tools", () => {
       GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
       GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
     };
+    // Interpolated unchecked, "../../user" turns /api/v4/groups/<id>/iterations (and
+    // /api/v4/projects/<id>/iterations) into /api/v4/groups/../../user/iterations, which
+    // URL normalization resolves to /api/user/iterations: outside /api/v4, so it needs a
+    // root handler. clearCustomHandlers() does not remove root handlers, so this one is
+    // registered once and each traversal test empties the list it records into.
+    mockGitLab.addRootHandler("get", "/api/user/iterations", (req, res) => {
+      traversalRequests.push(req.originalUrl);
+      res.json([]);
+    });
   });
 
   after(async () => {
@@ -110,6 +121,7 @@ describe("iteration tools", () => {
         group_id: "42",
         state: "all",
         search: "Sprint",
+        search_in: ["title", "cadence_title"],
         include_ancestors: false,
         page: 2,
         per_page: 5,
@@ -125,6 +137,7 @@ describe("iteration tools", () => {
     assert.equal(requested().pathname, "/api/v4/groups/42/iterations");
     assert.equal(requested().searchParams.get("state"), "all");
     assert.equal(requested().searchParams.get("search"), "Sprint");
+    assert.equal(requested().searchParams.get("in"), "title,cadence_title");
     assert.equal(requested().searchParams.get("include_ancestors"), "false");
     assert.equal(requested().searchParams.get("page"), "2");
     assert.equal(requested().searchParams.get("per_page"), "5");
@@ -150,18 +163,13 @@ describe("iteration tools", () => {
 
   for (const [tool, args] of traversalCalls) {
     test(`${tool} does not send a traversal path to GitLab`, async () => {
-      // Without the segment check, "../../user" would normalize to /api/v4/user.
-      let reachedGitLab = false;
-      mockGitLab.addMockHandler("get", "/user", (_req, res) => {
-        reachedGitLab = true;
-        res.json({});
-      });
+      traversalRequests = [];
 
       const response = await callTool(tool, args, env);
 
+      assert.deepEqual(traversalRequests, [], "the traversal reached /api/user/iterations");
       assert.equal(response.result?.isError ?? !!response.error, true, textOf(response));
       assert.match(textOf(response), /URL path segment/);
-      assert.equal(reachedGitLab, false);
     });
   }
 });

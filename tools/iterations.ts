@@ -2,10 +2,11 @@
  * Iteration tools: the group and project iteration and iteration cadence tool handlers,
  * and the GitLab REST and GraphQL helpers only they call.
  *
- * index.ts owns the request plumbing these handlers use (the auth-retry fetch, GitLab
- * error handling, project path resolution, the GraphQL client, the strict project scope
- * guard) and hands it over once with configureIterationTools(). The fetch is read at call
- * time, since index.ts replaces it when the cookie jar reloads.
+ * index.ts hands over the request plumbing these handlers use once, with
+ * configureIterationTools(): the shared auth-retry fetch, GitLab error handling, project
+ * path resolution, the GraphQL client and the strict project scope guard. The fetch is read
+ * at call time, since auth/session-store.ts reassigns its exported `fetch` binding when the
+ * cookie file is loaded, changed or removed.
  */
 import type { Response as UndiciResponse } from "undici";
 import { z } from "zod";
@@ -30,7 +31,7 @@ import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 
 export interface IterationToolDeps {
-  /** The auth-retry fetch from index.ts, re-read on every call because it is reassigned. */
+  /** The shared auth-retry fetch, re-read per call since auth/session-store.ts reassigns it. */
   getFetch: () => FetchFn;
   handleGitLabError: (response: UndiciResponse) => Promise<void>;
   getEffectiveProjectId: (projectId: string) => string;
