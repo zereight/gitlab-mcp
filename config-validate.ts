@@ -198,10 +198,12 @@ export function validateConfiguration({
     );
   }
 
-  const placeholderError = unexpandedPlaceholderError(
-    "GITLAB_PERSONAL_ACCESS_TOKEN",
-    GITLAB_PERSONAL_ACCESS_TOKEN
-  );
+  // REMOTE_AUTHORIZATION and GITLAB_MCP_OAUTH send only the caller's session token
+  // (buildAuthHeaders), so an unused PAT placeholder there must not block startup.
+  const placeholderError =
+    remoteAuth || mcpOAuth
+      ? null
+      : unexpandedPlaceholderError("GITLAB_PERSONAL_ACCESS_TOKEN", GITLAB_PERSONAL_ACCESS_TOKEN);
   if (placeholderError) {
     errors.push(placeholderError);
   }

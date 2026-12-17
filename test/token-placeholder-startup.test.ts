@@ -9,6 +9,7 @@ import { once } from "node:events";
 import * as path from "node:path";
 import { describe, test } from "node:test";
 import { unexpandedPlaceholderError } from "../config-personal-access-token.js";
+import { findAvailablePort } from "./utils/server-launcher.js";
 
 const SERVER_PATH = path.resolve(process.cwd(), "build/index.js");
 
@@ -31,6 +32,47 @@ async function startServer(token: string) {
   const [code] = (await once(child, "exit")) as [number | null];
   clearTimeout(timer);
   return { code, output };
+}
+
+/**
+ * Starts the server in a remote auth mode, where the static PAT is never sent, and
+ * reports whether /health answered or the process exited first.
+ */
+async function startRemoteServer(env: Record<string, string>) {
+  const port = await findAvailablePort(4760);
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: process.env.HOME ?? "",
+      GITLAB_API_URL: "http://127.0.0.1:9/api/v4",
+      GITLAB_PERSONAL_ACCESS_TOKEN: "${env:UNUSED_GITLAB_TOKEN}",
+      STREAMABLE_HTTP: "true",
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  let exitCode: number | null | undefined;
+  child.stdout?.on("data", chunk => (output += chunk.toString()));
+  child.stderr?.on("data", chunk => (output += chunk.toString()));
+  child.once("exit", code => (exitCode = code));
+  try {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && exitCode === undefined) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/health`);
+        if (response.ok) return { healthy: true, output };
+      } catch {
+        // not listening yet
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return { healthy: false, output };
+  } finally {
+    child.kill("SIGTERM");
+  }
 }
 
 describe("When GITLAB_PERSONAL_ACCESS_TOKEN is checked for a placeholder", () => {
@@ -72,6 +114,27 @@ describe("When the server starts", () => {
     assert.equal(code, 1, output);
     assert.match(output, /GITLAB_PERSONAL_ACCESS_TOKEN .*was not expanded/);
   });
+
+  for (const [mode, env] of [
+    ["REMOTE_AUTHORIZATION", { REMOTE_AUTHORIZATION: "true" }],
+    [
+      "GITLAB_MCP_OAUTH",
+      {
+        GITLAB_MCP_OAUTH: "true",
+        GITLAB_OAUTH_APP_ID: "test-oauth-app-id",
+        MCP_SERVER_URL: "http://localhost:4799",
+        MCP_DANGEROUSLY_ALLOW_INSECURE_ISSUER_URL: "true",
+      },
+    ],
+  ] as const) {
+    test(`should ignore an unused placeholder PAT with ${mode}`, async () => {
+      // These modes send only the caller's session token, never the static PAT.
+      const { healthy, output } = await startRemoteServer(env);
+
+      assert.equal(healthy, true, output);
+      assert.equal(/was not expanded/.test(output), false, output);
+    });
+  }
 
   test("should still start with a real token", async () => {
     const { code, output } = await startServer("glpat-abcdefghijklmnopqrst");
