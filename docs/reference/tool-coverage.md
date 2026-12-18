@@ -126,10 +126,10 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`get_merge_request_file_diff`](../tools/merge-requests.md#get_merge_request_file_diff) — `test/test-mr-file-diffs.ts`
 - [ ] [`list_merge_request_versions`](../tools/merge-requests.md#list_merge_request_versions)
 - [ ] [`get_merge_request_version`](../tools/merge-requests.md#get_merge_request_version)
-- [x] [`update_merge_request`](../tools/merge-requests.md#update_merge_request) — `test/merge-request-dependencies.test.ts`, `test/merge-request-draft.test.ts`
+- [x] [`update_merge_request`](../tools/merge-requests.md#update_merge_request) — `test/live/merge-request-draft.test.ts`, `test/merge-request-dependencies.test.ts`, `test/merge-request-draft.test.ts`
 - [x] [`set_time_estimate`](../tools/merge-requests.md#set_time_estimate) — `test/test-time-tracking.ts`
 - [x] [`add_spent_time`](../tools/merge-requests.md#add_spent_time) — `test/test-time-tracking.ts`
-- [x] [`create_merge_request`](../tools/merge-requests.md#create_merge_request) — `test/allowed-project-target-scope.test.ts`, `test/already-exists-hint-merge-request.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/merge-request-dependencies.test.ts`, `test/merge-request-draft.test.ts`, `test/response-masking.test.ts`
+- [x] [`create_merge_request`](../tools/merge-requests.md#create_merge_request) — `test/allowed-project-target-scope.test.ts`, `test/already-exists-hint-merge-request.test.ts`, `test/gitlab-api-tool-errors.test.ts`, `test/live/merge-request-draft.test.ts`, `test/merge-request-dependencies.test.ts`, `test/merge-request-draft.test.ts`, `test/response-masking.test.ts`
 - [x] [`list_merge_requests`](../tools/merge-requests.md#list_merge_requests) — `test/compact-replay-quoting.test.ts`, `test/remote-auth-tests.ts`, `test/response-masking.test.ts`, `test/test-all-transport-server.ts`, `test/test-list-merge-requests.ts`, `test/test-merge-request-approvals.ts`
 - [x] [`list_group_merge_requests`](../tools/merge-requests.md#list_group_merge_requests) — `test/response-masking.test.ts`, `test/test-list-group-merge-requests.ts`
 - [ ] [`get_branch_diffs`](../tools/merge-requests.md#get_branch_diffs)

@@ -4,6 +4,7 @@ import {
   applyCreateMergeRequestDraftTitle,
   applyUpdateMergeRequestDraftTitle,
 } from "../../utils/merge-request-draft.js";
+import { ToolInputError } from "../../utils/tool-input-error.js";
 
 describe("When applyCreateMergeRequestDraftTitle runs", () => {
   describe("with draft set to true", () => {
@@ -148,9 +149,18 @@ describe("When applyUpdateMergeRequestDraftTitle runs", () => {
       );
     });
 
-    test("should leave titles unchanged when stripping would produce an empty title", () => {
-      assert.equal(applyUpdateMergeRequestDraftTitle("Draft:", false), "Draft:");
-      assert.equal(applyUpdateMergeRequestDraftTitle("Draft:   ", false), "Draft:   ");
+    test("should throw ToolInputError when stripping draft markers leaves no title", () => {
+      for (const markerOnly of ["Draft:", "Draft:   ", "[Draft]", "(draft)", "Draft: [Draft]"]) {
+        assert.throws(
+          () => applyUpdateMergeRequestDraftTitle(markerOnly, false),
+          error =>
+            error instanceof ToolInputError &&
+            /non-empty `title` alongside `draft: false`/i.test(error.message)
+        );
+      }
+    });
+
+    test("should leave empty or whitespace-only titles without markers unchanged", () => {
       assert.equal(applyUpdateMergeRequestDraftTitle("", false), "");
       assert.equal(applyUpdateMergeRequestDraftTitle("   ", false), "   ");
     });

@@ -1,3 +1,5 @@
+import { ToolInputError } from "./tool-input-error.js";
+
 const GITLAB_DRAFT_TITLE_PREFIX_RE = /^(?:\[draft\]|\(draft\)|draft:)/i;
 const GITLAB_DRAFT_TITLE_STRIP_RE = /^(?:\s*(?:\[draft\]|\(draft\)|draft:))+\s*/i;
 
@@ -38,9 +40,15 @@ export function applyUpdateMergeRequestDraftTitle(title: string, draft?: boolean
     return applyCreateMergeRequestDraftTitle(title, true);
   }
 
-  const stripped = title.replace(GITLAB_DRAFT_TITLE_STRIP_RE, "");
-  if (stripped.length === 0) {
+  if (!GITLAB_DRAFT_TITLE_STRIP_RE.test(title)) {
     return title;
+  }
+
+  const stripped = title.replace(GITLAB_DRAFT_TITLE_STRIP_RE, "");
+  if (stripped.trim().length === 0) {
+    throw new ToolInputError(
+      "Cannot clear draft status because removing the draft title prefix leaves an empty title. Provide a non-empty `title` alongside `draft: false`."
+    );
   }
 
   return stripped;

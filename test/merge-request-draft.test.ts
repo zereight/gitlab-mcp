@@ -414,4 +414,40 @@ describe("update_merge_request draft handling", () => {
     assert.equal("draft" in (requests[0].body ?? {}), false);
     assert.equal(mr.draft, true);
   });
+
+  test("returns an input error without sending PUT when fetched title is marker-only and draft is false", async t => {
+    const { client, requests } = await startTestClient(t, "Draft:");
+    const result = await client.callTool({
+      name: "update_merge_request",
+      arguments: {
+        ...UPDATE_BASE_ARGS,
+        draft: false,
+      },
+    });
+
+    assert.equal(result.isError, true);
+    const text = (result.content as Array<{ text?: string }>)[0]?.text ?? "";
+    assert.match(text, /non-empty `title` alongside `draft: false`/i);
+    assert.deepEqual(
+      requests.map(r => r.method),
+      ["GET"]
+    );
+  });
+
+  test("returns an input error without HTTP requests when explicit title is marker-only and draft is false", async t => {
+    const { client, requests } = await startTestClient(t, "Draft: Existing feature");
+    const result = await client.callTool({
+      name: "update_merge_request",
+      arguments: {
+        ...UPDATE_BASE_ARGS,
+        title: "[Draft]",
+        draft: false,
+      },
+    });
+
+    assert.equal(result.isError, true);
+    const text = (result.content as Array<{ text?: string }>)[0]?.text ?? "";
+    assert.match(text, /non-empty `title` alongside `draft: false`/i);
+    assert.deepEqual(requests, []);
+  });
 });
