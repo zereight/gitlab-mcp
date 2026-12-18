@@ -42,6 +42,20 @@ describe("When GetPipelineJobOutputSchema is parsed", () => {
     });
   });
 
+  describe("with a negative or fractional limit or offset", () => {
+    it("should reject the input", () => {
+      for (const paging of [{ limit: -1 }, { offset: -2 }, { offset: 0.5 }, { limit: 1.5 }]) {
+        const parsed = GetPipelineJobOutputSchema.safeParse({
+          project_id: "group/project",
+          job_id: "4",
+          ...paging,
+        });
+
+        assert.equal(parsed.success, false, JSON.stringify(paging));
+      }
+    });
+  });
+
   describe("with a pattern over the length cap", () => {
     it("should reject the input", () => {
       const parsed = GetPipelineJobOutputSchema.safeParse({
@@ -64,6 +78,8 @@ describe("When GetPipelineJobOutputSchema is exposed as MCP JSON Schema", () => 
       const contextLines = isRecord(properties.context_lines) ? properties.context_lines : {};
       const maxMatches = isRecord(properties.max_matches) ? properties.max_matches : {};
       const regex = isRecord(properties.regex) ? properties.regex : {};
+      const limit = isRecord(properties.limit) ? properties.limit : {};
+      const offset = isRecord(properties.offset) ? properties.offset : {};
 
       assert.deepEqual(jsonSchema.required, ["project_id", "job_id"]);
       assert.equal(jsonSchema.anyOf, undefined);
@@ -71,6 +87,10 @@ describe("When GetPipelineJobOutputSchema is exposed as MCP JSON Schema", () => 
       assert.equal(regex.type, "boolean");
       assert.equal(contextLines.maximum, JOB_LOG_MAX_CONTEXT_LINES);
       assert.equal(maxMatches.maximum, JOB_LOG_MAX_MATCHES);
+      assert.equal(limit.type, "integer");
+      assert.equal(limit.minimum, 0);
+      assert.equal(offset.type, "integer");
+      assert.equal(offset.minimum, 0);
     });
   });
 });

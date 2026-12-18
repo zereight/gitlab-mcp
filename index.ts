@@ -7709,21 +7709,11 @@ interface PipelineJobTraceQuery {
  * Get the output/trace of a pipeline job.
  * Without pattern, limit/offset page from the end. With pattern, the full log is searched.
  */
-function assertJobTraceLineCount(name: string, value: number | undefined): void {
-  if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
-    throw new ToolInputError(`${name} must be a nonnegative integer`);
-  }
-}
-
 async function getPipelineJobOutput(
   projectId: string,
   jobId: number | string,
   query: PipelineJobTraceQuery = {}
 ): Promise<string> {
-  if (query.pattern === undefined || query.pattern.length === 0) {
-    assertJobTraceLineCount("limit", query.limit);
-    assertJobTraceLineCount("offset", query.offset);
-  }
   projectId = decodeURIComponent(projectId); // Decode project ID
   const url = new URL(
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/jobs/${encodeGitLabPathSegment(jobId)}/trace`

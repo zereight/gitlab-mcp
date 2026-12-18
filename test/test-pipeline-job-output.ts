@@ -198,7 +198,7 @@ describe("When get_pipeline_job_output reads a job trace", () => {
         );
 
         assert.equal(result.isError, true);
-        assert.match(readToolText(result), /must be a nonnegative integer/);
+        assert.match(readToolText(result), /limit|offset/);
       }
     });
 
@@ -206,15 +206,15 @@ describe("When get_pipeline_job_output reads a job trace", () => {
       assert.equal(countedTraceRequests, 0);
     });
 
-    it("should still search when a pattern is set", async () => {
+    it("should return a tool error when a pattern is set too", async () => {
       const result = await callTool(
         "get_pipeline_job_output",
         { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, offset: -2, pattern: "middle" },
         toolEnv()
       );
 
-      assert.notEqual(result.isError, true);
-      assert.match(readToolText(result), /middle/);
+      assert.equal(result.isError, true);
+      assert.match(readToolText(result), /offset/);
     });
   });
 

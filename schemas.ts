@@ -966,12 +966,16 @@ export const GetPipelineJobOutputSchema = z.object({
   job_id: z.coerce.string().describe("The ID of the job"),
   limit: z
     .number()
+    .int()
+    .min(0)
     .optional()
     .describe(
       "Maximum number of lines to return from the end of the log (default/max: 1000). Ignored when pattern is set."
     ),
   offset: z
     .number()
+    .int()
+    .min(0)
     .optional()
     .describe(
       "Number of lines to skip from the end of the log (default: 0). Ignored when pattern is set."
