@@ -254,7 +254,10 @@ import {
   type RepoFileEncoding,
 } from "./utils/gitlab-commit-actions.js";
 import { redactSensitiveGitLabFields } from "./utils/redact-sensitive.js";
-import { applyCreateMergeRequestDraftTitle } from "./utils/merge-request-draft.js";
+import {
+  applyCreateMergeRequestDraftTitle,
+  applyUpdateMergeRequestDraftTitle,
+} from "./utils/merge-request-draft.js";
 import {
   formatJobLogSearch,
   JobLogSearchError,
@@ -6175,9 +6178,19 @@ async function updateMergeRequest(
     throw new ToolInputError(MERGE_REQUEST_IDENTIFIER_REQUIRED);
   }
 
+  let existingMergeRequest: GitLabMergeRequest | undefined;
   if (branchName && !mergeRequestIid) {
-    const mergeRequest = await getMergeRequest(projectId, undefined, branchName);
-    mergeRequestIid = mergeRequest.iid;
+    existingMergeRequest = await getMergeRequest(projectId, undefined, branchName);
+    mergeRequestIid = existingMergeRequest.iid;
+  }
+
+  const { draft, ...requestOptions } = options;
+  if (draft !== undefined) {
+    if (requestOptions.title === undefined) {
+      existingMergeRequest ??= await getMergeRequest(projectId, mergeRequestIid);
+      requestOptions.title = existingMergeRequest.title;
+    }
+    requestOptions.title = applyUpdateMergeRequestDraftTitle(requestOptions.title, draft);
   }
 
   const url = new URL(
@@ -6187,7 +6200,7 @@ async function updateMergeRequest(
   const response = await fetch(url.toString(), {
     ...getFetchConfig(),
     method: "PUT",
-    body: JSON.stringify(options),
+    body: JSON.stringify(requestOptions),
   });
 
   await handleGitLabError(response);

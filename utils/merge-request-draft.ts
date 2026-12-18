@@ -1,4 +1,5 @@
 const GITLAB_DRAFT_TITLE_PREFIX_RE = /^(?:\[draft\]|\(draft\)|draft:)/i;
+const GITLAB_DRAFT_TITLE_STRIP_RE = /^(?:\s*(?:\[draft\]|\(draft\)|draft:))+\s*/i;
 
 /**
  * GitLab's create-MR REST endpoint (`POST /projects/:id/merge_requests`) has no
@@ -21,4 +22,26 @@ export function applyCreateMergeRequestDraftTitle(title: string, draft?: boolean
   }
 
   return `Draft: ${trimmedStart}`;
+}
+
+/**
+ * GitLab's update-MR REST endpoint (`PUT /projects/:id/merge_requests/:iid`)
+ * also has no `draft` parameter; toggling draft status requires adding or
+ * removing the title prefix (`Draft:`, `[Draft]`, or `(Draft)`).
+ */
+export function applyUpdateMergeRequestDraftTitle(title: string, draft?: boolean): string {
+  if (draft === undefined) {
+    return title;
+  }
+
+  if (draft) {
+    return applyCreateMergeRequestDraftTitle(title, true);
+  }
+
+  const stripped = title.replace(GITLAB_DRAFT_TITLE_STRIP_RE, "");
+  if (stripped.length === 0) {
+    return title;
+  }
+
+  return stripped;
 }
