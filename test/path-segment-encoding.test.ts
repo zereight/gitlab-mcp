@@ -23,6 +23,7 @@ const pathBuildingSources = [
   readSource("../tools/ci.ts"),
   readSource("../tools/namespaces.ts"),
   readSource("../tools/iterations.ts"),
+  readSource("../tools/pipeline-schedules.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -81,6 +82,7 @@ const serverSources = [
   ["tools/ci.ts", "../tools/ci.ts"],
   ["tools/namespaces.ts", "../tools/namespaces.ts"],
   ["tools/iterations.ts", "../tools/iterations.ts"],
+  ["tools/pipeline-schedules.ts", "../tools/pipeline-schedules.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
 ] as const;
