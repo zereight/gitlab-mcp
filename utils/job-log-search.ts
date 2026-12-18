@@ -545,7 +545,7 @@ export async function readJobLogWindow(
     lines,
     totalLines,
     firstLine,
-    withheldLines: withheld.filter((index) => index >= firstLine),
+    withheldLines: withheld.filter(index => index >= firstLine),
   };
 }
 
@@ -571,10 +571,10 @@ export function formatJobLogPage(
       `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines ${startIndex + 1}-${unavailableEnd} of the requested range are not available.]`
     );
   }
-  const withheldShown = withheldLines.filter((index) => index >= firstShown && index < endIndex);
+  const withheldShown = withheldLines.filter(index => index >= firstShown && index < endIndex);
   if (withheldShown.length > 0) {
     headers.push(
-      `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: ${withheldShown.map((index) => index + 1).join(", ")}.]`
+      `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: ${withheldShown.map(index => index + 1).join(", ")}.]`
     );
   }
   return { headers, text: selected.join("\n") };
