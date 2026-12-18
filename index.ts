@@ -398,6 +398,7 @@ import {
 import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.js";
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
+import { configureEnvironmentTools, handleEnvironmentToolCall } from "./tools/environments.js";
 import {
   configurePipelineTriggerTools,
   handlePipelineTriggerToolCall,
@@ -494,11 +495,6 @@ import {
   UpdateDeploymentSchema,
   DeploymentApprovalSchema,
   ListDeploymentMergeRequestsSchema,
-  GetEnvironmentSchema,
-  UpdateEnvironmentSchema,
-  StopEnvironmentSchema,
-  StopStaleEnvironmentsSchema,
-  DeleteReviewAppEnvironmentsSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -562,10 +558,8 @@ import {
   type GitLabPipeline,
   type GitLabPipelineJob,
   type GitLabDeployment,
-  type GitLabEnvironment,
   GitLabPipelineJobSchema,
   GitLabDeploymentSchema,
-  GitLabEnvironmentSchema,
   GitLabPipelineSchema,
   type GitLabPipelineSchedule,
   type GitLabPipelineScheduleVariable,
@@ -633,8 +627,6 @@ import {
   ListPipelinesSchema,
   type ListDeploymentsOptions,
   ListDeploymentsSchema,
-  type ListEnvironmentsOptions,
-  ListEnvironmentsSchema,
   ListProjectRunnersSchema,
   GetRunnerSchema,
   type ListProjectMembersOptions,
@@ -1928,6 +1920,12 @@ configureCiTools({
   rejectIfStrictProjectScope,
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
   logger,
+});
+configureEnvironmentTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
 });
 configurePipelineTriggerTools({
   getFetch: () => fetch,
@@ -7384,62 +7382,6 @@ async function deploymentRequest(
   return response.status === 204 ? { success: true } : response.json();
 }
 
-/**
- * List environments in a GitLab project
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {ListEnvironmentsOptions} options - Options for filtering environments
- * @returns {Promise<GitLabEnvironment[]>} List of environments
- */
-async function listEnvironments(
-  projectId: string,
-  options: Omit<ListEnvironmentsOptions, "project_id"> = {}
-): Promise<GitLabEnvironment[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabEnvironmentSchema).parse(data);
-}
-
-/**
- * Get details of a specific environment
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number | string} environmentId - The ID of the environment
- * @returns {Promise<GitLabEnvironment>} Environment details
- */
-async function getEnvironment(
-  projectId: string,
-  environmentId: number | string
-): Promise<GitLabEnvironment> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments/${encodeGitLabPathSegment(environmentId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Environment not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabEnvironmentSchema.parse(data);
-}
-
 async function listProjectRunners(
   projectId: string,
   options: Omit<z.infer<typeof ListProjectRunnersSchema>, "project_id">
@@ -7607,28 +7549,6 @@ async function getRunner(runnerId: string, projectId?: string): Promise<unknown>
     return details;
   }
   return restrictRunnerDetailsToAllowlist(details, allowedProjectIds);
-}
-
-async function environmentRequest(
-  projectId: string,
-  path: string,
-  method: string,
-  body?: unknown,
-  query?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments${path}`
-  );
-  for (const [key, value] of Object.entries(query ?? {}))
-    if (value !== undefined) url.searchParams.set(key, String(value));
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
 }
 
 /**
@@ -11354,23 +11274,6 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           ],
         };
       }
-      case "list_environments": {
-        const args = ListEnvironmentsSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const environments = await listEnvironments(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(environments) }],
-        };
-      }
-
-      case "get_environment": {
-        const { project_id, environment_id } = GetEnvironmentSchema.parse(params.arguments);
-        const environment = await getEnvironment(project_id, environment_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(environment) }],
-        };
-      }
-
       case "list_project_runners": {
         const { project_id, ...options } = ListProjectRunnersSchema.parse(params.arguments);
         const runners = await listProjectRunners(project_id, options);
@@ -11387,88 +11290,14 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "update_environment": {
-        const { project_id, environment_id, ...body } = UpdateEnvironmentSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}`,
-                  "PUT",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_environment": {
-        const { project_id, environment_id } = GetEnvironmentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "stop_environment": {
-        const { project_id, environment_id, force } = StopEnvironmentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}/stop`,
-                  "POST",
-                  undefined,
-                  { force }
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "stop_stale_environments": {
-        const { project_id, before } = StopStaleEnvironmentsSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(project_id, "/stop_stale", "POST", undefined, { before })
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_review_app_environments": {
-        const { project_id, ...query } = DeleteReviewAppEnvironmentsSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(project_id, "/review_apps", "DELETE", undefined, query)
-              ),
-            },
-          ],
-        };
-      }
+      case "list_environments":
+      case "get_environment":
+      case "update_environment":
+      case "delete_environment":
+      case "stop_environment":
+      case "stop_stale_environments":
+      case "delete_review_app_environments":
+        return await handleEnvironmentToolCall(params);
       case "list_pipeline_triggers":
       case "get_pipeline_trigger":
       case "create_pipeline_trigger":
