@@ -1,6 +1,8 @@
 /**
  * Live E2E for the IP cookie domain warning (#1121). A GITLAB_AUTH_COOKIE_PATH entry
- * whose domain is an IP address is never used. An IPv4 domain or an IPv6 domain
+ * whose domain is an IP address is never used when it includes subdomains (`TRUE` in
+ * the second column, as every entry here does, or a leading dot). A host-only entry
+ * (`FALSE`, no leading dot) loads and is not warned about (#1206). An IPv4 domain or an IPv6 domain
  * without brackets makes tough-cookie throw, so the cookie file fails to load. That
  * includes shorthand IPv4 such as `127.1`, whose URL host is 127.0.0.1. A
  * bracketed IPv6 domain is stored but never sent. The server logs one warning per
