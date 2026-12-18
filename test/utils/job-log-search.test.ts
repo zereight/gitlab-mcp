@@ -12,6 +12,7 @@ import {
   JOB_LOG_MAX_REGEX_PROGRAM_SIZE,
   JOB_LOG_MAX_SEARCH_CHARS,
   JOB_LOG_MAX_WINDOW_CHARS,
+  JOB_LOG_MAX_WINDOW_LINES,
   JOB_LOG_MIN_CHUNK_CHARS,
   JOB_LOG_SEARCH_BUDGET_MS,
   JobLogSearchError,
@@ -779,6 +780,21 @@ describe("When readJobLogWindow reads a job log", () => {
     });
   });
 
+  describe("with more lines than the window line limit", () => {
+    it("should keep only the last lines up to that limit and still count every line", async () => {
+      const totalLines = JOB_LOG_MAX_WINDOW_LINES + 5;
+      const log = "\n".repeat(totalLines - 1);
+
+      const window = await readJobLogWindow(byteChunks(log), Number.MAX_SAFE_INTEGER);
+      const page = formatJobLogPage(window, 1e12, 1000);
+
+      assert.equal(window.lines.length, JOB_LOG_MAX_WINDOW_LINES);
+      assert.equal(window.totalLines, totalLines);
+      assert.equal(window.firstLine, 5);
+      assert.equal(page.text, "");
+    });
+  });
+
   describe("with a log whose text is exactly the window character limit", () => {
     it("should keep every line of it", async () => {
       const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS - 1)}\n`;
@@ -850,7 +866,7 @@ describe("When formatJobLogPage pages a window that dropped early lines", () => 
 
       assert.deepEqual(page.headers, [
         "[Log truncated: showing 0 of 100 lines, skipped 20 from start, 80 from end]",
-        `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines 11-20 of the requested range are not available.]`,
+        `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters and ${JOB_LOG_MAX_WINDOW_LINES} lines of the log are kept: lines 11-20 of the requested range are not available.]`,
       ]);
       assert.equal(page.text, "");
     });

@@ -473,6 +473,7 @@ export async function readJobLogTail(chunks: AsyncIterable<Uint8Array>): Promise
 }
 
 export const JOB_LOG_MAX_WINDOW_CHARS = JOB_LOG_MAX_SEARCH_CHARS;
+export const JOB_LOG_MAX_WINDOW_LINES = 1_000_000;
 const JOB_LOG_WINDOW_COMPACT_LINES = 4096;
 
 export interface JobLogWindow {
@@ -491,6 +492,7 @@ export async function readJobLogWindow(
   chunks: AsyncIterable<Uint8Array>,
   keepLines: number
 ): Promise<JobLogWindow> {
+  const maxLines = Math.min(keepLines, JOB_LOG_MAX_WINDOW_LINES);
   const kept: string[] = [];
   const withheld: number[] = [];
   let head = 0;
@@ -509,7 +511,7 @@ export async function readJobLogWindow(
     keptChars += text.length + 1;
     totalLines += 1;
     while (
-      kept.length - head > keepLines ||
+      kept.length - head > maxLines ||
       (keptChars - 1 > JOB_LOG_MAX_WINDOW_CHARS && kept.length - head > 1)
     ) {
       keptChars -= kept[head].length + 1;
@@ -568,7 +570,7 @@ export function formatJobLogPage(
   const unavailableEnd = Math.min(endIndex, firstLine);
   if (unavailableEnd > startIndex) {
     headers.push(
-      `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters of the log are kept: lines ${startIndex + 1}-${unavailableEnd} of the requested range are not available.]`
+      `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters and ${JOB_LOG_MAX_WINDOW_LINES} lines of the log are kept: lines ${startIndex + 1}-${unavailableEnd} of the requested range are not available.]`
     );
   }
   const withheldShown = withheldLines.filter(index => index >= firstShown && index < endIndex);
