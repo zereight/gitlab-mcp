@@ -152,12 +152,22 @@ describe("live: merge request draft parameter", { skip: SKIP_REASON }, () => {
         }
       } finally {
         for (const branch of createdBranches) {
-          await deleteScratch(
-            () =>
-              gitlab("DELETE", `${projectPath}/repository/branches/${encodeURIComponent(branch)}`),
-            `branch ${branch}`,
-            "delete it by hand"
-          );
+          try {
+            await deleteScratch(
+              () =>
+                gitlab(
+                  "DELETE",
+                  `${projectPath}/repository/branches/${encodeURIComponent(branch)}`
+                ),
+              `branch ${branch}`,
+              "delete it by hand"
+            );
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            process.stderr.write(
+              `could not delete branch ${branch} (${reason}); delete it by hand\n`
+            );
+          }
         }
       }
     }
