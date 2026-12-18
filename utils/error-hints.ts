@@ -14,6 +14,18 @@ export const PROJECT_NOT_FOUND_HINT =
 export const PROJECT_ID_NOT_FOUND_HINT =
   "check project_id (numeric ID or group%2Fproject) and the resource iid.";
 
+// Lookups that take a branch, commit, file, or tag name instead of an iid. GitLab answers a missing
+// one with a body such as "404 Branch Not Found", and the generic hint would ask for an iid instead.
+// Each one names the list tool that shows the names that do exist.
+export const BRANCH_NOT_FOUND_HINT =
+  "check that the branch exists in this project and that its name matches exactly; list_branches lists them.";
+export const COMMIT_NOT_FOUND_HINT =
+  "check that the SHA, branch, or tag exists in this project; list_commits lists the commits on a branch.";
+export const FILE_NOT_FOUND_HINT =
+  "check file_path and ref for this project; get_repository_tree lists the paths at a ref.";
+export const TAG_NOT_FOUND_HINT =
+  "check that the tag exists in this project and that tag_name matches exactly; list_tags lists them.";
+
 // A create call whose name or source branch is already taken. GitLab answers 400, 409 or 422
 // with a body such as "Label already exists" or "has already been taken". No single update tool
 // fits every resource (a branch or merge request has none), so the hint names the lookup instead.
@@ -66,6 +78,19 @@ export function recoveryHintFor(message: string): string | undefined {
     // A missing project has no iid to check, so the generic hint's "resource iid" does not apply.
     if (/404 Project Not Found/i.test(message)) {
       return PROJECT_NOT_FOUND_HINT;
+    }
+    // Name-addressed lookups: the body names the missing branch, commit, file, or tag.
+    if (/404 Branch Not Found/i.test(message)) {
+      return BRANCH_NOT_FOUND_HINT;
+    }
+    if (/404 Commit Not Found/i.test(message)) {
+      return COMMIT_NOT_FOUND_HINT;
+    }
+    if (/404 File Not Found/i.test(message)) {
+      return FILE_NOT_FOUND_HINT;
+    }
+    if (/404 Tag Not Found/i.test(message)) {
+      return TAG_NOT_FOUND_HINT;
     }
     return PROJECT_ID_NOT_FOUND_HINT;
   }
