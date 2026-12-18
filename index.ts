@@ -255,6 +255,10 @@ import {
 } from "./utils/gitlab-commit-actions.js";
 import { redactSensitiveGitLabFields } from "./utils/redact-sensitive.js";
 import {
+  applyCreateMergeRequestDraftTitle,
+  applyUpdateMergeRequestDraftTitle,
+} from "./utils/merge-request-draft.js";
+import {
   formatJobLogPage,
   formatJobLogSearch,
   JobLogSearchError,
@@ -397,6 +401,10 @@ import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.j
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
 import {
+  configurePipelineTriggerTools,
+  handlePipelineTriggerToolCall,
+} from "./tools/pipeline-triggers.js";
+import {
   configureVulnerabilityTools,
   handleVulnerabilityToolCall,
 } from "./tools/vulnerabilities.js";
@@ -493,11 +501,6 @@ import {
   StopEnvironmentSchema,
   StopStaleEnvironmentsSchema,
   DeleteReviewAppEnvironmentsSchema,
-  PipelineTriggerIdSchema,
-  ListPipelineTriggersSchema,
-  CreatePipelineTriggerSchema,
-  UpdatePipelineTriggerSchema,
-  TriggerPipelineSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -584,8 +587,6 @@ import {
   CreatePipelineScheduleVariableSchema,
   UpdatePipelineScheduleVariableSchema,
   DeletePipelineScheduleVariableSchema,
-  type GitLabPipelineTriggerJob,
-  GitLabPipelineTriggerJobSchema,
   type GitLabProject,
   type GitLabProjectMember,
   GitLabProjectMemberSchema,
@@ -638,8 +639,6 @@ import {
   ListEnvironmentsSchema,
   ListProjectRunnersSchema,
   GetRunnerSchema,
-  type ListPipelineTriggerJobsOptions,
-  ListPipelineTriggerJobsSchema,
   type ListProjectMembersOptions,
   ListProjectMembersSchema,
   type ListGroupMembersOptions,
@@ -1931,6 +1930,12 @@ configureCiTools({
   rejectIfStrictProjectScope,
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
   logger,
+});
+configurePipelineTriggerTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
 });
 configureDependencyProxyTools({
   getFetch: () => fetch,
@@ -4782,7 +4787,7 @@ async function createMergeRequest(
     ...getFetchConfig(),
     method: "POST",
     body: JSON.stringify({
-      title: options.title,
+      title: applyCreateMergeRequestDraftTitle(options.title, options.draft),
       description: options.description,
       source_branch: options.source_branch,
       target_branch: options.target_branch,
@@ -4791,7 +4796,6 @@ async function createMergeRequest(
       reviewer_ids: options.reviewer_ids,
       labels: options.labels?.join(","),
       allow_collaboration: options.allow_collaboration,
-      draft: options.draft,
       remove_source_branch: options.remove_source_branch,
       squash: options.squash,
     }),
@@ -6177,9 +6181,19 @@ async function updateMergeRequest(
     throw new ToolInputError(MERGE_REQUEST_IDENTIFIER_REQUIRED);
   }
 
+  let existingMergeRequest: GitLabMergeRequest | undefined;
   if (branchName && !mergeRequestIid) {
-    const mergeRequest = await getMergeRequest(projectId, undefined, branchName);
-    mergeRequestIid = mergeRequest.iid;
+    existingMergeRequest = await getMergeRequest(projectId, undefined, branchName);
+    mergeRequestIid = existingMergeRequest.iid;
+  }
+
+  const { draft, ...requestOptions } = options;
+  if (draft !== undefined) {
+    if (requestOptions.title === undefined) {
+      existingMergeRequest ??= await getMergeRequest(projectId, mergeRequestIid);
+      requestOptions.title = existingMergeRequest.title;
+    }
+    requestOptions.title = applyUpdateMergeRequestDraftTitle(requestOptions.title, draft);
   }
 
   const url = new URL(
@@ -6189,7 +6203,7 @@ async function updateMergeRequest(
   const response = await fetch(url.toString(), {
     ...getFetchConfig(),
     method: "PUT",
-    body: JSON.stringify(options),
+    body: JSON.stringify(requestOptions),
   });
 
   await handleGitLabError(response);
@@ -7619,46 +7633,6 @@ async function environmentRequest(
   return response.status === 204 ? { success: true } : response.json();
 }
 
-async function pipelineTriggerRequest(
-  projectId: string,
-  path = "",
-  method = "GET",
-  body?: unknown
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const response = await fetch(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/triggers${path}`,
-    { ...getFetchConfig(), method, body: body === undefined ? undefined : JSON.stringify(body) }
-  );
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
-}
-
-async function triggerPipeline(
-  projectId: string,
-  token: string,
-  ref: string,
-  variables?: Record<string, string>,
-  inputs?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/trigger/pipeline`
-  );
-  url.searchParams.set("token", token);
-  url.searchParams.set("ref", ref);
-  const body: Record<string, unknown> = {};
-  if (variables) body.variables = variables;
-  if (inputs) body.inputs = inputs;
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: Object.keys(body).length ? JSON.stringify(body) : undefined,
-  });
-  await handleGitLabError(response);
-  return response.json();
-}
-
 /**
  * List all jobs in a specific pipeline
  *
@@ -7691,40 +7665,6 @@ async function listPipelineJobs(
   await handleGitLabError(response);
   const data = await response.json();
   return z.array(GitLabPipelineJobSchema).parse(data);
-}
-
-/**
- * List all trigger jobs (bridges) in a specific pipeline
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} pipelineId - The ID of the pipeline
- * @param {Object} options - Options for filtering trigger jobs
- * @returns {Promise<GitLabPipelineTriggerJob[]>} List of pipeline trigger jobs
- */
-async function listPipelineTriggerJobs(
-  projectId: string,
-  pipelineId: number | string,
-  options: Omit<ListPipelineTriggerJobsOptions, "project_id" | "pipeline_id"> = {}
-): Promise<GitLabPipelineTriggerJob[]> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipelines/${encodeGitLabPathSegment(pipelineId)}/bridges`
-  );
-
-  // Add all query parameters
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Pipeline not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabPipelineTriggerJobSchema).parse(data);
 }
 
 async function getPipelineJob(
@@ -11526,102 +11466,14 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           ],
         };
       }
-      case "list_pipeline_triggers": {
-        const { project_id } = ListPipelineTriggersSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(await pipelineTriggerRequest(project_id))
-              ),
-            },
-          ],
-        };
-      }
-      case "get_pipeline_trigger": {
-        const { project_id, trigger_id } = PipelineTriggerIdSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(
-                  await pipelineTriggerRequest(
-                    project_id,
-                    `/${encodeGitLabPathSegment(trigger_id)}`
-                  )
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "create_pipeline_trigger": {
-        const { project_id, ...body } = CreatePipelineTriggerSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(await pipelineTriggerRequest(project_id, "", "POST", body)),
-            },
-          ],
-        };
-      }
-      case "update_pipeline_trigger": {
-        const { project_id, trigger_id, ...body } = UpdatePipelineTriggerSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(
-                  await pipelineTriggerRequest(
-                    project_id,
-                    `/${encodeGitLabPathSegment(trigger_id)}`,
-                    "PUT",
-                    body
-                  )
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_pipeline_trigger": {
-        const { project_id, trigger_id } = PipelineTriggerIdSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await pipelineTriggerRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(trigger_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "trigger_pipeline": {
-        const { project_id, token, ref, variables, inputs } = TriggerPipelineSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await triggerPipeline(project_id, token, ref, variables, inputs)
-              ),
-            },
-          ],
-        };
-      }
+      case "list_pipeline_triggers":
+      case "get_pipeline_trigger":
+      case "create_pipeline_trigger":
+      case "update_pipeline_trigger":
+      case "delete_pipeline_trigger":
+      case "trigger_pipeline":
+      case "list_pipeline_trigger_jobs":
+        return await handlePipelineTriggerToolCall(params);
 
       case "list_pipeline_jobs": {
         const { project_id, pipeline_id, ...options } = ListPipelineJobsSchema.parse(
@@ -11633,21 +11485,6 @@ async function handleToolCall(params: any, context: ToolCallContext) {
             {
               type: "text",
               text: JSON.stringify(jobs),
-            },
-          ],
-        };
-      }
-
-      case "list_pipeline_trigger_jobs": {
-        const { project_id, pipeline_id, ...options } = ListPipelineTriggerJobsSchema.parse(
-          params.arguments
-        );
-        const triggerJobs = await listPipelineTriggerJobs(project_id, pipeline_id, options);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(triggerJobs),
             },
           ],
         };

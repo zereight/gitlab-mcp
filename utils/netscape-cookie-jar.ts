@@ -31,7 +31,13 @@ export function isIpCookieDomain(domain: string): boolean {
 /**
  * Load Netscape cookie file content into `jar`.
  *
- * Each cookie is set with `Domain=<domain>`. tough-cookie throws on an IPv4
+ * A line whose include-subdomains flag is `FALSE` and whose domain has no leading
+ * dot is a host-only cookie (what curl and browser exporters write for a cookie set
+ * without a `Domain` attribute). It is stored without `Domain`, so it also loads for
+ * an IP address or a single-label host such as `gitlab`, which tough-cookie refuses
+ * as a `Domain` value.
+ *
+ * Every other cookie is set with `Domain=<domain>`. tough-cookie throws on an IPv4
  * domain (public suffix, or for `127.1` a host mismatch because the URL host is
  * `127.0.0.1`) and on an IPv6 domain without brackets (the URL `https://::1` is
  * invalid), which stops the load. A bracketed IPv6 domain (`[::1]`) is stored but
@@ -44,7 +50,13 @@ export function loadNetscapeCookies(
   jar: CookieJar,
   log: CookieJarWarnLogger
 ): void {
-  const entries: { domain: string; name: string; cookie: Cookie; url: string }[] = [];
+  const entries: {
+    domain: string;
+    name: string;
+    cookie: Cookie;
+    url: string;
+    hostOnly: boolean;
+  }[] = [];
   for (let line of content.split("\n")) {
     // Handle #HttpOnly_ prefix
     if (line.startsWith("#HttpOnly_")) {
@@ -58,7 +70,8 @@ export function loadNetscapeCookies(
     // Parse Netscape format: domain, flag, path, secure, expires, name, value
     const parts = line.split("\t");
     if (parts.length >= 7) {
-      const [domain, , cookiePath, secure, expires, name, value] = parts;
+      const [domain, includeSubdomains, cookiePath, secure, expires, name, value] = parts;
+      const hostOnly = includeSubdomains === "FALSE" && !domain.startsWith(".");
 
       // Build cookie string in standard format
       const secureFlag = secure === "TRUE" ? "; Secure" : "";
@@ -66,22 +79,28 @@ export function loadNetscapeCookies(
         expires === "0"
           ? ""
           : `; Expires=${new Date(Number.parseInt(expires, 10) * 1000).toUTCString()}`;
-      const cookieStr = `${name}=${value}; Domain=${domain}; Path=${cookiePath}${secureFlag}${expiresFlag}`;
+      const domainAttr = hostOnly ? "" : `; Domain=${domain}`;
+      const cookieStr = `${name}=${value}${domainAttr}; Path=${cookiePath}${secureFlag}${expiresFlag}`;
 
       // Use tough-cookie's parse function for robust parsing
       const cookie = parseCookie(cookieStr);
       if (cookie) {
-        const url = `${secure === "TRUE" ? "https" : "http"}://${domain.startsWith(".") ? domain.slice(1) : domain}`;
-        entries.push({ domain, name, cookie, url });
+        let host = domain.startsWith(".") ? domain.slice(1) : domain;
+        // A bare IPv6 address is only a valid URL host inside brackets.
+        if (hostOnly && host.includes(":") && !host.startsWith("[")) {
+          host = `[${host}]`;
+        }
+        const url = `${secure === "TRUE" ? "https" : "http"}://${host}`;
+        entries.push({ domain, name, cookie, url, hostOnly });
       }
     }
   }
 
-  for (const { domain, name } of entries) {
-    if (isIpCookieDomain(domain)) {
+  for (const { domain, name, hostOnly } of entries) {
+    if (!hostOnly && isIpCookieDomain(domain)) {
       log.warn(
         { cookieName: name, domain },
-        "Cookie file entry uses an IP address as its domain, so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Use a hostname instead."
+        "Cookie file entry uses an IP address as its domain with subdomains included (TRUE in the second column, or a leading dot), so this cookie will not be used. An IPv4 domain or an IPv6 domain without brackets makes the cookie file fail to load; a bracketed IPv6 domain is stored but never sent. Set the second column to FALSE and remove the leading dot to load it as a host-only cookie, or use a hostname instead."
       );
     }
   }
