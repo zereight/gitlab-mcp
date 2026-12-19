@@ -26,7 +26,7 @@ function loadExpressFactory(moduleNamespace: unknown): ExpressFactory {
 
 interface RemoteHttpStack {
   readonly express: ExpressFactory;
-  readonly rateLimit: typeof import("express-rate-limit").default;
+  readonly rateLimit: typeof import("express-rate-limit").rateLimit;
   readonly ipKeyGenerator: typeof import("express-rate-limit").ipKeyGenerator;
   // SSE and the OAuth authorization-server router have no v2 replacement;
   // they come from the frozen v1 copy in @modelcontextprotocol/server-legacy.
@@ -63,7 +63,7 @@ export async function loadRemoteHttpStack(): Promise<RemoteHttpStack> {
 
   remoteHttpStackCache.current = {
     express: loadExpressFactory(expressModule),
-    rateLimit: rateLimitModule.default,
+    rateLimit: rateLimitModule.rateLimit,
     ipKeyGenerator: rateLimitModule.ipKeyGenerator,
     SSEServerTransport: sseModule.SSEServerTransport,
     StreamableHTTPServerTransport: streamableModule.NodeStreamableHTTPServerTransport,
