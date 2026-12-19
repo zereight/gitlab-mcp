@@ -156,6 +156,9 @@ describe("MCP OAuth — Discovery Endpoints", () => {
     assert.ok(body.token_endpoint, "Should have token_endpoint");
     assert.ok(body.registration_endpoint, "Should have registration_endpoint");
     assert.deepStrictEqual(body.grant_types_supported, ["authorization_code", "refresh_token"]);
+    // Passthrough mode: GitLab redirects to the client itself, so this server
+    // cannot add its iss to the authorization response and must not claim to (#1226).
+    assert.strictEqual(body.authorization_response_iss_parameter_supported, false);
     console.log("  ✓ AS metadata returned with all required fields");
   });
 
@@ -240,6 +243,7 @@ describe("MCP OAuth — Discovery Endpoints", () => {
       assert.strictEqual(authMetadata.token_endpoint, `${prefixedServerUrl}/token`);
       assert.strictEqual(authMetadata.registration_endpoint, `${prefixedServerUrl}/register`);
       assert.strictEqual(authMetadata.revocation_endpoint, `${prefixedServerUrl}/revoke`);
+      assert.strictEqual(authMetadata.authorization_response_iss_parameter_supported, false);
       assert.deepStrictEqual(authMetadata.grant_types_supported, [
         "authorization_code",
         "refresh_token",
