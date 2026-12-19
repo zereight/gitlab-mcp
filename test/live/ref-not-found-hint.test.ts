@@ -53,11 +53,17 @@ describe(
 
     before(async () => {
       client = new StdioTestClient();
+      // The runner's own scope variables are inherited, so every scope setting is explicit. An
+      // inherited allowlist or default project that leaves out the test project would answer
+      // "Access denied" before GitLab is asked.
       await client.connect("build/index.js", {
         GITLAB_PERSONAL_ACCESS_TOKEN: GITLAB_TOKEN ?? "",
         GITLAB_API_URL,
         GITLAB_TOOLSETS: "branches,tags",
         GITLAB_PERMISSION_MODE: "readonly",
+        GITLAB_PROJECT_ID: "",
+        GITLAB_ALLOWED_PROJECT_IDS: String(TEST_PROJECT_ID),
+        ENABLE_STRICT_PROJECT_SCOPE: "false",
       });
     });
 
