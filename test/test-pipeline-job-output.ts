@@ -7,6 +7,7 @@ const MOCK_TOKEN = "glpat-mock-token-job-output";
 const TEST_PROJECT_ID = "123";
 const TEST_JOB_ID = "456";
 const BACKTRACKING_JOB_ID = "457";
+const COUNTED_JOB_ID = "458";
 const ESC = String.fromCharCode(0x1b);
 const TRACE = [`${ESC}[32mUNIQUE_HEAD${ESC}[0m token`, "middle", "tail only"].join("\n");
 const BACKTRACKING_TRACE = ["start", `${"a".repeat(100_000)}!`, "end"].join("\n");
@@ -112,6 +113,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 describe("When get_pipeline_job_output reads a job trace", () => {
   let mockGitLab: MockGitLabServer;
   let mockGitLabUrl: string;
+  let countedTraceRequests = 0;
 
   before(async () => {
     const mockPort = await findMockServerPort();
@@ -131,6 +133,14 @@ describe("When get_pipeline_job_output reads a job trace", () => {
       `/projects/${TEST_PROJECT_ID}/jobs/${BACKTRACKING_JOB_ID}/trace`,
       (_req, res) => {
         res.type("text/plain").send(BACKTRACKING_TRACE);
+      }
+    );
+    mockGitLab.addMockHandler(
+      "get",
+      `/projects/${TEST_PROJECT_ID}/jobs/${COUNTED_JOB_ID}/trace`,
+      (_req, res) => {
+        countedTraceRequests += 1;
+        res.type("text/plain").send(TRACE);
       }
     );
     await mockGitLab.start();
@@ -160,6 +170,64 @@ describe("When get_pipeline_job_output reads a job trace", () => {
       assert.notEqual(result.isError, true);
       assert.match(text, /tail only/);
       assert.doesNotMatch(text, /UNIQUE_HEAD/);
+    });
+  });
+
+  describe("with limit and offset and no pattern", () => {
+    it("should return the lines before the skipped end with the truncation header", async () => {
+      const result = await callTool(
+        "get_pipeline_job_output",
+        { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, limit: 1, offset: 1 },
+        toolEnv()
+      );
+      const text = readToolText(result);
+
+      assert.notEqual(result.isError, true);
+      assert.match(text, /showing 1 of 3 lines, skipped 1 from start, 1 from end/);
+      assert.match(text, /\n\nmiddle$/);
+    });
+  });
+
+  describe("with a negative or fractional limit or offset", () => {
+    it("should return a tool error", async () => {
+      for (const args of [{ limit: -1 }, { offset: -2 }, { offset: 0.5 }, { limit: 1.5 }]) {
+        const result = await callTool(
+          "get_pipeline_job_output",
+          { project_id: TEST_PROJECT_ID, job_id: COUNTED_JOB_ID, ...args },
+          toolEnv()
+        );
+
+        assert.equal(result.isError, true);
+        assert.match(readToolText(result), /limit|offset/);
+      }
+    });
+
+    it("should not request the trace", () => {
+      assert.equal(countedTraceRequests, 0);
+    });
+
+    it("should return a tool error when a pattern is set too", async () => {
+      const result = await callTool(
+        "get_pipeline_job_output",
+        { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, offset: -2, pattern: "middle" },
+        toolEnv()
+      );
+
+      assert.equal(result.isError, true);
+      assert.match(readToolText(result), /offset/);
+    });
+  });
+
+  describe("with limit 0", () => {
+    it("should return the whole short log as the default limit does", async () => {
+      const result = await callTool(
+        "get_pipeline_job_output",
+        { project_id: TEST_PROJECT_ID, job_id: TEST_JOB_ID, limit: 0 },
+        toolEnv()
+      );
+
+      assert.notEqual(result.isError, true);
+      assert.match(readToolText(result), /UNIQUE_HEAD[\s\S]*tail only/);
     });
   });
 
