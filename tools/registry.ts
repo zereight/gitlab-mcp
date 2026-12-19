@@ -498,7 +498,7 @@ export const allTools = withLazyInputSchemas([
   },
   {
     name: "create_merge_request_thread",
-    description: "Create a new thread on a merge request",
+    description: "Post a merge request thread immediately",
     inputSchema: lazyJSONSchema(CreateMergeRequestThreadSchema),
   },
   {
@@ -568,7 +568,8 @@ export const allTools = withLazyInputSchemas([
   },
   {
     name: "create_draft_note",
-    description: "Create a draft note for a merge request",
+    description:
+      "Queue one unpublished merge request comment. For a batch review, create one draft per finding, then call bulk_publish_draft_notes once.",
     inputSchema: lazyJSONSchema(CreateDraftNoteSchema),
   },
   {
@@ -589,7 +590,7 @@ export const allTools = withLazyInputSchemas([
   {
     name: "bulk_publish_draft_notes",
     description:
-      "Publish all draft notes for a merge request. Optionally sets reviewer_state and posts a summary note (GitLab 19.2+). Can set reviewer_state even with no drafts.",
+      "Publish all your drafts on this MR across sessions. Skip empty submissions. For a standalone summary, use create_merge_request_note. On GitLab 19.2+, include any summary (note) and reviewer_state. Either works without drafts. On older versions, draft the batch summary first.",
     inputSchema: lazyJSONSchema(BulkPublishDraftNotesSchema),
   },
   // --- Merge request emoji reaction tools ---
