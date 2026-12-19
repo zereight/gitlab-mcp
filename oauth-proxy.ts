@@ -230,6 +230,18 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
    */
   readonly skipLocalPkceValidation = true;
 
+  /**
+   * RFC 9207: whether this server puts `iss` on the authorization response.
+   * The SDK publishes this as `authorization_response_iss_parameter_supported`.
+   * - Callback proxy mode: handleCallback() builds the client redirect and
+   *   appends the configured issuer.
+   * - Passthrough mode: GitLab redirects to the client directly, so this
+   *   server's issuer cannot be added and the metadata must not claim it.
+   */
+  get authorizationResponseIssParameterSupported(): boolean {
+    return this._callbackProxyEnabled && this._issuer !== undefined;
+  }
+
   private readonly _gitlabBaseUrl: string;
   private readonly _gitlabAppId: string;
   private readonly _resourceName: string;
@@ -239,6 +251,9 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
   // Callback proxy mode fields
   private readonly _callbackProxyEnabled: boolean;
   private readonly _callbackUrl: string;
+  // Issuer of this MCP authorization server, exactly as published in the
+  // discovery metadata (`issuerUrl.href`). Sent as `iss` on client redirects.
+  private readonly _issuer: string | undefined;
   private readonly _pendingAuth = new BoundedLRUMap<PendingAuthTransaction>(PENDING_AUTH_MAX_SIZE);
   private readonly _storedTokens = new BoundedLRUMap<StoredTokenEntry>(PENDING_AUTH_MAX_SIZE);
   /**
@@ -285,7 +300,8 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     callbackUrl = "",
     stateless: StatelessOAuthOptions | null = null,
     allowedRedirectUris: readonly string[] = DEFAULT_ALLOWED_REDIRECT_URIS,
-    disableRefreshToken = false
+    disableRefreshToken = false,
+    issuer?: string
   ) {
     this._gitlabBaseUrl = gitlabBaseUrl;
     this._gitlabAppId = gitlabAppId;
@@ -299,6 +315,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     this._allowedGroups = allowedGroups ?? null;
     this._callbackProxyEnabled = callbackProxyEnabled;
     this._callbackUrl = callbackUrl;
+    this._issuer = issuer;
     this._stateless = stateless;
     this._disableRefreshToken = disableRefreshToken;
 
@@ -1118,6 +1135,11 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       if (pending.clientState) {
         clientCallback.searchParams.set("state", pending.clientState);
       }
+      // RFC 9207: this redirect does not pass through the SDK authorize
+      // handler, which adds `iss` to its own redirects, so add it here.
+      if (this._issuer !== undefined) {
+        clientCallback.searchParams.set("iss", this._issuer);
+      }
 
       logger.info(
         `callback: exchanged code with GitLab, redirecting to client callback`
@@ -1185,6 +1207,10 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
  * @param disableRefreshToken  When true, issued tokens omit refresh_token and the
  *                        refresh_token grant fails with invalid_grant, so clients
  *                        re-authorize in the browser after access-token expiry.
+ * @param issuer         Issuer of this MCP authorization server, exactly as the
+ *                        discovery metadata publishes it (`issuerUrl.href` of the
+ *                        URL given to mcpAuthRouter). Callback proxy mode sends it
+ *                        as `iss` on the redirect to the client (RFC 9207).
  */
 export function createGitLabOAuthProvider(
   gitlabBaseUrl: string,
@@ -1197,7 +1223,8 @@ export function createGitLabOAuthProvider(
   callbackUrl = "",
   stateless: StatelessOAuthOptions | null = null,
   allowedRedirectUris: readonly string[] = DEFAULT_ALLOWED_REDIRECT_URIS,
-  disableRefreshToken = false
+  disableRefreshToken = false,
+  issuer?: string
 ): GitLabOAuthServerProvider {
   return new GitLabOAuthServerProvider(
     gitlabBaseUrl,
@@ -1210,6 +1237,7 @@ export function createGitLabOAuthProvider(
     callbackUrl,
     stateless,
     allowedRedirectUris,
-    disableRefreshToken
+    disableRefreshToken,
+    issuer
   );
 }
