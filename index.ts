@@ -255,6 +255,10 @@ import {
 } from "./utils/gitlab-commit-actions.js";
 import { redactSensitiveGitLabFields } from "./utils/redact-sensitive.js";
 import {
+  applyCreateMergeRequestDraftTitle,
+  applyUpdateMergeRequestDraftTitle,
+} from "./utils/merge-request-draft.js";
+import {
   formatJobLogSearch,
   JobLogSearchError,
   readJobLogTail,
@@ -398,6 +402,11 @@ import {
 import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.js";
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
+import { configureEnvironmentTools, handleEnvironmentToolCall } from "./tools/environments.js";
+import {
+  configurePipelineTriggerTools,
+  handlePipelineTriggerToolCall,
+} from "./tools/pipeline-triggers.js";
 import {
   configureVulnerabilityTools,
   handleVulnerabilityToolCall,
@@ -490,16 +499,6 @@ import {
   UpdateDeploymentSchema,
   DeploymentApprovalSchema,
   ListDeploymentMergeRequestsSchema,
-  GetEnvironmentSchema,
-  UpdateEnvironmentSchema,
-  StopEnvironmentSchema,
-  StopStaleEnvironmentsSchema,
-  DeleteReviewAppEnvironmentsSchema,
-  PipelineTriggerIdSchema,
-  ListPipelineTriggersSchema,
-  CreatePipelineTriggerSchema,
-  UpdatePipelineTriggerSchema,
-  TriggerPipelineSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -563,13 +562,9 @@ import {
   type GitLabPipeline,
   type GitLabPipelineJob,
   type GitLabDeployment,
-  type GitLabEnvironment,
   GitLabPipelineJobSchema,
   GitLabDeploymentSchema,
-  GitLabEnvironmentSchema,
   GitLabPipelineSchema,
-  type GitLabPipelineTriggerJob,
-  GitLabPipelineTriggerJobSchema,
   type GitLabProject,
   type GitLabProjectMember,
   GitLabProjectMemberSchema,
@@ -618,12 +613,8 @@ import {
   ListPipelinesSchema,
   type ListDeploymentsOptions,
   ListDeploymentsSchema,
-  type ListEnvironmentsOptions,
-  ListEnvironmentsSchema,
   ListProjectRunnersSchema,
   GetRunnerSchema,
-  type ListPipelineTriggerJobsOptions,
-  ListPipelineTriggerJobsSchema,
   type ListProjectMembersOptions,
   ListProjectMembersSchema,
   type ListGroupMembersOptions,
@@ -1920,6 +1911,18 @@ configureCiTools({
   rejectIfStrictProjectScope,
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
   logger,
+});
+configureEnvironmentTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
+configurePipelineTriggerTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
 });
 configureDependencyProxyTools({
   getFetch: () => fetch,
@@ -4771,7 +4774,7 @@ async function createMergeRequest(
     ...getFetchConfig(),
     method: "POST",
     body: JSON.stringify({
-      title: options.title,
+      title: applyCreateMergeRequestDraftTitle(options.title, options.draft),
       description: options.description,
       source_branch: options.source_branch,
       target_branch: options.target_branch,
@@ -4780,7 +4783,6 @@ async function createMergeRequest(
       reviewer_ids: options.reviewer_ids,
       labels: options.labels?.join(","),
       allow_collaboration: options.allow_collaboration,
-      draft: options.draft,
       remove_source_branch: options.remove_source_branch,
       squash: options.squash,
     }),
@@ -6166,9 +6168,19 @@ async function updateMergeRequest(
     throw new ToolInputError(MERGE_REQUEST_IDENTIFIER_REQUIRED);
   }
 
+  let existingMergeRequest: GitLabMergeRequest | undefined;
   if (branchName && !mergeRequestIid) {
-    const mergeRequest = await getMergeRequest(projectId, undefined, branchName);
-    mergeRequestIid = mergeRequest.iid;
+    existingMergeRequest = await getMergeRequest(projectId, undefined, branchName);
+    mergeRequestIid = existingMergeRequest.iid;
+  }
+
+  const { draft, ...requestOptions } = options;
+  if (draft !== undefined) {
+    if (requestOptions.title === undefined) {
+      existingMergeRequest ??= await getMergeRequest(projectId, mergeRequestIid);
+      requestOptions.title = existingMergeRequest.title;
+    }
+    requestOptions.title = applyUpdateMergeRequestDraftTitle(requestOptions.title, draft);
   }
 
   const url = new URL(
@@ -6178,7 +6190,7 @@ async function updateMergeRequest(
   const response = await fetch(url.toString(), {
     ...getFetchConfig(),
     method: "PUT",
-    body: JSON.stringify(options),
+    body: JSON.stringify(requestOptions),
   });
 
   await handleGitLabError(response);
@@ -7361,62 +7373,6 @@ async function deploymentRequest(
   return response.status === 204 ? { success: true } : response.json();
 }
 
-/**
- * List environments in a GitLab project
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {ListEnvironmentsOptions} options - Options for filtering environments
- * @returns {Promise<GitLabEnvironment[]>} List of environments
- */
-async function listEnvironments(
-  projectId: string,
-  options: Omit<ListEnvironmentsOptions, "project_id"> = {}
-): Promise<GitLabEnvironment[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabEnvironmentSchema).parse(data);
-}
-
-/**
- * Get details of a specific environment
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number | string} environmentId - The ID of the environment
- * @returns {Promise<GitLabEnvironment>} Environment details
- */
-async function getEnvironment(
-  projectId: string,
-  environmentId: number | string
-): Promise<GitLabEnvironment> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments/${encodeGitLabPathSegment(environmentId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Environment not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabEnvironmentSchema.parse(data);
-}
-
 async function listProjectRunners(
   projectId: string,
   options: Omit<z.infer<typeof ListProjectRunnersSchema>, "project_id">
@@ -7586,68 +7542,6 @@ async function getRunner(runnerId: string, projectId?: string): Promise<unknown>
   return restrictRunnerDetailsToAllowlist(details, allowedProjectIds);
 }
 
-async function environmentRequest(
-  projectId: string,
-  path: string,
-  method: string,
-  body?: unknown,
-  query?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/environments${path}`
-  );
-  for (const [key, value] of Object.entries(query ?? {}))
-    if (value !== undefined) url.searchParams.set(key, String(value));
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
-}
-
-async function pipelineTriggerRequest(
-  projectId: string,
-  path = "",
-  method = "GET",
-  body?: unknown
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const response = await fetch(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/triggers${path}`,
-    { ...getFetchConfig(), method, body: body === undefined ? undefined : JSON.stringify(body) }
-  );
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
-}
-
-async function triggerPipeline(
-  projectId: string,
-  token: string,
-  ref: string,
-  variables?: Record<string, string>,
-  inputs?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/trigger/pipeline`
-  );
-  url.searchParams.set("token", token);
-  url.searchParams.set("ref", ref);
-  const body: Record<string, unknown> = {};
-  if (variables) body.variables = variables;
-  if (inputs) body.inputs = inputs;
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: Object.keys(body).length ? JSON.stringify(body) : undefined,
-  });
-  await handleGitLabError(response);
-  return response.json();
-}
-
 /**
  * List all jobs in a specific pipeline
  *
@@ -7680,40 +7574,6 @@ async function listPipelineJobs(
   await handleGitLabError(response);
   const data = await response.json();
   return z.array(GitLabPipelineJobSchema).parse(data);
-}
-
-/**
- * List all trigger jobs (bridges) in a specific pipeline
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} pipelineId - The ID of the pipeline
- * @param {Object} options - Options for filtering trigger jobs
- * @returns {Promise<GitLabPipelineTriggerJob[]>} List of pipeline trigger jobs
- */
-async function listPipelineTriggerJobs(
-  projectId: string,
-  pipelineId: number | string,
-  options: Omit<ListPipelineTriggerJobsOptions, "project_id" | "pipeline_id"> = {}
-): Promise<GitLabPipelineTriggerJob[]> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipelines/${encodeGitLabPathSegment(pipelineId)}/bridges`
-  );
-
-  // Add all query parameters
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Pipeline not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabPipelineTriggerJobSchema).parse(data);
 }
 
 async function getPipelineJob(
@@ -11070,23 +10930,6 @@ async function handleToolCall(params: any, context: ToolCallContext) {
           ],
         };
       }
-      case "list_environments": {
-        const args = ListEnvironmentsSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const environments = await listEnvironments(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(environments) }],
-        };
-      }
-
-      case "get_environment": {
-        const { project_id, environment_id } = GetEnvironmentSchema.parse(params.arguments);
-        const environment = await getEnvironment(project_id, environment_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(environment) }],
-        };
-      }
-
       case "list_project_runners": {
         const { project_id, ...options } = ListProjectRunnersSchema.parse(params.arguments);
         const runners = await listProjectRunners(project_id, options);
@@ -11103,184 +10946,22 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "update_environment": {
-        const { project_id, environment_id, ...body } = UpdateEnvironmentSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}`,
-                  "PUT",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_environment": {
-        const { project_id, environment_id } = GetEnvironmentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "stop_environment": {
-        const { project_id, environment_id, force } = StopEnvironmentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(environment_id)}/stop`,
-                  "POST",
-                  undefined,
-                  { force }
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "stop_stale_environments": {
-        const { project_id, before } = StopStaleEnvironmentsSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(project_id, "/stop_stale", "POST", undefined, { before })
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_review_app_environments": {
-        const { project_id, ...query } = DeleteReviewAppEnvironmentsSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await environmentRequest(project_id, "/review_apps", "DELETE", undefined, query)
-              ),
-            },
-          ],
-        };
-      }
-      case "list_pipeline_triggers": {
-        const { project_id } = ListPipelineTriggersSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(await pipelineTriggerRequest(project_id))
-              ),
-            },
-          ],
-        };
-      }
-      case "get_pipeline_trigger": {
-        const { project_id, trigger_id } = PipelineTriggerIdSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(
-                  await pipelineTriggerRequest(
-                    project_id,
-                    `/${encodeGitLabPathSegment(trigger_id)}`
-                  )
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "create_pipeline_trigger": {
-        const { project_id, ...body } = CreatePipelineTriggerSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(await pipelineTriggerRequest(project_id, "", "POST", body)),
-            },
-          ],
-        };
-      }
-      case "update_pipeline_trigger": {
-        const { project_id, trigger_id, ...body } = UpdatePipelineTriggerSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                redactSensitiveGitLabFields(
-                  await pipelineTriggerRequest(
-                    project_id,
-                    `/${encodeGitLabPathSegment(trigger_id)}`,
-                    "PUT",
-                    body
-                  )
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_pipeline_trigger": {
-        const { project_id, trigger_id } = PipelineTriggerIdSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await pipelineTriggerRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(trigger_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "trigger_pipeline": {
-        const { project_id, token, ref, variables, inputs } = TriggerPipelineSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await triggerPipeline(project_id, token, ref, variables, inputs)
-              ),
-            },
-          ],
-        };
-      }
+      case "list_environments":
+      case "get_environment":
+      case "update_environment":
+      case "delete_environment":
+      case "stop_environment":
+      case "stop_stale_environments":
+      case "delete_review_app_environments":
+        return await handleEnvironmentToolCall(params);
+      case "list_pipeline_triggers":
+      case "get_pipeline_trigger":
+      case "create_pipeline_trigger":
+      case "update_pipeline_trigger":
+      case "delete_pipeline_trigger":
+      case "trigger_pipeline":
+      case "list_pipeline_trigger_jobs":
+        return await handlePipelineTriggerToolCall(params);
 
       case "list_pipeline_jobs": {
         const { project_id, pipeline_id, ...options } = ListPipelineJobsSchema.parse(
@@ -11292,21 +10973,6 @@ async function handleToolCall(params: any, context: ToolCallContext) {
             {
               type: "text",
               text: JSON.stringify(jobs),
-            },
-          ],
-        };
-      }
-
-      case "list_pipeline_trigger_jobs": {
-        const { project_id, pipeline_id, ...options } = ListPipelineTriggerJobsSchema.parse(
-          params.arguments
-        );
-        const triggerJobs = await listPipelineTriggerJobs(project_id, pipeline_id, options);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(triggerJobs),
             },
           ],
         };
