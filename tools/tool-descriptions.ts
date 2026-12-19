@@ -58,7 +58,7 @@ const TOOL_GUIDANCE: Readonly<Record<string, string>> = {
   add_spent_time:
     "A negative `duration` such as `-30m` subtracts; GitLab rejects a total below zero. Use `set_time_estimate` for the estimate. Returns the time stats: `time_estimate` and `total_time_spent` in seconds, plus GitLab's human-readable values.",
   create_merge_request_thread:
-    "Start a review thread. Use `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.",
+    "Use `create_draft_note` for a batch review, `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.",
   resolve_merge_request_thread:
     "Mark an existing review thread resolved. Use `update_merge_request_discussion_note` to change note text.",
   mr_discussions: "List complete discussion threads. Use `get_merge_request_notes` for flat notes.",
