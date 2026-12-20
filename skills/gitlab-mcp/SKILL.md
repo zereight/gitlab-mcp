@@ -53,8 +53,11 @@ in their full category (`get_branch` and `list_branches` additionally appear in 
 
 1. `list_merge_request_changed_files` - get file paths only (no diffs)
 2. `get_merge_request_file_diff` - get diffs for 3-5 files per call (batch)
-3. `create_merge_request_thread` or `create_draft_note` - leave review comments
-4. `bulk_publish_draft_notes` - publish all drafts at once
+3. Post immediately with `create_merge_request_thread`, or use `create_draft_note` per finding for a batch.
+   For a standalone summary, use `create_merge_request_note` to leave drafts unpublished.
+   Call `bulk_publish_draft_notes` once per batch. It publishes all your drafts on this MR across sessions. Skip empty submissions.
+   On GitLab 19.2+, include any summary (`note`) and `reviewer_state` in that call. Either works without drafts.
+   On older versions, add any batch summary as a draft before publishing.
 
 ### MR Lifecycle (see reference/merge-requests.md)
 

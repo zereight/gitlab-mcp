@@ -739,6 +739,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   if (GITLAB_MCP_OAUTH) {
     const gitlabBaseUrl = GITLAB_API_URL.replace(/\/api\/v4\/?$/, "").replace(/\/$/, "");
     const issuerUrl = new URL(MCP_SERVER_URL!);
+    // The one issuer string: the SDK metadata publishes issuerUrl.href, and so
+    // do the path-aware metadata and the `iss` of authorization responses below.
+    const issuer = issuerUrl.href;
     const callbackUrl = GITLAB_OAUTH_CALLBACK_PROXY
       ? `${issuerUrl.origin}${issuerUrl.pathname.replace(/\/$/, "")}/callback`
       : undefined;
@@ -762,7 +765,8 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       callbackUrl,
       statelessOptions,
       parseAllowedRedirectUris(GITLAB_OAUTH_ALLOWED_REDIRECT_URIS_RAW),
-      OAUTH_DISABLE_REFRESH_TOKEN
+      OAUTH_DISABLE_REFRESH_TOKEN,
+      issuer
     );
     const scopesSupported = GITLAB_OAUTH_SCOPES ?? ["api", "read_api", "read_user"];
     const grantTypesSupported = OAUTH_DISABLE_REFRESH_TOKEN
@@ -775,7 +779,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     if (issuerPath) {
       const routedBaseUrl = `${issuerUrl.origin}${issuerPath}`;
       const authorizationServerMetadata = {
-        issuer: issuerUrl.href,
+        issuer,
         authorization_endpoint: `${routedBaseUrl}/authorize`,
         token_endpoint: `${routedBaseUrl}/token`,
         registration_endpoint: `${routedBaseUrl}/register`,
@@ -786,10 +790,12 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
         grant_types_supported: grantTypesSupported,
         scopes_supported: scopesSupported,
         revocation_endpoint_auth_methods_supported: ["client_secret_post"],
+        authorization_response_iss_parameter_supported:
+          oauthProvider.authorizationResponseIssParameterSupported,
       };
       const protectedResourceMetadata = {
-        resource: issuerUrl.href,
-        authorization_servers: [issuerUrl.href],
+        resource: issuer,
+        authorization_servers: [issuer],
         scopes_supported: scopesSupported,
         resource_name: "GitLab MCP Server",
       };
@@ -826,7 +832,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       app.get("/.well-known/oauth-protected-resource/mcp", (_req: Request, res: Response) => {
         res.json({
           resource: mcpResourceUrl,
-          authorization_servers: [issuerUrl.href],
+          authorization_servers: [issuer],
           scopes_supported: scopesSupported,
           resource_name: "GitLab MCP Server",
         });

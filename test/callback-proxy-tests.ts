@@ -300,6 +300,97 @@ describe("Callback Proxy Mode", () => {
     assert.strictEqual(tokenResult.body.refresh_token, MOCK_REFRESH_TOKEN);
   });
 
+  // ---- RFC 9207 issuer (#1226) -------------------------------------------
+
+  /** Fetch this server's authorization server metadata, as an MCP client does. */
+  async function discover(): Promise<{
+    issuer: string;
+    authorization_response_iss_parameter_supported?: boolean;
+  }> {
+    const res = await fetch(`${mcpBaseUrl}/.well-known/oauth-authorization-server`);
+    assert.strictEqual(res.status, 200);
+    return (await res.json()) as {
+      issuer: string;
+      authorization_response_iss_parameter_supported?: boolean;
+    };
+  }
+
+  test("client redirect carries iss equal to the discovery issuer (RFC 9207)", async () => {
+    const metadata = await discover();
+    // MCP_SERVER_URL has no trailing slash; the published issuer does.
+    assert.strictEqual(metadata.issuer, `${mcpBaseUrl}/`);
+    assert.strictEqual(metadata.authorization_response_iss_parameter_supported, true);
+
+    const clientPKCE = generatePKCE();
+    const clientId = await registerClient(mcpBaseUrl, clientRedirectUri);
+    const gitlabUrl = await authorize(
+      mcpBaseUrl, clientId, clientRedirectUri, clientPKCE.challenge, "state-iss"
+    );
+    // The upstream request is unchanged: GitLab is not sent an iss.
+    assert.strictEqual(gitlabUrl.searchParams.has("iss"), false);
+
+    const cb = await simulateGitLabCallback(
+      mcpBaseUrl, "code-iss", gitlabUrl.searchParams.get("state")!
+    );
+    assert.strictEqual(cb.status, 302);
+    const clientCallbackUrl = new URL(cb.location!);
+
+    // What an RFC 9207 client checks: iss is present, once, and is the exact
+    // issuer string from discovery (this server, not GitLab).
+    assert.deepStrictEqual(clientCallbackUrl.searchParams.getAll("iss"), [metadata.issuer]);
+    assert.notStrictEqual(clientCallbackUrl.searchParams.get("iss"), mockGitLabUrl);
+    assert.strictEqual(clientCallbackUrl.searchParams.get("state"), "state-iss");
+
+    // The flow still completes with the proxy code from that redirect.
+    const tokenResult = await exchangeToken(
+      mcpBaseUrl,
+      clientId,
+      clientCallbackUrl.searchParams.get("code")!,
+      clientPKCE.verifier,
+      clientRedirectUri
+    );
+    assert.strictEqual(tokenResult.status, 200);
+    assert.strictEqual(tokenResult.body.access_token, MOCK_ACCESS_TOKEN);
+  });
+
+  test("denied consent redirects to the client with error and iss", async () => {
+    const metadata = await discover();
+    const clientId = await registerClient(mcpBaseUrl, clientRedirectUri);
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: clientRedirectUri,
+      code_challenge: generatePKCE().challenge,
+      code_challenge_method: "S256",
+      state: "state-deny",
+      scope: "api",
+    });
+    const page = await fetch(`${mcpBaseUrl}/authorize?${params}`, { redirect: "manual" });
+    assert.strictEqual(page.status, 200);
+    const csrf = /name="consent_csrf" value="([^"]+)"/.exec(await page.text())?.[1];
+    assert.ok(csrf, "consent form is missing its CSRF token");
+    params.set("consent_csrf", csrf);
+    params.set("consent_action", "deny");
+    const res = await fetch(`${mcpBaseUrl}/authorize`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: page.headers
+          .getSetCookie()
+          .map(cookie => cookie.split(";")[0])
+          .join("; "),
+      },
+      body: params.toString(),
+    });
+    assert.strictEqual(res.status, 302);
+    const errorUrl = new URL(res.headers.get("location")!);
+    assert.ok(errorUrl.href.startsWith(clientRedirectUri));
+    assert.strictEqual(errorUrl.searchParams.get("error"), "access_denied");
+    assert.strictEqual(errorUrl.searchParams.get("state"), "state-deny");
+    assert.deepStrictEqual(errorUrl.searchParams.getAll("iss"), [metadata.issuer]);
+  });
+
   // ---- One-time use proxy code -------------------------------------------
 
   test("proxy code cannot be reused", async () => {
