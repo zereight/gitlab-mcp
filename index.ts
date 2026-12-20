@@ -398,6 +398,11 @@ import {
 import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.js";
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
+import {
+  configureDeploymentTools,
+  handleDeploymentToolCall,
+  listDeployments,
+} from "./tools/deployments.js";
 import { configureEnvironmentTools, handleEnvironmentToolCall } from "./tools/environments.js";
 import { configureIssueLinkTools, handleIssueLinkToolCall } from "./tools/issue-links.js";
 import {
@@ -488,11 +493,6 @@ import {
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
   GetMergeRequestSchema,
-  GetDeploymentSchema,
-  CreateDeploymentSchema,
-  UpdateDeploymentSchema,
-  DeploymentApprovalSchema,
-  ListDeploymentMergeRequestsSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -551,9 +551,7 @@ import {
   GitLabMergeRequestSchema,
   type GitLabPipeline,
   type GitLabPipelineJob,
-  type GitLabDeployment,
   GitLabPipelineJobSchema,
-  GitLabDeploymentSchema,
   GitLabPipelineSchema,
   type GitLabPipelineSchedule,
   type GitLabPipelineScheduleVariable,
@@ -618,8 +616,6 @@ import {
   ListPipelineJobsSchema,
   type ListPipelinesOptions,
   ListPipelinesSchema,
-  type ListDeploymentsOptions,
-  ListDeploymentsSchema,
   ListProjectRunnersSchema,
   GetRunnerSchema,
   type ListProjectMembersOptions,
@@ -1913,6 +1909,12 @@ configureCiTools({
   rejectIfStrictProjectScope,
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
   logger,
+});
+configureDeploymentTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
 });
 configureEnvironmentTools({
   getFetch: () => fetch,
@@ -7175,85 +7177,6 @@ async function updatePipelineMetadata(
   return response.json();
 }
 
-/**
- * List deployments in a GitLab project
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {ListDeploymentsOptions} options - Options for filtering deployments
- * @returns {Promise<GitLabDeployment[]>} List of deployments
- */
-async function listDeployments(
-  projectId: string,
-  options: Omit<ListDeploymentsOptions, "project_id"> = {}
-): Promise<GitLabDeployment[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabDeploymentSchema).parse(data);
-}
-
-/**
- * Get details of a specific deployment
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number | string} deploymentId - The ID of the deployment
- * @returns {Promise<GitLabDeployment>} Deployment details
- */
-async function getDeployment(
-  projectId: string,
-  deploymentId: number | string
-): Promise<GitLabDeployment> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments/${encodeGitLabPathSegment(deploymentId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Deployment not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabDeploymentSchema.parse(data);
-}
-
-async function deploymentRequest(
-  projectId: string,
-  path = "",
-  method = "GET",
-  body?: unknown,
-  query?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments${path}`
-  );
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined) url.searchParams.set(key, String(value));
-  }
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
-}
-
 async function listProjectRunners(
   projectId: string,
   options: Omit<z.infer<typeof ListProjectRunnersSchema>, "project_id">
@@ -11000,112 +10923,15 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_deployments": {
-        const args = ListDeploymentsSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const deployments = await listDeployments(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(deployments) }],
-        };
-      }
+      case "list_deployments":
+      case "get_deployment":
+      case "create_deployment":
+      case "update_deployment":
+      case "delete_deployment":
+      case "list_deployment_merge_requests":
+      case "approve_deployment":
+        return await handleDeploymentToolCall(params);
 
-      case "get_deployment": {
-        const { project_id, deployment_id } = GetDeploymentSchema.parse(params.arguments);
-        const deployment = await getDeployment(project_id, deployment_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(deployment) }],
-        };
-      }
-
-      case "create_deployment": {
-        const { project_id, ...body } = CreateDeploymentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(await deploymentRequest(project_id, "", "POST", body)),
-            },
-          ],
-        };
-      }
-      case "update_deployment": {
-        const { project_id, deployment_id, ...body } = UpdateDeploymentSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}`,
-                  "PUT",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_deployment": {
-        const { project_id, deployment_id } = GetDeploymentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "list_deployment_merge_requests": {
-        const { project_id, deployment_id, ...query } = ListDeploymentMergeRequestsSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}/merge_requests`,
-                  "GET",
-                  undefined,
-                  query
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "approve_deployment": {
-        const { project_id, deployment_id, ...body } = DeploymentApprovalSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}/approval`,
-                  "POST",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
       case "list_project_runners": {
         const { project_id, ...options } = ListProjectRunnersSchema.parse(params.arguments);
         const runners = await listProjectRunners(project_id, options);
