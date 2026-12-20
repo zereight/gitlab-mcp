@@ -50,7 +50,11 @@ const GUIDES: Record<HelpTopic, string> = {
     "Code review (2-step diffs):",
     "1. list_merge_request_changed_files — paths only, no diff text.",
     "2. get_merge_request_file_diff — 3-5 files per call.",
-    "3. create_merge_request_thread or create_draft_note, then bulk_publish_draft_notes.",
+    "3. Post immediately with create_merge_request_thread, or use create_draft_note per finding for a batch.",
+    "   For a standalone summary, use create_merge_request_note to leave drafts unpublished.",
+    "   Call bulk_publish_draft_notes once per batch. It publishes all your drafts on this MR across sessions. Skip empty submissions.",
+    "   On GitLab 19.2+, include any summary (note) and reviewer_state in that call. Either works without drafts.",
+    "   On older versions, add any batch summary as a draft before publishing.",
     "Do not dump get_merge_request_diffs for a whole MR. Prefer jmespath on large results.",
   ].join("\n"),
   "merge-requests": [

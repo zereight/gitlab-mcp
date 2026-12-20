@@ -263,7 +263,7 @@ Create a new merge request. Open a merge request from an existing source branch 
 
 *✏️ Writes*
 
-Create a new thread on a merge request. Start a review thread. Use `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.
+Post a merge request thread immediately. Use `create_draft_note` for a batch review, `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.
 
 **Parameters**
 

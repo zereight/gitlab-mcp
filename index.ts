@@ -399,6 +399,7 @@ import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.j
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
 import { configureEnvironmentTools, handleEnvironmentToolCall } from "./tools/environments.js";
+import { configureIssueLinkTools, handleIssueLinkToolCall } from "./tools/issue-links.js";
 import {
   configurePipelineTriggerTools,
   handlePipelineTriggerToolCall,
@@ -433,7 +434,6 @@ import {
   CreateBranchOptionsSchema,
   CreateBranchSchema,
   CreateDraftNoteSchema,
-  CreateIssueLinkSchema,
   CreateIssueNoteSchema,
   CreateIssueOptionsSchema,
   CreateIssueSchema,
@@ -466,7 +466,6 @@ import {
   UnprotectBranchSchema,
   UpdateDefaultBranchSchema,
   DeleteDraftNoteSchema,
-  DeleteIssueLinkSchema,
   DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteIssueEmojiReactionSchema,
@@ -486,7 +485,6 @@ import {
   type GitLabBlameEntry,
   GetDraftNoteSchema,
   GetFileContentsSchema,
-  GetIssueLinkSchema,
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
   GetMergeRequestSchema,
@@ -541,11 +539,7 @@ import {
   GitLabProtectedBranchSchema,
   GitLabGroupSchema,
   type GitLabIssue,
-  type GitLabIssueLink,
-  GitLabIssueLinkSchema,
   GitLabIssueSchema,
-  type GitLabIssueWithLinkDetails,
-  GitLabIssueWithLinkDetailsSchema,
   GitLabResourceLabelEventSchema,
   GitLabResourceStateEventSchema,
   GitLabMarkdownUpload,
@@ -603,7 +597,6 @@ import {
   ListDraftNotesSchema,
   ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
-  ListIssueLinksSchema,
   ListIssueLabelEventsSchema,
   ListIssueStateEventsSchema,
   ListIssuesSchema,
@@ -1926,6 +1919,11 @@ configureEnvironmentTools({
   handleGitLabError,
   getEffectiveProjectId,
   createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
+configureIssueLinkTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
 });
 configurePipelineTriggerTools({
   getFetch: () => fetch,
@@ -4540,32 +4538,6 @@ async function updateWorkItem(
   };
 }
 
-/**
- * List all issue links for a specific issue
- * 이슈 관계 목록 조회
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} issueIid - The internal ID of the project issue
- * @returns {Promise<GitLabIssueWithLinkDetails[]>} List of issues with link details
- */
-async function listIssueLinks(
-  projectId: string,
-  issueIid: number | string
-): Promise<GitLabIssueWithLinkDetails[]> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/issues/${encodeGitLabPathSegment(issueIid)}/links`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabIssueWithLinkDetailsSchema).parse(data);
-}
-
 /** Reduce an event's author to `{ username }`; null for ghost or system events. */
 function toLeanEventUser(user: { username: string } | null | undefined) {
   return user ? { username: user.username } : null;
@@ -4656,106 +4628,6 @@ async function listIssueStateEvents(
     options
   );
   return z.array(GitLabResourceStateEventSchema).parse(data).map(toLeanStateEvent);
-}
-
-/**
- * Get a specific issue link
- * 특정 이슈 관계 조회
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} issueIid - The internal ID of the project issue
- * @param {number} issueLinkId - The ID of the issue link
- * @returns {Promise<GitLabIssueLink>} The issue link
- */
-async function getIssueLink(
-  projectId: string,
-  issueIid: number | string,
-  issueLinkId: number | string
-): Promise<GitLabIssueLink> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/issues/${encodeGitLabPathSegment(issueIid)}/links/${encodeGitLabPathSegment(issueLinkId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabIssueLinkSchema.parse(data);
-}
-
-/**
- * Create an issue link between two issues
- * 이슈 관계 생성
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} issueIid - The internal ID of the project issue
- * @param {string} targetProjectId - The ID or URL-encoded path of the target project
- * @param {number} targetIssueIid - The internal ID of the target project issue
- * @param {string} linkType - The type of the relation (relates_to, blocks, is_blocked_by)
- * @returns {Promise<GitLabIssueLink>} The created issue link
- */
-async function createIssueLink(
-  projectId: string,
-  issueIid: number | string,
-  targetProjectId: string,
-  targetIssueIid: number | string,
-  linkType: "relates_to" | "blocks" | "is_blocked_by" = "relates_to"
-): Promise<GitLabIssueLink> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  targetProjectId = decodeURIComponent(targetProjectId); // Decode target project ID as well
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/issues/${encodeGitLabPathSegment(issueIid)}/links`
-  );
-  // The target project is subject to the same allowlist as the source project.
-  const effectiveTargetProjectId = getEffectiveProjectId(targetProjectId);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify({
-      target_project_id: effectiveTargetProjectId,
-      target_issue_iid: targetIssueIid,
-      link_type: linkType,
-    }),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabIssueLinkSchema.parse(data);
-}
-
-/**
- * Delete an issue link
- * 이슈 관계 삭제
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number} issueIid - The internal ID of the project issue
- * @param {number} issueLinkId - The ID of the issue link
- * @returns {Promise<void>}
- */
-async function deleteIssueLink(
-  projectId: string,
-  issueIid: number | string,
-  issueLinkId: number | string
-): Promise<void> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/issues/${encodeGitLabPathSegment(issueIid)}/links/${encodeGitLabPathSegment(issueLinkId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "DELETE",
-  });
-
-  await handleGitLabError(response);
 }
 
 /**
@@ -10778,13 +10650,11 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_issue_links": {
-        const args = ListIssueLinksSchema.parse(params.arguments);
-        const links = await listIssueLinks(args.project_id, args.issue_iid);
-        return {
-          content: [{ type: "text", text: JSON.stringify(links) }],
-        };
-      }
+      case "list_issue_links":
+      case "get_issue_link":
+      case "create_issue_link":
+      case "delete_issue_link":
+        return await handleIssueLinkToolCall(params);
 
       case "list_issue_label_events": {
         const { project_id, issue_iid, ...options } = ListIssueLabelEventsSchema.parse(
@@ -10813,44 +10683,6 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         const discussions = await listIssueDiscussions(project_id, issue_iid, options);
         return {
           content: [{ type: "text", text: JSON.stringify(discussions) }],
-        };
-      }
-
-      case "get_issue_link": {
-        const args = GetIssueLinkSchema.parse(params.arguments);
-        const link = await getIssueLink(args.project_id, args.issue_iid, args.issue_link_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(link) }],
-        };
-      }
-
-      case "create_issue_link": {
-        const args = CreateIssueLinkSchema.parse(params.arguments);
-        const link = await createIssueLink(
-          args.project_id,
-          args.issue_iid,
-          args.target_project_id,
-          args.target_issue_iid,
-          args.link_type
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(link) }],
-        };
-      }
-
-      case "delete_issue_link": {
-        const args = DeleteIssueLinkSchema.parse(params.arguments);
-        await deleteIssueLink(args.project_id, args.issue_iid, args.issue_link_id);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                status: "success",
-                message: "Issue link deleted successfully",
-              }),
-            },
-          ],
         };
       }
 
