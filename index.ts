@@ -8194,6 +8194,10 @@ async function myIssues(options: MyIssuesOptions = {}): Promise<GitLabIssue[]> {
 
   // Use listIssues with assignee_username filter
   const listIssuesOptions: Omit<z.infer<typeof ListIssuesSchema>, "project_id"> = {
+    // Without an explicit scope, the global /issues endpoint defaults to
+    // created_by_me, which silently drops issues assigned to the user but
+    // created by someone else.
+    scope: "assigned_to_me",
     state: options.state || "opened", // Default to "opened" if not specified
     labels: options.labels,
     milestone: options.milestone,
