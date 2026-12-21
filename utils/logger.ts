@@ -37,6 +37,9 @@ const STDERR_FD = 2;
 const ASYNC_LOG_MIN_LENGTH = 1024 * 1024;
 const ASYNC_LOG_MAX_WRITE = ASYNC_LOG_MIN_LENGTH + 1;
 const ASYNC_LOG_FLUSH_INTERVAL_MS = 100;
+// sonic-boom sleeps 100 ms before each EAGAIN retry, so a stderr reader that has
+// stopped reading holds process exit for about a second, not until it reads again.
+const EXIT_FLUSH_MAX_RETRIES = 10;
 
 interface PrettyFactoryOptions {
   readonly colorize: boolean;
@@ -146,7 +149,18 @@ function createAsyncStderr(): FlushableDestination {
       readerGone = true;
     }
   };
-  flushOnExit(flushSync);
+  // sonic-boom retries EAGAIN without limit by default. The cap is set only for
+  // the flush on exit: on the stream it would also reach async writes, and the
+  // error listener above rethrows anything but EPIPE.
+  const retries = sonic as typeof sonic & { maxWriteRetries: number };
+  flushOnExit(() => {
+    retries.maxWriteRetries = EXIT_FLUSH_MAX_RETRIES;
+    try {
+      flushSync();
+    } finally {
+      retries.maxWriteRetries = 0;
+    }
+  });
   return {
     write(line: string): void {
       if (!readerGone) {
