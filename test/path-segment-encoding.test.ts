@@ -25,6 +25,7 @@ const pathBuildingSources = [
   readSource("../tools/environments.ts"),
   readSource("../tools/issue-links.ts"),
   readSource("../tools/pipeline-triggers.ts"),
+  readSource("../tools/runners.ts"),
   readSource("../tools/namespaces.ts"),
   readSource("../tools/iterations.ts"),
 ];
@@ -87,6 +88,7 @@ const serverSources = [
   ["tools/environments.ts", "../tools/environments.ts"],
   ["tools/issue-links.ts", "../tools/issue-links.ts"],
   ["tools/pipeline-triggers.ts", "../tools/pipeline-triggers.ts"],
+  ["tools/runners.ts", "../tools/runners.ts"],
   ["tools/namespaces.ts", "../tools/namespaces.ts"],
   ["tools/iterations.ts", "../tools/iterations.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
