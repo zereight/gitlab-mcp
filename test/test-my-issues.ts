@@ -7,13 +7,21 @@ const MOCK_TOKEN = "glpat-mock-token-12345";
 
 async function callMyIssues(env: NodeJS.ProcessEnv) {
   return new Promise<unknown[]>((resolve, reject) => {
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...env,
+      GITLAB_PERMISSION_MODE: "readonly",
+    };
+    // Keep the tool on the global /issues endpoint even when the parent
+    // environment pins a default project scope: with GITLAB_PROJECT_ID set,
+    // myIssues queries /projects/:id/issues instead and the assertion below
+    // would fail for reasons unrelated to the scope fix.
+    delete childEnv.GITLAB_PROJECT_ID;
+    delete childEnv.GITLAB_ALLOWED_PROJECT_IDS;
+
     const proc = spawn("node", ["build/index.js"], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        ...env,
-        GITLAB_PERMISSION_MODE: "readonly",
-      },
+      env: childEnv,
     });
 
     let output = "";
