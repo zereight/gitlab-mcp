@@ -96,6 +96,7 @@
     "pkce-challenge": "^5.0.0",
     "re2js": "2.11.0",
     "socks-proxy-agent": "^8.0.5",
+    "sonic-boom": "^5.0.2",
     "tldts": "^6.1.86",
     "tough-cookie": "^5.1.2",
     "undici": "^6.29.1",
