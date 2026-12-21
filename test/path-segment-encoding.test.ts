@@ -49,6 +49,7 @@ const rawPathSegmentPatterns = [
   "/${entity}/${entityIid}",
   "/pipeline_schedules/${pipelineScheduleId}",
   "/variables/${key}",
+  "/runners/${runnerId}",
 ];
 
 test("GitLab URL path IDs are encoded before interpolation", () => {
