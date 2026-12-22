@@ -281,7 +281,6 @@ import {
   type MaskingEngine,
 } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
-import { assertGitLabVersionAtLeast } from "./utils/gitlab-version-gate.js";
 import {
   createUnsupportedWidgetSelections,
   mergeUnsupportedWidgetSelections,
@@ -307,11 +306,6 @@ import {
   parseGitLabVersionApiResponse,
   type GitLabInstanceVersionMetadata,
 } from "./utils/gitlab-instance-version.js";
-import {
-  buildBulkPublishDraftNotesBody,
-  needsGitLab19_2BulkPublish,
-  type BulkPublishDraftNotesBody,
-} from "./utils/bulk-publish-options.js";
 import {
   appendFilterParams,
   cleanMutuallyExclusiveIdUsernameOptions,
@@ -414,6 +408,7 @@ import {
   handlePipelineTriggerToolCall,
 } from "./tools/pipeline-triggers.js";
 import { configureRunnerTools, handleRunnerToolCall } from "./tools/runners.js";
+import { configureDraftNoteTools, handleDraftNoteToolCall } from "./tools/draft-notes.js";
 import {
   configureVulnerabilityTools,
   handleVulnerabilityToolCall,
@@ -437,13 +432,11 @@ import {
 import { isExcludedBySlimProfile, shouldApplySlimToolProfile } from "./tools/tool-profile.js";
 import { shouldCompactToolResult } from "./utils/compact-tool-allowlist.js";
 import {
-  BulkPublishDraftNotesSchema,
   CancelPipelineJobSchema,
   ErasePipelineJobSchema,
   CancelPipelineSchema,
   CreateBranchOptionsSchema,
   CreateBranchSchema,
-  CreateDraftNoteSchema,
   CreateIssueNoteSchema,
   CreateIssueOptionsSchema,
   CreateIssueSchema,
@@ -473,7 +466,6 @@ import {
   UpdateProtectedBranchSchema,
   UnprotectBranchSchema,
   UpdateDefaultBranchSchema,
-  DeleteDraftNoteSchema,
   DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteIssueEmojiReactionSchema,
@@ -485,7 +477,6 @@ import {
   ForkRepositorySchema,
   GetBranchDiffsSchema,
   GetBranchSchema,
-  GetDraftNoteSchema,
   GetFileContentsSchema,
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
@@ -524,10 +515,6 @@ import {
   // Discussion Schemas
   GitLabDiscussionNoteSchema, // Added
   GitLabDiscussionSchema,
-  // Draft Notes Types
-  type GitLabDraftNote,
-  // Draft Notes Schemas
-  GitLabDraftNoteSchema,
   type GitLabFork,
   GitLabForkSchema,
   GitLabBranchSchema,
@@ -565,7 +552,6 @@ import {
   type GitLabUsersResponse,
   GitLabUsersResponseSchema,
   ListBranchesSchema,
-  ListDraftNotesSchema,
   ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
   ListIssueLabelEventsSchema,
@@ -616,13 +602,11 @@ import {
   type PaginatedDiscussionsResponse,
   PaginatedDiscussionsResponseSchema,
   type PaginationOptions,
-  PublishDraftNoteSchema,
   PlayPipelineJobSchema,
   PushFilesSchema,
   RetryPipelineJobSchema,
   RetryPipelineSchema,
   SearchRepositoriesSchema,
-  UpdateDraftNoteSchema,
   UpdateIssueNoteSchema,
   UpdateIssueSchema,
   UpdateIssueDescriptionPatchSchema,
@@ -1916,6 +1900,12 @@ configureRunnerTools({
   hasDefaultProject: () => Boolean(GITLAB_PROJECT_ID),
   createGitLabApiError: (message, response) => new GitLabApiError(message, response),
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
+});
+configureDraftNoteTools({
+  getFetch: () => fetch,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+  fetchGitLabInstanceVersion,
 });
 configureCommitTools({
   getFetch: () => fetch,
@@ -6451,272 +6441,6 @@ async function createNote(
   return await response.json();
 }
 
-/**
- * List draft notes for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @returns {Promise<GitLabDraftNote[]>} Array of draft notes
- */
-async function getDraftNote(
-  project_id: string,
-  merge_request_iid: string,
-  draft_note_id: string
-): Promise<GitLabDraftNote> {
-  const effectiveProjectId = getEffectiveProjectId(decodeURIComponent(project_id));
-  const response = await fetch(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/merge_requests/${encodeGitLabPathSegment(merge_request_iid)}/draft_notes/${encodeGitLabPathSegment(draft_note_id)}`,
-    { ...getFetchConfig() }
-  );
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-async function listDraftNotes(
-  projectId: string,
-  mergeRequestIid: number | string
-): Promise<GitLabDraftNote[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "GET",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return z.array(GitLabDraftNoteSchema).parse(data);
-}
-
-/**
- * Create a draft note for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {string} body - The content of the draft note
- * @param {string} [inReplyToDiscussionId] - The ID of a discussion the draft note replies to
- * @param {MergeRequestThreadPosition} [position] - Position information for diff notes
- * @param {boolean} [resolveDiscussion] - Whether to resolve the discussion when publishing
- * @returns {Promise<GitLabDraftNote>} The created draft note
- */
-async function createDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  body: string,
-  inReplyToDiscussionId?: string,
-  position?: MergeRequestThreadPosition,
-  resolveDiscussion?: boolean
-): Promise<GitLabDraftNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes`
-  );
-
-  const requestBody: any = { note: body };
-  if (inReplyToDiscussionId) {
-    requestBody.in_reply_to_discussion_id = inReplyToDiscussionId;
-  }
-  if (position) {
-    requestBody.position = position;
-  }
-  if (resolveDiscussion !== undefined) {
-    requestBody.resolve_discussion = resolveDiscussion;
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-/**
- * Update an existing draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @param {string} [body] - The updated content of the draft note
- * @param {MergeRequestThreadPosition} [position] - Updated position information
- * @param {boolean} [resolveDiscussion] - Whether to resolve the discussion when publishing
- * @returns {Promise<GitLabDraftNote>} The updated draft note
- */
-async function updateDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string,
-  body?: string,
-  position?: MergeRequestThreadPosition,
-  resolveDiscussion?: boolean
-): Promise<GitLabDraftNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}`
-  );
-
-  const requestBody: any = {};
-  if (body !== undefined) {
-    requestBody.note = body;
-  }
-  if (position) {
-    requestBody.position = position;
-  }
-  if (resolveDiscussion !== undefined) {
-    requestBody.resolve_discussion = resolveDiscussion;
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-/**
- * Delete a draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @returns {Promise<void>}
- */
-async function deleteDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string
-): Promise<void> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "DELETE",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-}
-
-/**
- * Publish a single draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @returns {Promise<GitLabDiscussionNote>} The published note
- */
-async function publishDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string
-): Promise<GitLabDiscussionNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}/publish`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  // Handle empty response (204 No Content) or successful response
-  const responseText = await response.text();
-  if (!responseText || responseText.trim() === "") {
-    // Return a success indicator for empty responses
-    return {
-      id: draftNoteId.toString(),
-      body: "Draft note published successfully",
-      author: { id: "unknown", username: "unknown" },
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      system: false,
-      noteable_id: mergeRequestIid.toString(),
-      noteable_type: "MergeRequest",
-    } as any;
-  }
-
-  try {
-    const data = JSON.parse(responseText);
-    return GitLabDiscussionNoteSchema.parse(data);
-  } catch (parseError) {
-    // If JSON parsing fails but the operation was successful (2xx status),
-    // return a success indicator
-    console.warn(`JSON parse error for successful publish operation: ${parseError}`);
-    return {
-      id: draftNoteId.toString(),
-      body: "Draft note published successfully (response parse error)",
-      author: { id: "unknown", username: "unknown" },
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      system: false,
-      noteable_id: mergeRequestIid.toString(),
-      noteable_type: "MergeRequest",
-    } as any;
-  }
-}
-
 function healthCheckTransportErrorResult(error: unknown) {
   const failure = classifyHealthCheckTransportError(error);
   return {
@@ -6756,70 +6480,6 @@ async function fetchGitLabVersionMetadata(): Promise<GitLabInstanceVersionMetada
 async function fetchGitLabInstanceVersion(): Promise<string | null> {
   const metadata = await fetchGitLabVersionMetadata();
   return metadata?.version ?? null;
-}
-
-/**
- * Publish all draft notes for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {BulkPublishDraftNotesBody} options - Optional GitLab 19.2+ bulk_publish body fields
- * @returns {Promise<GitLabDiscussionNote[]>} Array of published notes
- */
-async function bulkPublishDraftNotes(
-  projectId: string,
-  mergeRequestIid: number | string,
-  options: BulkPublishDraftNotesBody = {}
-): Promise<GitLabDiscussionNote[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/bulk_publish`
-  );
-
-  const body = buildBulkPublishDraftNotesBody(options);
-  if (needsGitLab19_2BulkPublish(body)) {
-    await assertGitLabVersionAtLeast(
-      {
-        major: 19,
-        minor: 2,
-        feature: "reviewer_state, note, and internal on bulk_publish_draft_notes",
-        retryHint: "Omit reviewer_state, note, and internal, then retry.",
-      },
-      fetchGitLabInstanceVersion
-    );
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST", // Changed from PUT to POST
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  // Handle empty response (204 No Content) or successful response
-  const responseText = await response.text();
-  if (!responseText || responseText.trim() === "") {
-    // Return empty array for successful bulk publish with no content
-    return [];
-  }
-
-  try {
-    const data = JSON.parse(responseText);
-    return z.array(GitLabDiscussionNoteSchema).parse(data);
-  } catch (parseError) {
-    // If JSON parsing fails but the operation was successful (2xx status),
-    // return empty array indicating successful bulk publish
-    console.warn(`JSON parse error for successful bulk publish operation: ${parseError}`);
-    return [];
-  }
 }
 
 async function resolveMergeRequestThread(
@@ -9532,97 +9192,14 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "get_draft_note": {
-        const args = GetDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        const draftNote = await getDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "list_draft_notes": {
-        const args = ListDraftNotesSchema.parse(params.arguments);
-        const { project_id, merge_request_iid } = args;
-
-        const draftNotes = await listDraftNotes(project_id, merge_request_iid);
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNotes) }],
-        };
-      }
-
-      case "create_draft_note": {
-        const args = CreateDraftNoteSchema.parse(params.arguments);
-        const {
-          project_id,
-          merge_request_iid,
-          body,
-          in_reply_to_discussion_id,
-          position,
-          resolve_discussion,
-        } = args;
-
-        const draftNote = await createDraftNote(
-          project_id,
-          merge_request_iid,
-          body,
-          in_reply_to_discussion_id,
-          position,
-          resolve_discussion
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "update_draft_note": {
-        const args = UpdateDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id, body, position, resolve_discussion } =
-          args;
-
-        const draftNote = await updateDraftNote(
-          project_id,
-          merge_request_iid,
-          draft_note_id,
-          body,
-          position,
-          resolve_discussion
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "delete_draft_note": {
-        const args = DeleteDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        await deleteDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: "Draft note deleted successfully" }],
-        };
-      }
-
-      case "publish_draft_note": {
-        const args = PublishDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        const publishedNote = await publishDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(publishedNote) }],
-        };
-      }
-
-      case "bulk_publish_draft_notes": {
-        const args = BulkPublishDraftNotesSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, ...options } = args;
-
-        const publishedNotes = await bulkPublishDraftNotes(project_id, merge_request_iid, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(publishedNotes) }],
-        };
-      }
+      case "get_draft_note":
+      case "list_draft_notes":
+      case "create_draft_note":
+      case "update_draft_note":
+      case "delete_draft_note":
+      case "publish_draft_note":
+      case "bulk_publish_draft_notes":
+        return await handleDraftNoteToolCall(params);
 
       case "create_merge_request_thread": {
         const args = CreateMergeRequestThreadSchema.parse(params.arguments);
