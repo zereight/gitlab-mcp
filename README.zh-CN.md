@@ -9,6 +9,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
+[![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#使用-claude-维护)
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [Português (Brasil)](./README.pt-BR.md)
 
@@ -780,6 +781,16 @@ npm run test:integration
 ```
 
 所有远程授权测试都使用 mock GitLab 服务器，不需要真实 GitLab 凭据。
+
+## 使用 Claude 维护
+
+本项目在 Claude 的协助下维护。维护者用它审查 PR、复现 bug、编写回归测试，并检查认证和权限相关的改动。合并和发布由维护者决定。
+
+- 与 Claude 一起编写的提交会将其列为共同作者：[查看这些提交](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits)。
+- [`CLAUDE.md`](./CLAUDE.md) 为 Claude Code 提供本项目的构建、测试和安全规则。
+- 贡献者也可以进行同样的审查：在 Claude Code 中打开本仓库，运行 [`/review-pr <编号>`](./.claude/skills/review-pr/SKILL.md)。
+
+本项目是独立项目，与 Anthropic 没有关联，也未获得其认可。
 
 ## 赞助 💖
 

@@ -11,6 +11,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
+[![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#maintained-with-claude)
 [![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask-blue)](https://deepwiki.com/zereight/gitlab-mcp)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg)](https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp)
 [![mcpindex](https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp)](https://mcpindex.ai/server/io-github-zereight-gitlab-mcp)
@@ -1135,6 +1136,16 @@ npm run test:integration
 ```
 
 All remote authorization tests use a mock GitLab server and do not require actual GitLab credentials.
+
+## Maintained with Claude
+
+Claude is part of how this project is maintained. The maintainer uses it to review pull requests, reproduce bugs, write regression tests, and check changes to auth and permissions. The maintainer decides what gets merged and released.
+
+- Commits written with Claude name it as co-author: [see those commits](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits).
+- [`CLAUDE.md`](./CLAUDE.md) gives Claude Code this project's build, test and security rules.
+- Contributors can run the same kind of review: open the repository in Claude Code and use [`/review-pr <number>`](./.claude/skills/review-pr/SKILL.md).
+
+This is an independent project. It is not affiliated with or endorsed by Anthropic.
 
 ## Sponsor 💖
 

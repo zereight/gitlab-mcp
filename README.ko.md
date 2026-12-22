@@ -9,6 +9,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
+[![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#claude로-유지보수합니다)
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [Português (Brasil)](./README.pt-BR.md)
 
@@ -782,6 +783,16 @@ npm run test:integration
 ```
 
 모든 원격 인증 테스트는 mock GitLab 서버를 사용하므로 실제 GitLab 자격 증명이 필요하지 않습니다.
+
+## Claude로 유지보수합니다
+
+이 프로젝트는 Claude와 함께 유지보수합니다. 메인테이너는 PR 리뷰, 버그 재현, 회귀 테스트 작성, 인증·권한 변경 점검에 Claude를 씁니다. 무엇을 머지하고 릴리스할지는 메인테이너가 결정합니다.
+
+- Claude와 함께 작성한 커밋에는 Claude가 공동 작성자로 표시됩니다: [해당 커밋 보기](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits)
+- [`CLAUDE.md`](./CLAUDE.md)에는 Claude Code가 따를 빌드·테스트·보안 규칙이 있습니다.
+- 기여자도 같은 방식으로 리뷰할 수 있습니다. Claude Code에서 이 저장소를 열고 [`/review-pr <번호>`](./.claude/skills/review-pr/SKILL.md)를 실행하세요.
+
+이 프로젝트는 독립 프로젝트이며, Anthropic과 제휴하거나 Anthropic의 보증을 받지 않았습니다.
 
 ## 후원 💖
 
