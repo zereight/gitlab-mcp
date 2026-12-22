@@ -199,8 +199,22 @@ function describeRedirect(redirectUri: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
+function loadConsentStyles(): string {
+  const defaults = readFileSync(new URL("./oauth-consent.css", import.meta.url), "utf8");
+  const file = process.env.GITLAB_OAUTH_CONSENT_CSS_FILE?.trim();
+  if (!file) {
+    return defaults;
+  }
+
+  const overrides = readFileSync(file, "utf8");
+  if (/<\/style/i.test(overrides)) {
+    throw new Error("GITLAB_OAUTH_CONSENT_CSS_FILE must contain CSS without closing style tags");
+  }
+  return `${defaults}\n${overrides}`;
+}
+
 export class ConsentGate {
-  private readonly _styles = readFileSync(new URL("./oauth-consent.css", import.meta.url), "utf8");
+  private readonly _styles = loadConsentStyles();
   private readonly _resourceName: string;
   private readonly _secure: boolean;
   private readonly _rememberKey: Buffer;

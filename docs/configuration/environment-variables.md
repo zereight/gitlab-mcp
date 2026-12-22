@@ -482,6 +482,11 @@ In callback proxy mode the server only accepts client callback URLs listed in
 `GITLAB_OAUTH_ALLOWED_REDIRECT_URIS`, and shows a consent page before it sends
 the browser to GitLab. See below.
 
+### `GITLAB_OAUTH_CONSENT_CSS_FILE`
+
+Optional path to a trusted stylesheet for the [consent page](../auth/oauth-callback-proxy.md#consent-page-colors).
+The callback proxy reads it at startup and applies it after the default CSS.
+
 ### `GITLAB_OAUTH_ALLOWED_REDIRECT_URIS`
 
 Comma-separated list of client callback URLs that callback proxy mode

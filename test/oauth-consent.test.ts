@@ -6,6 +6,9 @@
 import { describe, test } from "node:test";
 import assert from "node:assert";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Response as ExpressResponse } from "express";
 
 import {
@@ -308,6 +311,40 @@ describe("callback proxy provider: registration and authorize", () => {
     assert.strictEqual(res.statusCode, 400);
     assert.strictEqual(res.redirectedTo, null);
     assert.deepStrictEqual((res.jsonBody as { error: string }).error, "invalid_request");
+  });
+
+  test("loads the mounted stylesheet once, after the defaults", async t => {
+    const dir = mkdtempSync(join(tmpdir(), "oauth-consent-"));
+    const file = join(dir, "theme.css");
+    const original = process.env.GITLAB_OAUTH_CONSENT_CSS_FILE;
+    t.after(() => {
+      if (original === undefined) {
+        delete process.env.GITLAB_OAUTH_CONSENT_CSS_FILE;
+      } else {
+        process.env.GITLAB_OAUTH_CONSENT_CSS_FILE = original;
+      }
+      rmSync(dir, { recursive: true });
+    });
+
+    process.env.GITLAB_OAUTH_CONSENT_CSS_FILE = file;
+    assert.throws(() => makeProvider(), { code: "ENOENT" });
+    writeFileSync(file, "</StYle><div>");
+    assert.throws(() => makeProvider(), /closing style tags/);
+
+    const theme = ":root { --accent: #123456; }";
+    writeFileSync(file, theme);
+    const provider = makeProvider();
+    rmSync(file);
+    const client = await provider.clientsStore.registerClient!({
+      redirect_uris: [CLIENT_REDIRECT],
+      token_endpoint_auth_method: "none",
+    });
+    const page = fakeRes({});
+    await provider.authorize(client, authParams(), page as unknown as ExpressResponse);
+    const html = page.body ?? "";
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+    assert.ok(css.includes("var(--accent)"));
+    assert.ok(css.trimEnd().endsWith(theme));
   });
 
   test("https deployments use __Host- cookies with Secure", async () => {
