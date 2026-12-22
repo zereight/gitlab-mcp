@@ -20,6 +20,7 @@ const pathBuildingSources = [
   readSource("../tools/search.ts"),
   readSource("../tools/vulnerabilities.ts"),
   readSource("../tools/orbit.ts"),
+  readSource("../tools/branches.ts"),
   readSource("../tools/ci.ts"),
   readSource("../tools/commits.ts"),
   readSource("../tools/deployments.ts"),
@@ -54,6 +55,10 @@ const rawPathSegmentPatterns = [
   "/runners/${runnerId}",
   "/commits/${sha}",
   "/statuses/${sha}",
+  "/repository/branches/${branchName}",
+  "/repository/branches/${args.branch_name}",
+  "/protected_branches/${branchName}",
+  "/protected_branches/${args.branch_name}",
 ];
 
 test("GitLab URL path IDs are encoded before interpolation", () => {
@@ -91,6 +96,7 @@ const serverSources = [
   ["tools/search.ts", "../tools/search.ts"],
   ["tools/vulnerabilities.ts", "../tools/vulnerabilities.ts"],
   ["tools/orbit.ts", "../tools/orbit.ts"],
+  ["tools/branches.ts", "../tools/branches.ts"],
   ["tools/ci.ts", "../tools/ci.ts"],
   ["tools/commits.ts", "../tools/commits.ts"],
   ["tools/deployments.ts", "../tools/deployments.ts"],
