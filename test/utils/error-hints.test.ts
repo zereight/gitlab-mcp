@@ -3,11 +3,15 @@ import { describe, it } from "node:test";
 import {
   ALREADY_EXISTS_HINT,
   appendRecoveryHint,
+  BRANCH_NOT_FOUND_HINT,
+  COMMIT_NOT_FOUND_HINT,
+  FILE_NOT_FOUND_HINT,
   GROUP_NOT_FOUND_HINT,
   hasRecoveryHint,
   PROJECT_ID_NOT_FOUND_HINT,
   PROJECT_NOT_FOUND_HINT,
   recoveryHintFor,
+  TAG_NOT_FOUND_HINT,
   withRecoveryHint,
 } from "../../utils/error-hints.js";
 
@@ -231,5 +235,45 @@ describe("When a GitLab create call names a resource that already exists", () =>
 
       assert.equal(recoveryHintFor(message), undefined);
     });
+  });
+});
+
+describe("When a GitLab lookup by branch, commit, file, or tag name is not found", () => {
+  const cases = [
+    { body: "404 Branch Not Found", hint: BRANCH_NOT_FOUND_HINT, lister: "list_branches" },
+    { body: "404 Commit Not Found", hint: COMMIT_NOT_FOUND_HINT, lister: "list_commits" },
+    { body: "404 File Not Found", hint: FILE_NOT_FOUND_HINT, lister: "get_repository_tree" },
+    { body: "404 Tag Not Found", hint: TAG_NOT_FOUND_HINT, lister: "list_tags" },
+  ];
+
+  for (const { body, hint, lister } of cases) {
+    it(`should name the lookup and ${lister} for a ${body} body, not project_id or the iid`, () => {
+      const message = `GitLab API error: 404 Not Found\n{"message":"${body}"}`;
+
+      assert.equal(recoveryHintFor(message), hint);
+      assert.match(hint, new RegExp(lister));
+      assert.doesNotMatch(hint, /project_id|resource iid/);
+      assert.equal(appendRecoveryHint(message), `${message}\nNext: ${hint}`);
+    });
+  }
+
+  it("should keep the generic hint for a 404 body that names no resource", () => {
+    assert.equal(
+      recoveryHintFor('GitLab API error: 404 Not Found\n{"message":"404 Not found"}'),
+      PROJECT_ID_NOT_FOUND_HINT
+    );
+  });
+
+  it("should keep the generic hint for a 404 on a merge request, which has an iid", () => {
+    assert.equal(
+      recoveryHintFor('GitLab API error: 404 Not Found\n{"message":"404 Merge Request Not Found"}'),
+      PROJECT_ID_NOT_FOUND_HINT
+    );
+  });
+
+  it("should leave a message that already has a Next line unchanged", () => {
+    const message = `GitLab API error: 404 Not Found\n{"message":"404 Branch Not Found"}\nNext: ${BRANCH_NOT_FOUND_HINT}`;
+
+    assert.equal(appendRecoveryHint(message), message);
   });
 });

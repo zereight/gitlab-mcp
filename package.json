@@ -1,6 +1,6 @@
 {
   "name": "@zereight/mcp-gitlab",
-  "version": "3.4.1",
+  "version": "3.4.3",
   "mcpName": "io.github.zereight/gitlab-mcp",
   "description": "GitLab MCP server for projects, merge requests, issues, pipelines, wiki, releases, and more",
   "keywords": [
@@ -96,6 +96,7 @@
     "pkce-challenge": "^5.0.0",
     "re2js": "2.11.0",
     "socks-proxy-agent": "^8.0.5",
+    "sonic-boom": "^5.0.2",
     "tldts": "^6.1.86",
     "tough-cookie": "^5.1.2",
     "undici": "^6.29.1",

@@ -20,12 +20,18 @@ const pathBuildingSources = [
   readSource("../tools/search.ts"),
   readSource("../tools/vulnerabilities.ts"),
   readSource("../tools/orbit.ts"),
+  readSource("../tools/branches.ts"),
   readSource("../tools/ci.ts"),
+  readSource("../tools/commits.ts"),
+  readSource("../tools/deployments.ts"),
   readSource("../tools/environments.ts"),
   readSource("../tools/issue-links.ts"),
   readSource("../tools/pipeline-triggers.ts"),
+  readSource("../tools/runners.ts"),
   readSource("../tools/namespaces.ts"),
   readSource("../tools/iterations.ts"),
+  readSource("../tools/pipeline-schedules.ts"),
+  readSource("../tools/draft-notes.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -44,6 +50,15 @@ const rawPathSegmentPatterns = [
   "/uploads/${secret}/${filename}",
   "/downloads/${directAssetPath}",
   "/${entity}/${entityIid}",
+  "/pipeline_schedules/${pipelineScheduleId}",
+  "/variables/${key}",
+  "/runners/${runnerId}",
+  "/commits/${sha}",
+  "/statuses/${sha}",
+  "/repository/branches/${branchName}",
+  "/repository/branches/${args.branch_name}",
+  "/protected_branches/${branchName}",
+  "/protected_branches/${args.branch_name}",
 ];
 
 test("GitLab URL path IDs are encoded before interpolation", () => {
@@ -81,12 +96,18 @@ const serverSources = [
   ["tools/search.ts", "../tools/search.ts"],
   ["tools/vulnerabilities.ts", "../tools/vulnerabilities.ts"],
   ["tools/orbit.ts", "../tools/orbit.ts"],
+  ["tools/branches.ts", "../tools/branches.ts"],
   ["tools/ci.ts", "../tools/ci.ts"],
+  ["tools/commits.ts", "../tools/commits.ts"],
+  ["tools/deployments.ts", "../tools/deployments.ts"],
   ["tools/environments.ts", "../tools/environments.ts"],
   ["tools/issue-links.ts", "../tools/issue-links.ts"],
   ["tools/pipeline-triggers.ts", "../tools/pipeline-triggers.ts"],
+  ["tools/runners.ts", "../tools/runners.ts"],
   ["tools/namespaces.ts", "../tools/namespaces.ts"],
   ["tools/iterations.ts", "../tools/iterations.ts"],
+  ["tools/pipeline-schedules.ts", "../tools/pipeline-schedules.ts"],
+  ["tools/draft-notes.ts", "../tools/draft-notes.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
 ] as const;

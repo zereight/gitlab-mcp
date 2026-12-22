@@ -40,4 +40,42 @@ describe("Docker image Node runtime", () => {
     const nvmrc = readFileSync(".nvmrc", "utf8").trim();
     for (const tag of nodeTags) assert.equal(tag, nvmrc);
   });
+
+  // The arm64 image is built under QEMU, where Node on Alpine can crash with
+  // SIGILL and hang the build, so the release stage only copies files.
+  it("runs no command in the release stage", () => {
+    const releaseStage = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+    assert.doesNotMatch(releaseStage, /^RUN /m);
+    assert.match(releaseStage, /^COPY --from=builder \/app\/node_modules /m);
+    // The last install in the builder decides which node_modules is copied.
+    const builderStage = dockerfile.slice(0, dockerfile.lastIndexOf("\nFROM "));
+    const runLines = builderStage.replace(/\\\n/g, " ").match(/^RUN .*$/gm) ?? [];
+    const installs = runLines
+      .flatMap(line => line.replace(/^RUN\s+(?:--\S+\s+)*/, "").split(/&&|\|\||;/))
+      .map(command => command.trim())
+      .filter(command => /^npm\s+(?:ci|install|i)\b/.test(command));
+    assert.equal(installs.at(-1), "npm ci --ignore-scripts --omit=dev");
+  });
+
+  // node_modules is installed on glibc and copied to musl. That is only safe
+  // while no production dependency ships or builds a native binary.
+  it("has no platform-specific production dependency", () => {
+    const lock = JSON.parse(readFileSync("package-lock.json", "utf8")) as {
+      packages: Record<
+        string,
+        {
+          dev?: boolean;
+          hasInstallScript?: boolean;
+          os?: string[];
+          cpu?: string[];
+          libc?: string[];
+        }
+      >;
+    };
+    const native = Object.entries(lock.packages)
+      .filter(([path, pkg]) => path !== "" && !pkg.dev)
+      .filter(([, pkg]) => pkg.hasInstallScript || pkg.os || pkg.cpu || pkg.libc)
+      .map(([path]) => path);
+    assert.deepEqual(native, []);
+  });
 });

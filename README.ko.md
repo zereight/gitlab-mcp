@@ -9,6 +9,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
+[![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#claude로-유지보수합니다)
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [Português (Brasil)](./README.pt-BR.md)
 
@@ -264,7 +265,7 @@ command = lib.getExe inputs.gitlab-mcp.packages.${system}.default;
 
 예시는 기존 `mcp-gitlab`보다 충돌 가능성이 낮은 `zereight-mcp-gitlab` 별칭을 사용합니다. MCP 클라이언트가 찾지 못하면 `which zereight-mcp-gitlab`의 절대 경로를 사용하세요.
 
-전역 설치를 쓰지 않으려면 `npx -y @zereight/mcp-gitlab@3.4.0`처럼 직전 안정 버전(문서가 권장하는 버전)으로 고정하세요. `GITLAB_MASKING_ENABLED`를 쓴다면 2.3.29 이상(또는 `@latest`)을 사용하세요. 이전 버전은 GitLab이 masked 또는 hidden으로 지정한 CI/CD 변수 값을 평문으로 반환합니다. 항상 최신 버전을 원하면 `npx -y @zereight/mcp-gitlab@latest`를 사용하세요. `main`에 머지된 수정을 다음 안정 버전 전에 확인하려면 프리릴리스 빌드인 `npx -y @zereight/mcp-gitlab@next`를 사용하세요(운영 환경용이 아닙니다). 새 버전이 나오면 서버가 시작 시 stderr로 알려줍니다(`GITLAB_DISABLE_VERSION_CHECK=true`로 비활성화 가능).
+전역 설치를 쓰지 않으려면 `npx -y @zereight/mcp-gitlab@3.4.2`처럼 직전 안정 버전(문서가 권장하는 버전)으로 고정하세요. `GITLAB_MASKING_ENABLED`를 쓴다면 2.3.29 이상(또는 `@latest`)을 사용하세요. 이전 버전은 GitLab이 masked 또는 hidden으로 지정한 CI/CD 변수 값을 평문으로 반환합니다. 항상 최신 버전을 원하면 `npx -y @zereight/mcp-gitlab@latest`를 사용하세요. `main`에 머지된 수정을 다음 안정 버전 전에 확인하려면 프리릴리스 빌드인 `npx -y @zereight/mcp-gitlab@next`를 사용하세요(운영 환경용이 아닙니다). 새 버전이 나오면 서버가 시작 시 stderr로 알려줍니다(`GITLAB_DISABLE_VERSION_CHECK=true`로 비활성화 가능).
 
 #### Claude Desktop 원클릭 설치(MCP Bundle)
 
@@ -782,6 +783,17 @@ npm run test:integration
 ```
 
 모든 원격 인증 테스트는 mock GitLab 서버를 사용하므로 실제 GitLab 자격 증명이 필요하지 않습니다.
+
+## Claude로 유지보수합니다
+
+기여자와 메인테이너가 Claude로 이 프로젝트를 만들고, 그 결과가 실제로 배포됐습니다. 디버그 로그에 토큰이 남지 않게 한 수정, OAuth CSRF·XSS 수정, 세션별 프로젝트 허용 목록, `update_file_patch` 도구 등이 있습니다. 메인테이너는 PR 리뷰에도 Claude를 쓰며, 무엇을 머지하고 릴리스할지는 메인테이너가 결정합니다.
+
+- [Built with Claude](./docs/reference/built-with-claude.md)(영문)에서 배포된 변경과 해당 PR, 릴리스를 볼 수 있습니다.
+- Claude와 함께 작성한 커밋에는 Claude가 공동 작성자로 표시됩니다: [해당 커밋 보기](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits)
+- [`CLAUDE.md`](./CLAUDE.md)에는 Claude Code가 따를 빌드·테스트·보안 규칙이 있습니다.
+- 기여자도 같은 방식으로 리뷰할 수 있습니다. Claude Code에서 이 저장소를 열고 [`/review-pr <번호>`](./.claude/skills/review-pr/SKILL.md)를 실행하세요.
+
+이 프로젝트는 독립 프로젝트이며, Anthropic과 제휴하거나 Anthropic의 보증을 받지 않았습니다.
 
 ## 후원 💖
 

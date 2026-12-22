@@ -54,6 +54,49 @@ process.stderr.write("AFTER_FATAL_LOG\\n");
 process.exit(1);
 `;
 
+// Both wait for stdin to end, which is how a stdio server learns that its client
+// left. The first then has nothing left to do, with one log line still buffered.
+const READER_GONE_EXIT_PROBE_SOURCE = `
+import { createLogger } from "./utils/logger.ts";
+
+const logger = createLogger("probe");
+process.stdin.once("end", () => {
+  logger.info(process.env.PROBE_MARKER ?? "");
+});
+process.stdin.resume();
+process.stdout.write("READY\\n");
+`;
+
+const READER_GONE_FLUSH_PROBE_SOURCE = `
+import { createLogger, flushBufferedLogs } from "./utils/logger.ts";
+
+const logger = createLogger("probe");
+process.stdin.once("end", () => {
+  logger.error(process.env.PROBE_MARKER ?? "");
+  flushBufferedLogs(logger);
+  process.exit(3);
+});
+process.stdin.resume();
+process.stdout.write("READY\\n");
+`;
+
+const READER_GONE_DEADLINE_MS = 15_000;
+
+// Logs more than the stderr pipe holds, then exits while the reader, alive but not
+// reading, keeps the pipe full. The flush on exit sees EAGAIN on every write.
+const FULL_STDERR_EXIT_PROBE_SOURCE = `
+import { createLogger } from "./utils/logger.ts";
+
+const logger = createLogger("probe");
+const line = "x".repeat(1024);
+for (let i = 0; i < 3000; i++) {
+  logger.info(line);
+}
+setTimeout(() => {
+  process.exit(0);
+}, 500);
+`;
+
 const URL_PASSWORD = "p%2Cw0rd-7f3a9c";
 
 const URL_ERROR_PROBE_SOURCE = `
@@ -192,6 +235,75 @@ async function runProbe(
     stderr: Buffer.concat(stderrChunks).toString("utf8"),
     code: typeof code === "number" ? code : null,
   };
+}
+
+/**
+ * Runs a probe, closes the reading end of its stderr once the probe is ready, and
+ * then ends its stdin. Resolves with the exit code, or with "still running" when
+ * the probe has not exited by the deadline.
+ */
+async function runProbeAfterStderrReaderLeft(
+  logFormat: string | undefined,
+  marker: string,
+  source: string
+): Promise<number | null | "still running"> {
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx/esm", "--input-type=module", "-e", source],
+    {
+      cwd: REPO_ROOT,
+      env: probeEnv(logFormat, marker),
+      stdio: ["pipe", "pipe", "pipe"],
+    }
+  );
+  const deadline = AbortSignal.timeout(READER_GONE_DEADLINE_MS);
+  try {
+    await once(child.stdout, "data", { signal: deadline });
+    child.stderr.destroy();
+    await once(child.stderr, "close", { signal: deadline });
+    child.stdin.end();
+    const [code] = await once(child, "exit", { signal: deadline });
+    return typeof code === "number" ? code : null;
+  } catch (error) {
+    child.kill("SIGKILL");
+    if (!deadline.aborted) {
+      throw error;
+    }
+    return "still running";
+  }
+}
+
+/**
+ * Runs a probe whose stderr is never read. Resolves with the exit code, or with
+ * "still running" when the probe has not exited by the deadline.
+ */
+async function runProbeWithUnreadStderr(
+  logFormat: string | undefined,
+  marker: string,
+  source: string
+): Promise<number | null | "still running"> {
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx/esm", "--input-type=module", "-e", source],
+    {
+      cwd: REPO_ROOT,
+      env: probeEnv(logFormat, marker),
+      stdio: ["ignore", "ignore", "pipe"],
+    }
+  );
+  const deadline = AbortSignal.timeout(READER_GONE_DEADLINE_MS);
+  try {
+    const [code] = await once(child, "exit", { signal: deadline });
+    return typeof code === "number" ? code : null;
+  } catch (error) {
+    child.kill("SIGKILL");
+    if (!deadline.aborted) {
+      throw error;
+    }
+    return "still running";
+  } finally {
+    child.stderr.destroy();
+  }
 }
 
 describe("When createLogger writes a record", () => {
@@ -430,6 +542,84 @@ describe("When a fatal log is flushed before exit", () => {
       assert.equal(probe.stdout, "");
       assert.ok(errorAt >= 0);
       assert.ok(afterAt > errorAt);
+    });
+  });
+});
+
+describe("When the process ends after the reader of stderr has gone", () => {
+  describe("with LOG_FORMAT=json", () => {
+    it("should exit instead of retrying the buffered log", async () => {
+      const code = await runProbeAfterStderrReaderLeft(
+        "json",
+        JSON_MARKER,
+        READER_GONE_EXIT_PROBE_SOURCE
+      );
+
+      assert.equal(code, 0);
+    });
+  });
+
+  describe("with LOG_FORMAT unset", () => {
+    it("should exit instead of retrying the buffered log", async () => {
+      const code = await runProbeAfterStderrReaderLeft(
+        undefined,
+        PRETTY_MARKER,
+        READER_GONE_EXIT_PROBE_SOURCE
+      );
+
+      assert.equal(code, 0);
+    });
+  });
+});
+
+describe("When the process exits while stderr is full and its reader does not read", () => {
+  describe("with LOG_FORMAT=json", () => {
+    it("should exit instead of waiting for the reader", async () => {
+      const code = await runProbeWithUnreadStderr(
+        "json",
+        JSON_MARKER,
+        FULL_STDERR_EXIT_PROBE_SOURCE
+      );
+
+      assert.equal(code, 0);
+    });
+  });
+
+  describe("with LOG_FORMAT unset", () => {
+    it("should exit instead of waiting for the reader", async () => {
+      const code = await runProbeWithUnreadStderr(
+        undefined,
+        PRETTY_MARKER,
+        FULL_STDERR_EXIT_PROBE_SOURCE
+      );
+
+      assert.equal(code, 0);
+    });
+  });
+});
+
+describe("When a fatal log is flushed after the reader of stderr has gone", () => {
+  describe("with LOG_FORMAT=json", () => {
+    it("should exit with the code that was asked for", async () => {
+      const code = await runProbeAfterStderrReaderLeft(
+        "json",
+        JSON_MARKER,
+        READER_GONE_FLUSH_PROBE_SOURCE
+      );
+
+      assert.equal(code, 3);
+    });
+  });
+
+  describe("with LOG_FORMAT unset", () => {
+    it("should exit with the code that was asked for", async () => {
+      const code = await runProbeAfterStderrReaderLeft(
+        undefined,
+        PRETTY_MARKER,
+        READER_GONE_FLUSH_PROBE_SOURCE
+      );
+
+      assert.equal(code, 3);
     });
   });
 });

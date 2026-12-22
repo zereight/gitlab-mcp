@@ -203,6 +203,56 @@ export class MockGitLabServer {
       });
     });
 
+    // GET /api/v4/issues - List issues (global endpoint)
+    // Mirrors the documented GitLab behavior: without an explicit `scope`
+    // this endpoint defaults to `created_by_me`, so a consumer that wants
+    // every issue assigned to the user must pass `scope=assigned_to_me`.
+    this.app.get("/api/v4/issues", (req: AuthenticatedRequest, res: Response) => {
+      const selfUsername = `user_${(req.gitlabToken || "").substring(0, 8)}`;
+      const scope = typeof req.query.scope === "string" ? req.query.scope : "";
+      const baseIssue = {
+        project_id: 123,
+        title: "Issue assigned to the user",
+        description: "Issue description",
+        state: "opened",
+        created_at: "2024-01-01T00:00:00Z",
+        updated_at: "2024-01-02T00:00:00Z",
+        closed_at: null,
+        labels: [] as string[],
+        milestone: null,
+      };
+      const ownIssue = {
+        ...baseIssue,
+        id: 1,
+        iid: 1,
+        web_url: "https://gitlab.mock/project/123/issues/1",
+        author: {
+          id: 1,
+          username: selfUsername,
+          name: "Test User",
+          avatar_url: null,
+          web_url: `https://gitlab.mock/${selfUsername}`,
+        },
+        assignees: [],
+      };
+      const colleagueIssue = {
+        ...baseIssue,
+        id: 2,
+        iid: 2,
+        title: "Issue created by a colleague",
+        web_url: "https://gitlab.mock/project/123/issues/2",
+        author: {
+          id: 2,
+          username: "colleague",
+          name: "Colleague User",
+          avatar_url: null,
+          web_url: "https://gitlab.mock/colleague",
+        },
+        assignees: [],
+      };
+      res.json(scope === "assigned_to_me" ? [ownIssue, colleagueIssue] : [ownIssue]);
+    });
+
     // GET /api/v4/projects/:projectId - Get project
     this.app.get("/api/v4/projects/:projectId", (req: AuthenticatedRequest, res: Response) => {
       const projectId = req.params.projectId;

@@ -1,8 +1,8 @@
 class ZereightMcpGitlab < Formula
   desc "GitLab Model Context Protocol server for AI clients"
   homepage "https://github.com/zereight/gitlab-mcp"
-  url "https://registry.npmjs.org/@zereight/mcp-gitlab/-/mcp-gitlab-3.4.1.tgz"
-  sha256 "1f7b8ef74f1a9d7c7dae6dd8d33812e9076ee1e067e0ffe359aa36d568f6c027"
+  url "https://registry.npmjs.org/@zereight/mcp-gitlab/-/mcp-gitlab-3.4.3.tgz"
+  sha256 "30a1d2d1fb4effacbc211b7447f45f291f7fec87de7efa861fef1649d94ecb37"
   license "MIT"
 
   depends_on "node"

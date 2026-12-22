@@ -48,7 +48,6 @@ import {
   GITLAB_TOOL_PROFILE,
   GITLAB_DOWNLOAD_DIR,
   GITLAB_ALLOWED_PROJECT_IDS,
-  GITLAB_COMMIT_FILES_PER_PAGE,
   GITLAB_PROJECT_ID,
   MCP_SERVER_NAME,
   getGitlabGraphqlUrlOverride,
@@ -282,7 +281,6 @@ import {
   type MaskingEngine,
 } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
-import { assertGitLabVersionAtLeast } from "./utils/gitlab-version-gate.js";
 import {
   createUnsupportedWidgetSelections,
   mergeUnsupportedWidgetSelections,
@@ -308,11 +306,6 @@ import {
   parseGitLabVersionApiResponse,
   type GitLabInstanceVersionMetadata,
 } from "./utils/gitlab-instance-version.js";
-import {
-  buildBulkPublishDraftNotesBody,
-  needsGitLab19_2BulkPublish,
-  type BulkPublishDraftNotesBody,
-} from "./utils/bulk-publish-options.js";
 import {
   appendFilterParams,
   cleanMutuallyExclusiveIdUsernameOptions,
@@ -389,6 +382,10 @@ import { configureTodoTools, handleTodoToolCall } from "./tools/todos.js";
 import { configureEventTools, handleEventToolCall } from "./tools/events.js";
 import { configureNamespaceTools, handleNamespaceToolCall } from "./tools/namespaces.js";
 import { configureIterationTools, handleIterationToolCall } from "./tools/iterations.js";
+import {
+  configurePipelineScheduleTools,
+  handlePipelineScheduleToolCall,
+} from "./tools/pipeline-schedules.js";
 import { configureTimeTrackingTools, handleTimeTrackingToolCall } from "./tools/time-tracking.js";
 import { configureOrbitTools, handleOrbitToolCall } from "./tools/orbit.js";
 import {
@@ -397,13 +394,22 @@ import {
 } from "./tools/dependency-proxy.js";
 import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.js";
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
+import { configureBranchTools, handleBranchToolCall } from "./tools/branches.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
+import { configureCommitTools, handleCommitToolCall } from "./tools/commits.js";
+import {
+  configureDeploymentTools,
+  handleDeploymentToolCall,
+  listDeployments,
+} from "./tools/deployments.js";
 import { configureEnvironmentTools, handleEnvironmentToolCall } from "./tools/environments.js";
 import { configureIssueLinkTools, handleIssueLinkToolCall } from "./tools/issue-links.js";
 import {
   configurePipelineTriggerTools,
   handlePipelineTriggerToolCall,
 } from "./tools/pipeline-triggers.js";
+import { configureRunnerTools, handleRunnerToolCall } from "./tools/runners.js";
+import { configureDraftNoteTools, handleDraftNoteToolCall } from "./tools/draft-notes.js";
 import {
   configureVulnerabilityTools,
   handleVulnerabilityToolCall,
@@ -427,13 +433,9 @@ import {
 import { isExcludedBySlimProfile, shouldApplySlimToolProfile } from "./tools/tool-profile.js";
 import { shouldCompactToolResult } from "./utils/compact-tool-allowlist.js";
 import {
-  BulkPublishDraftNotesSchema,
   CancelPipelineJobSchema,
   ErasePipelineJobSchema,
   CancelPipelineSchema,
-  CreateBranchOptionsSchema,
-  CreateBranchSchema,
-  CreateDraftNoteSchema,
   CreateIssueNoteSchema,
   CreateIssueOptionsSchema,
   CreateIssueSchema,
@@ -451,21 +453,11 @@ import {
   CreateMergeRequestSchema,
   CreateMergeRequestThreadSchema,
   CreateNoteSchema,
-  CreateCommitStatusSchema,
-  type CreateCommitStatusOptions,
   CreateOrUpdateFileSchema,
   CreatePipelineSchema,
   CreateRepositoryOptionsSchema,
   CreateRepositorySchema,
   CreateGroupSchema,
-  DeleteBranchSchema,
-  GetProtectedBranchSchema,
-  ListProtectedBranchesSchema,
-  ProtectBranchSchema,
-  UpdateProtectedBranchSchema,
-  UnprotectBranchSchema,
-  UpdateDefaultBranchSchema,
-  DeleteDraftNoteSchema,
   DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteIssueEmojiReactionSchema,
@@ -475,24 +467,10 @@ import {
   DeleteMergeRequestNoteEmojiReactionSchema,
   type FileOperation,
   ForkRepositorySchema,
-  GetBranchDiffsSchema,
-  GetBranchSchema,
-  GetCommitDiffSchema,
-  GetCommitSchema,
-  GetFileBlameSchema,
-  type GetFileBlameOptions,
-  GitLabBlameEntrySchema,
-  type GitLabBlameEntry,
-  GetDraftNoteSchema,
   GetFileContentsSchema,
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
   GetMergeRequestSchema,
-  GetDeploymentSchema,
-  CreateDeploymentSchema,
-  UpdateDeploymentSchema,
-  DeploymentApprovalSchema,
-  ListDeploymentMergeRequestsSchema,
   // pipeline job schemas
   GetPipelineJobOutputSchema,
   PipelineJobControlSchema,
@@ -514,10 +492,6 @@ import {
   GitLabCurrentUserSchema,
   type GitLabCommit,
   GitLabCommitSchema,
-  type GitLabCommitStatus,
-  GitLabCommitStatusSchema,
-  GitLabCompareResult,
-  GitLabCompareResultSchema,
   type GitLabContent,
   GitLabContentSchema,
   type GitLabCreateUpdateFileResponse,
@@ -529,14 +503,8 @@ import {
   // Discussion Schemas
   GitLabDiscussionNoteSchema, // Added
   GitLabDiscussionSchema,
-  // Draft Notes Types
-  type GitLabDraftNote,
-  // Draft Notes Schemas
-  GitLabDraftNoteSchema,
   type GitLabFork,
   GitLabForkSchema,
-  GitLabBranchSchema,
-  GitLabProtectedBranchSchema,
   GitLabGroupSchema,
   type GitLabIssue,
   GitLabIssueSchema,
@@ -551,34 +519,12 @@ import {
   GitLabMergeRequestSchema,
   type GitLabPipeline,
   type GitLabPipelineJob,
-  type GitLabDeployment,
   GitLabPipelineJobSchema,
-  GitLabDeploymentSchema,
   GitLabPipelineSchema,
-  type GitLabPipelineSchedule,
-  type GitLabPipelineScheduleVariable,
-  type GitLabPipelineSchedulePlayResult,
-  GitLabPipelineScheduleSchema,
-  GitLabPipelineScheduleVariableSchema,
-  GitLabPipelineSchedulePlayResultSchema,
-  ListPipelineSchedulesSchema,
-  GetPipelineScheduleSchema,
-  ListPipelineSchedulePipelinesSchema,
-  CreatePipelineScheduleSchema,
-  UpdatePipelineScheduleSchema,
-  DeletePipelineScheduleSchema,
-  PlayPipelineScheduleSchema,
-  TakeOwnershipPipelineScheduleSchema,
-  GetPipelineScheduleVariableSchema,
-  CreatePipelineScheduleVariableSchema,
-  UpdatePipelineScheduleVariableSchema,
-  DeletePipelineScheduleVariableSchema,
   type GitLabProject,
   type GitLabProjectMember,
   GitLabProjectMemberSchema,
   GitLabProjectSchema,
-  type GitLabReference,
-  GitLabReferenceSchema,
   type GitLabRepository,
   GitLabRepositorySchema,
   type GitLabSearchResponse,
@@ -589,12 +535,6 @@ import {
   GitLabUserSchema,
   type GitLabUsersResponse,
   GitLabUsersResponseSchema,
-  type ListCommitsOptions,
-  type ListCommitStatusesOptions,
-  ListCommitStatusesSchema,
-  ListBranchesSchema,
-  ListCommitsSchema,
-  ListDraftNotesSchema,
   ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
   ListIssueLabelEventsSchema,
@@ -618,10 +558,6 @@ import {
   ListPipelineJobsSchema,
   type ListPipelinesOptions,
   ListPipelinesSchema,
-  type ListDeploymentsOptions,
-  ListDeploymentsSchema,
-  ListProjectRunnersSchema,
-  GetRunnerSchema,
   type ListProjectMembersOptions,
   ListProjectMembersSchema,
   type ListGroupMembersOptions,
@@ -649,13 +585,11 @@ import {
   type PaginatedDiscussionsResponse,
   PaginatedDiscussionsResponseSchema,
   type PaginationOptions,
-  PublishDraftNoteSchema,
   PlayPipelineJobSchema,
   PushFilesSchema,
   RetryPipelineJobSchema,
   RetryPipelineSchema,
   SearchRepositoriesSchema,
-  UpdateDraftNoteSchema,
   UpdateIssueNoteSchema,
   UpdateIssueSchema,
   UpdateIssueDescriptionPatchSchema,
@@ -1602,6 +1536,11 @@ configureIterationTools({
   executeGraphQL,
   resolveProjectOrGroupPath,
 });
+configurePipelineScheduleTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+});
 configureOrbitTools({
   getFetch: () => fetch,
   handleGitLabError,
@@ -1914,6 +1853,12 @@ configureCiTools({
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
   logger,
 });
+configureDeploymentTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
 configureEnvironmentTools({
   getFetch: () => fetch,
   handleGitLabError,
@@ -1929,6 +1874,32 @@ configurePipelineTriggerTools({
   getFetch: () => fetch,
   handleGitLabError,
   getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
+configureRunnerTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  hasDefaultProject: () => Boolean(GITLAB_PROJECT_ID),
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+  createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
+});
+configureDraftNoteTools({
+  getFetch: () => fetch,
+  getEffectiveProjectId,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+  fetchGitLabInstanceVersion,
+});
+configureCommitTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+});
+configureBranchTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  getDefaultBranchRef,
   createGitLabApiError: (message, response) => new GitLabApiError(message, response),
 });
 configureDependencyProxyTools({
@@ -2123,37 +2094,6 @@ async function forkProject(projectId: string, namespace?: string): Promise<GitLa
   await handleGitLabError(response);
   const data = await response.json();
   return GitLabForkSchema.parse(data);
-}
-
-/**
- * Create a new branch in a GitLab project
- * 새로운 브랜치 생성 (Create a new branch)
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {z.infer<typeof CreateBranchOptionsSchema>} options - Branch creation options
- * @returns {Promise<GitLabReference>} The created branch reference
- */
-async function createBranch(
-  projectId: string,
-  options: z.infer<typeof CreateBranchOptionsSchema>
-): Promise<GitLabReference> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const effectiveProjectId = getEffectiveProjectId(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/repository/branches`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify({
-      branch: options.name,
-      ref: options.ref,
-    }),
-  });
-
-  await handleGitLabError(response);
-  return GitLabReferenceSchema.parse(await response.json());
 }
 
 /**
@@ -5982,50 +5922,6 @@ async function getMergeRequestFileDiff(
 }
 
 /**
- * Get branch comparison diffs
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {string} from - The branch name or commit SHA to compare from
- * @param {string} to - The branch name or commit SHA to compare to
- * @param {boolean} [straight] - Comparison method: false for '...' (default), true for '--'
- * @returns {Promise<GitLabCompareResult>} Branch comparison results
- */
-async function getBranchDiffs(
-  projectId: string,
-  from: string,
-  to: string,
-  straight?: boolean
-): Promise<GitLabCompareResult> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/compare`
-  );
-
-  url.searchParams.append("from", from);
-  url.searchParams.append("to", to);
-
-  if (straight !== undefined) {
-    url.searchParams.append("straight", straight.toString());
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorBody}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabCompareResultSchema.parse(data);
-}
-
-/**
  * Update a merge request
  * MR 업데이트 함수 (Function to update merge request)
  *
@@ -6460,272 +6356,6 @@ async function createNote(
   return await response.json();
 }
 
-/**
- * List draft notes for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @returns {Promise<GitLabDraftNote[]>} Array of draft notes
- */
-async function getDraftNote(
-  project_id: string,
-  merge_request_iid: string,
-  draft_note_id: string
-): Promise<GitLabDraftNote> {
-  const effectiveProjectId = getEffectiveProjectId(decodeURIComponent(project_id));
-  const response = await fetch(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/merge_requests/${encodeGitLabPathSegment(merge_request_iid)}/draft_notes/${encodeGitLabPathSegment(draft_note_id)}`,
-    { ...getFetchConfig() }
-  );
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-async function listDraftNotes(
-  projectId: string,
-  mergeRequestIid: number | string
-): Promise<GitLabDraftNote[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "GET",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return z.array(GitLabDraftNoteSchema).parse(data);
-}
-
-/**
- * Create a draft note for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {string} body - The content of the draft note
- * @param {string} [inReplyToDiscussionId] - The ID of a discussion the draft note replies to
- * @param {MergeRequestThreadPosition} [position] - Position information for diff notes
- * @param {boolean} [resolveDiscussion] - Whether to resolve the discussion when publishing
- * @returns {Promise<GitLabDraftNote>} The created draft note
- */
-async function createDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  body: string,
-  inReplyToDiscussionId?: string,
-  position?: MergeRequestThreadPosition,
-  resolveDiscussion?: boolean
-): Promise<GitLabDraftNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes`
-  );
-
-  const requestBody: any = { note: body };
-  if (inReplyToDiscussionId) {
-    requestBody.in_reply_to_discussion_id = inReplyToDiscussionId;
-  }
-  if (position) {
-    requestBody.position = position;
-  }
-  if (resolveDiscussion !== undefined) {
-    requestBody.resolve_discussion = resolveDiscussion;
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-/**
- * Update an existing draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @param {string} [body] - The updated content of the draft note
- * @param {MergeRequestThreadPosition} [position] - Updated position information
- * @param {boolean} [resolveDiscussion] - Whether to resolve the discussion when publishing
- * @returns {Promise<GitLabDraftNote>} The updated draft note
- */
-async function updateDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string,
-  body?: string,
-  position?: MergeRequestThreadPosition,
-  resolveDiscussion?: boolean
-): Promise<GitLabDraftNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}`
-  );
-
-  const requestBody: any = {};
-  if (body !== undefined) {
-    requestBody.note = body;
-  }
-  if (position) {
-    requestBody.position = position;
-  }
-  if (resolveDiscussion !== undefined) {
-    requestBody.resolve_discussion = resolveDiscussion;
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabDraftNoteSchema.parse(data);
-}
-
-/**
- * Delete a draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @returns {Promise<void>}
- */
-async function deleteDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string
-): Promise<void> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "DELETE",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-}
-
-/**
- * Publish a single draft note
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {number|string} draftNoteId - The ID of the draft note
- * @returns {Promise<GitLabDiscussionNote>} The published note
- */
-async function publishDraftNote(
-  projectId: string,
-  mergeRequestIid: number | string,
-  draftNoteId: number | string
-): Promise<GitLabDiscussionNote> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/${encodeGitLabPathSegment(draftNoteId)}/publish`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  // Handle empty response (204 No Content) or successful response
-  const responseText = await response.text();
-  if (!responseText || responseText.trim() === "") {
-    // Return a success indicator for empty responses
-    return {
-      id: draftNoteId.toString(),
-      body: "Draft note published successfully",
-      author: { id: "unknown", username: "unknown" },
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      system: false,
-      noteable_id: mergeRequestIid.toString(),
-      noteable_type: "MergeRequest",
-    } as any;
-  }
-
-  try {
-    const data = JSON.parse(responseText);
-    return GitLabDiscussionNoteSchema.parse(data);
-  } catch (parseError) {
-    // If JSON parsing fails but the operation was successful (2xx status),
-    // return a success indicator
-    console.warn(`JSON parse error for successful publish operation: ${parseError}`);
-    return {
-      id: draftNoteId.toString(),
-      body: "Draft note published successfully (response parse error)",
-      author: { id: "unknown", username: "unknown" },
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      system: false,
-      noteable_id: mergeRequestIid.toString(),
-      noteable_type: "MergeRequest",
-    } as any;
-  }
-}
-
 function healthCheckTransportErrorResult(error: unknown) {
   const failure = classifyHealthCheckTransportError(error);
   return {
@@ -6765,70 +6395,6 @@ async function fetchGitLabVersionMetadata(): Promise<GitLabInstanceVersionMetada
 async function fetchGitLabInstanceVersion(): Promise<string | null> {
   const metadata = await fetchGitLabVersionMetadata();
   return metadata?.version ?? null;
-}
-
-/**
- * Publish all draft notes for a merge request
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} mergeRequestIid - The internal ID of the merge request
- * @param {BulkPublishDraftNotesBody} options - Optional GitLab 19.2+ bulk_publish body fields
- * @returns {Promise<GitLabDiscussionNote[]>} Array of published notes
- */
-async function bulkPublishDraftNotes(
-  projectId: string,
-  mergeRequestIid: number | string,
-  options: BulkPublishDraftNotesBody = {}
-): Promise<GitLabDiscussionNote[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(
-      getEffectiveProjectId(projectId)
-    )}/merge_requests/${encodeGitLabPathSegment(mergeRequestIid)}/draft_notes/bulk_publish`
-  );
-
-  const body = buildBulkPublishDraftNotesBody(options);
-  if (needsGitLab19_2BulkPublish(body)) {
-    await assertGitLabVersionAtLeast(
-      {
-        major: 19,
-        minor: 2,
-        feature: "reviewer_state, note, and internal on bulk_publish_draft_notes",
-        retryHint: "Omit reviewer_state, note, and internal, then retry.",
-      },
-      fetchGitLabInstanceVersion
-    );
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST", // Changed from PUT to POST
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorText}`,
-      response
-    );
-  }
-
-  // Handle empty response (204 No Content) or successful response
-  const responseText = await response.text();
-  if (!responseText || responseText.trim() === "") {
-    // Return empty array for successful bulk publish with no content
-    return [];
-  }
-
-  try {
-    const data = JSON.parse(responseText);
-    return z.array(GitLabDiscussionNoteSchema).parse(data);
-  } catch (parseError) {
-    // If JSON parsing fails but the operation was successful (2xx status),
-    // return empty array indicating successful bulk publish
-    console.warn(`JSON parse error for successful bulk publish operation: ${parseError}`);
-    return [];
-  }
 }
 
 async function resolveMergeRequestThread(
@@ -7173,254 +6739,6 @@ async function updatePipelineMetadata(
   );
   await handleGitLabError(response);
   return response.json();
-}
-
-/**
- * List deployments in a GitLab project
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {ListDeploymentsOptions} options - Options for filtering deployments
- * @returns {Promise<GitLabDeployment[]>} List of deployments
- */
-async function listDeployments(
-  projectId: string,
-  options: Omit<ListDeploymentsOptions, "project_id"> = {}
-): Promise<GitLabDeployment[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabDeploymentSchema).parse(data);
-}
-
-/**
- * Get details of a specific deployment
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number | string} deploymentId - The ID of the deployment
- * @returns {Promise<GitLabDeployment>} Deployment details
- */
-async function getDeployment(
-  projectId: string,
-  deploymentId: number | string
-): Promise<GitLabDeployment> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments/${encodeGitLabPathSegment(deploymentId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError(`Deployment not found`, response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabDeploymentSchema.parse(data);
-}
-
-async function deploymentRequest(
-  projectId: string,
-  path = "",
-  method = "GET",
-  body?: unknown,
-  query?: Record<string, unknown>
-): Promise<unknown> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/deployments${path}`
-  );
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined) url.searchParams.set(key, String(value));
-  }
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  await handleGitLabError(response);
-  return response.status === 204 ? { success: true } : response.json();
-}
-
-async function listProjectRunners(
-  projectId: string,
-  options: Omit<z.infer<typeof ListProjectRunnersSchema>, "project_id">
-): Promise<unknown> {
-  const decodedProjectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(decodedProjectId))}/runners`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  return redactSensitiveGitLabFields(await response.json());
-}
-
-const PROJECT_RUNNER_LOOKUP_PAGE_SIZE = 100;
-const MAX_PROJECT_RUNNER_LOOKUP_PAGES = 100;
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function runnerEntryId(entry: unknown): string | undefined {
-  if (!isJsonObject(entry)) {
-    return undefined;
-  }
-  const id = entry.id;
-  if (typeof id === "number" && Number.isFinite(id)) {
-    return String(id);
-  }
-  if (typeof id === "string" && id !== "") {
-    return id;
-  }
-  return undefined;
-}
-
-function projectIsInAllowlist(project: unknown, allowedProjectIds: readonly string[]): boolean {
-  if (!isJsonObject(project)) {
-    return false;
-  }
-  const id = project.id;
-  const pathWithNamespace = project.path_with_namespace;
-  const idText =
-    typeof id === "number" && Number.isFinite(id)
-      ? String(id)
-      : typeof id === "string"
-        ? id
-        : undefined;
-  return (
-    (idText !== undefined && allowedProjectIds.includes(idText)) ||
-    (typeof pathWithNamespace === "string" && allowedProjectIds.includes(pathWithNamespace))
-  );
-}
-
-/**
- * GET /runners/:id is not project-scoped. Instance runner details are visible to
- * any authenticated user and can list projects outside GITLAB_ALLOWED_PROJECT_IDS.
- * Keep only projects on the effective allowlist, and drop groups because a group
- * path cannot be checked against a project allowlist.
- */
-function restrictRunnerDetailsToAllowlist(
-  runner: unknown,
-  allowedProjectIds: readonly string[]
-): unknown {
-  if (!isJsonObject(runner)) {
-    return runner;
-  }
-  const restricted: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(runner)) {
-    if (key === "groups") {
-      continue;
-    }
-    if (key === "projects" && Array.isArray(value)) {
-      restricted.projects = value.filter(project =>
-        projectIsInAllowlist(project, allowedProjectIds)
-      );
-      continue;
-    }
-    restricted[key] = value;
-  }
-  return restricted;
-}
-
-/**
- * Confirm the runner is among the runners available to an allowed project.
- * GitLab has no single-runner project read; membership is the paginated
- * GET /projects/:id/runners list, which includes ancestor group runners and
- * allowed instance runners. Fail closed when the list cannot be fully scanned.
- */
-async function assertRunnerAvailableToProject(projectId: string, runnerId: string): Promise<void> {
-  const effectiveProjectId = getEffectiveProjectId(decodeURIComponent(projectId));
-  let page = 1;
-
-  while (page <= MAX_PROJECT_RUNNER_LOOKUP_PAGES) {
-    const url = new URL(
-      `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/runners`
-    );
-    url.searchParams.set("per_page", String(PROJECT_RUNNER_LOOKUP_PAGE_SIZE));
-    url.searchParams.set("page", String(page));
-
-    const response = await fetch(url.toString(), {
-      ...getFetchConfig(),
-    });
-    await handleGitLabError(response);
-    const data: unknown = await response.json();
-    if (!Array.isArray(data)) {
-      throw new GitLabApiError(
-        `Could not verify runner ${runnerId} against project ${effectiveProjectId}`
-      );
-    }
-    if (data.some(entry => runnerEntryId(entry) === runnerId)) {
-      return;
-    }
-
-    const nextPageHeader = response.headers.get("x-next-page");
-    if (!nextPageHeader) {
-      throw new GitLabApiError("Runner not found");
-    }
-    const nextPage = Number.parseInt(nextPageHeader, 10);
-    if (!Number.isFinite(nextPage) || nextPage <= page) {
-      throw new ProjectAccessDeniedError(
-        `Access denied: Runner ${runnerId} could not be verified against project ${effectiveProjectId}`
-      );
-    }
-    page = nextPage;
-  }
-
-  throw new ProjectAccessDeniedError(
-    `Access denied: Runner ${runnerId} could not be verified against project ${effectiveProjectId}`
-  );
-}
-
-async function getRunner(runnerId: string, projectId?: string): Promise<unknown> {
-  const allowedProjectIds = getEffectiveAllowedProjectIds();
-  const decodedProjectId =
-    projectId === undefined || projectId.trim() === "" ? undefined : decodeURIComponent(projectId);
-  // GITLAB_PROJECT_ID is the default project, same as getEffectiveProjectId.
-  // It is not an allowlist, so runner details stay unfiltered unless
-  // GITLAB_ALLOWED_PROJECT_IDS is set.
-  if (
-    allowedProjectIds.length > 0 ||
-    decodedProjectId !== undefined ||
-    Boolean(GITLAB_PROJECT_ID)
-  ) {
-    await assertRunnerAvailableToProject(getEffectiveProjectId(decodedProjectId ?? ""), runnerId);
-  }
-
-  const url = new URL(`${getEffectiveApiUrl()}/runners/${encodeGitLabPathSegment(runnerId)}`);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (response.status === 404) {
-    throw new GitLabApiError("Runner not found", response);
-  }
-
-  await handleGitLabError(response);
-  const details = redactSensitiveGitLabFields(await response.json());
-  if (allowedProjectIds.length === 0) {
-    return details;
-  }
-  return restrictRunnerDetailsToAllowlist(details, allowedProjectIds);
 }
 
 /**
@@ -7797,341 +7115,6 @@ async function cancelPipeline(
 }
 
 /**
- * List pipeline schedules in a GitLab project
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {ListPipelineSchedulesOptions} options - Options for filtering pipeline schedules
- * @returns {Promise<GitLabPipelineSchedule[]>} List of pipeline schedules
- */
-async function listPipelineSchedules(
-  projectId: string,
-  options: Omit<z.infer<typeof ListPipelineSchedulesSchema>, "project_id"> = {}
-): Promise<GitLabPipelineSchedule[]> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabPipelineScheduleSchema).parse(data);
-}
-
-/**
- * Get details of a specific pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @returns {Promise<GitLabPipelineSchedule>} Pipeline schedule details
- */
-async function getPipelineSchedule(
-  projectId: string,
-  pipelineScheduleId: number | string
-): Promise<GitLabPipelineSchedule> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleSchema.parse(data);
-}
-
-/**
- * List the pipelines triggered by a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @param {ListPipelineSchedulePipelinesOptions} options - Pagination options
- * @returns {Promise<GitLabPipeline[]>} List of pipelines the schedule triggered
- */
-async function listPipelineSchedulePipelines(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  options: Omit<
-    z.infer<typeof ListPipelineSchedulePipelinesSchema>,
-    "project_id" | "pipeline_schedule_id"
-  > = {}
-): Promise<GitLabPipeline[]> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/pipelines`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabPipelineSchema).parse(data);
-}
-
-/**
- * Create a new pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {CreatePipelineScheduleOptions} options - The schedule's cron, description, ref and options
- * @returns {Promise<GitLabPipelineSchedule>} The created pipeline schedule
- */
-async function createPipelineSchedule(
-  projectId: string,
-  options: Omit<z.infer<typeof CreatePipelineScheduleSchema>, "project_id">
-): Promise<GitLabPipelineSchedule> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify(options),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleSchema.parse(data);
-}
-
-/**
- * Update an existing pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule to update
- * @param {UpdatePipelineScheduleOptions} options - The fields to change
- * @returns {Promise<GitLabPipelineSchedule>} The updated pipeline schedule
- */
-async function updatePipelineSchedule(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  options: Omit<z.infer<typeof UpdatePipelineScheduleSchema>, "project_id" | "pipeline_schedule_id">
-): Promise<GitLabPipelineSchedule> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-    body: JSON.stringify(options),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleSchema.parse(data);
-}
-
-/**
- * Delete a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule to delete
- * @returns {Promise<void>}
- */
-async function deletePipelineSchedule(
-  projectId: string,
-  pipelineScheduleId: number | string
-): Promise<void> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "DELETE",
-  });
-
-  await handleGitLabError(response);
-}
-
-/**
- * Run a pipeline schedule immediately, without changing its next scheduled run
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule to run
- * @returns {Promise<GitLabPipelineSchedulePlayResult>} GitLab's acknowledgement message
- */
-async function playPipelineSchedule(
-  projectId: string,
-  pipelineScheduleId: number | string
-): Promise<GitLabPipelineSchedulePlayResult> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/play`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineSchedulePlayResultSchema.parse(data);
-}
-
-/**
- * Take ownership of a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @returns {Promise<GitLabPipelineSchedule>} The pipeline schedule with its new owner
- */
-async function takeOwnershipPipelineSchedule(
-  projectId: string,
-  pipelineScheduleId: number | string
-): Promise<GitLabPipelineSchedule> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/take_ownership`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleSchema.parse(data);
-}
-
-/**
- * Get a single variable of a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @param {string} key - The key of the variable
- * @returns {Promise<GitLabPipelineScheduleVariable>} The pipeline schedule variable
- */
-async function getPipelineScheduleVariable(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  key: string
-): Promise<GitLabPipelineScheduleVariable> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/variables/${encodeGitLabPathSegment(key)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleVariableSchema.parse(data);
-}
-
-/**
- * Create a variable for a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @param {CreatePipelineScheduleVariableOptions} options - The variable's key, value and type
- * @returns {Promise<GitLabPipelineScheduleVariable>} The created pipeline schedule variable
- */
-async function createPipelineScheduleVariable(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  options: Omit<
-    z.infer<typeof CreatePipelineScheduleVariableSchema>,
-    "project_id" | "pipeline_schedule_id"
-  >
-): Promise<GitLabPipelineScheduleVariable> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/variables`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify(options),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleVariableSchema.parse(data);
-}
-
-/**
- * Update a variable of a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @param {string} key - The key of the variable to update
- * @param {UpdatePipelineScheduleVariableOptions} options - The new value and type
- * @returns {Promise<GitLabPipelineScheduleVariable>} The updated pipeline schedule variable
- */
-async function updatePipelineScheduleVariable(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  key: string,
-  options: Omit<
-    z.infer<typeof UpdatePipelineScheduleVariableSchema>,
-    "project_id" | "pipeline_schedule_id" | "key"
-  >
-): Promise<GitLabPipelineScheduleVariable> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/variables/${encodeGitLabPathSegment(key)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "PUT",
-    body: JSON.stringify(options),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabPipelineScheduleVariableSchema.parse(data);
-}
-
-/**
- * Delete a variable from a pipeline schedule
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {number|string} pipelineScheduleId - The ID of the pipeline schedule
- * @param {string} key - The key of the variable to delete
- * @returns {Promise<void>}
- */
-async function deletePipelineScheduleVariable(
-  projectId: string,
-  pipelineScheduleId: number | string,
-  key: string
-): Promise<void> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/pipeline_schedules/${encodeGitLabPathSegment(pipelineScheduleId)}/variables/${encodeGitLabPathSegment(key)}`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "DELETE",
-  });
-
-  await handleGitLabError(response);
-}
-
-/**
  * Run a manual job
  *
  * @param {string} projectId - The ID or URL-encoded path of the project
@@ -8479,244 +7462,6 @@ async function getUsers(usernames: string[]): Promise<GitLabUsersResponse> {
 }
 
 /**
- * List repository commits
- * 저장소 커밋 목록 조회
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {ListCommitsOptions} options - List commits options
- * @returns {Promise<GitLabCommit[]>} List of commits
- */
-async function listCommits(
-  projectId: string,
-  options: Omit<ListCommitsOptions, "project_id"> = {}
-): Promise<GitLabCommit[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/commits`
-  );
-
-  // Add query parameters
-  if (options.ref_name) url.searchParams.append("ref_name", options.ref_name);
-  if (options.since) url.searchParams.append("since", options.since);
-  if (options.until) url.searchParams.append("until", options.until);
-  if (options.path) url.searchParams.append("path", options.path);
-  if (options.author) url.searchParams.append("author", options.author);
-  if (options.all) url.searchParams.append("all", options.all.toString());
-  if (options.with_stats) url.searchParams.append("with_stats", options.with_stats.toString());
-  if (options.first_parent)
-    url.searchParams.append("first_parent", options.first_parent.toString());
-  if (options.order) url.searchParams.append("order", options.order);
-  if (options.trailers) url.searchParams.append("trailers", options.trailers.toString());
-  if (options.page) url.searchParams.append("page", options.page.toString());
-  if (options.per_page) url.searchParams.append("per_page", options.per_page.toString());
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-
-  const data = await response.json();
-  return z.array(GitLabCommitSchema).parse(data);
-}
-
-/**
- * Get a single commit
- * 단일 커밋 정보 조회
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {string} sha - The commit hash or name of a repository branch or tag
- * @param {boolean} [stats] - Include commit stats
- * @returns {Promise<GitLabCommit>} The commit details
- */
-async function getCommit(projectId: string, sha: string, stats?: boolean): Promise<GitLabCommit> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/commits/${encodeGitLabPathSegment(sha)}`
-  );
-
-  if (stats) {
-    url.searchParams.append("stats", "true");
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-
-  const data = await response.json();
-  return GitLabCommitSchema.parse(data);
-}
-
-/**
- * Get commit diff
- * 커밋 변경사항 조회
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {string} sha - The commit hash or name of a repository branch or tag
- * @param {boolean} [full_diff] - Whether to return the full diff or only first page
- * @returns {Promise<GitLabMergeRequestDiff[]>} The commit diffs
- */
-async function getCommitDiff(
-  projectId: string,
-  sha: string,
-  full_diff?: boolean
-): Promise<GitLabMergeRequestDiff[]> {
-  projectId = decodeURIComponent(projectId);
-  const baseUrl = `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/commits/${encodeGitLabPathSegment(sha)}/diff`;
-
-  const allDiffs: GitLabMergeRequestDiff[] = [];
-  let page = 1;
-
-  while (true) {
-    const url = new URL(baseUrl);
-
-    if (full_diff) {
-      url.searchParams.append("page", page.toString());
-      // Without per_page GitLab sends 20 diffs a page, so a threshold above 20 would stop
-      // after a full first page. The CLI path skips startup validation, so a NaN or
-      // out-of-range value is not sent and only the empty-page stop below applies.
-      if (
-        Number.isInteger(GITLAB_COMMIT_FILES_PER_PAGE) &&
-        GITLAB_COMMIT_FILES_PER_PAGE >= 1 &&
-        GITLAB_COMMIT_FILES_PER_PAGE <= 100
-      ) {
-        url.searchParams.append("per_page", GITLAB_COMMIT_FILES_PER_PAGE.toString());
-      }
-    }
-
-    const response = await fetch(url.toString(), {
-      ...getFetchConfig(),
-    });
-
-    await handleGitLabError(response);
-
-    const data = await response.json();
-    const diffs = z.array(GitLabDiffSchema).parse(data);
-
-    allDiffs.push(...diffs);
-
-    if (!full_diff) {
-      break;
-    }
-
-    // Stop on an empty page even when GITLAB_COMMIT_FILES_PER_PAGE is NaN (e.g. CLI path).
-    if (diffs.length === 0 || diffs.length < GITLAB_COMMIT_FILES_PER_PAGE) {
-      break;
-    }
-
-    page++;
-  }
-
-  return allDiffs;
-}
-
-/**
- * Get blame for a file at a specific ref.
- *
- * Wraps GitLab REST endpoint
- *   GET /projects/:id/repository/files/:file_path/blame?ref=
- * Returns an array of entries; each entry has `lines` (the source lines covered)
- * and `commit` (the commit that last changed those lines: id, author, message, ...).
- *
- * @param {string} projectId  - Project ID or URL-encoded path
- * @param {Omit<GetFileBlameOptions,"project_id">} options - file_path, ref, optional range_start/range_end
- * @returns {Promise<GitLabBlameEntry[]>} Blame entries in source order.
- */
-async function getFileBlame(
-  projectId: string,
-  options: Omit<GetFileBlameOptions, "project_id">
-): Promise<GitLabBlameEntry[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/files/${encodeGitLabPathSegment(options.file_path)}/blame`
-  );
-  url.searchParams.append("ref", options.ref);
-  if (options.range_start !== undefined && options.range_end !== undefined) {
-    url.searchParams.append("range[start]", options.range_start.toString());
-    url.searchParams.append("range[end]", options.range_end.toString());
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-
-  const data = await response.json();
-  return z.array(GitLabBlameEntrySchema).parse(data);
-}
-
-/**
- * List statuses for a commit.
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {string} sha - The commit hash or name of a repository branch or tag
- * @param {ListCommitStatusesOptions} options - List commit statuses options
- * @returns {Promise<GitLabCommitStatus[]>} List of commit statuses
- */
-async function listCommitStatuses(
-  projectId: string,
-  sha: string,
-  options: Omit<ListCommitStatusesOptions, "project_id" | "sha"> = {}
-): Promise<GitLabCommitStatus[]> {
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/commits/${encodeGitLabPathSegment(sha)}/statuses`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabCommitStatusSchema).parse(data);
-}
-
-/**
- * Create or update a commit status.
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {string} sha - The commit hash
- * @param {CreateCommitStatusOptions} options - Commit status fields
- * @returns {Promise<GitLabCommitStatus>} The created commit status
- */
-async function createCommitStatus(
-  projectId: string,
-  sha: string,
-  options: Omit<CreateCommitStatusOptions, "project_id" | "sha">
-): Promise<GitLabCommitStatus> {
-  if (options.name && options.context) {
-    throw new ToolInputError(
-      withRecoveryHint(
-        "Use either name or context when creating a commit status, not both.",
-        "pass only name or only context; both set the same status label."
-      )
-    );
-  }
-
-  projectId = decodeURIComponent(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/statuses/${encodeGitLabPathSegment(sha)}`
-  );
-
-  appendFilterParams(url.searchParams, options);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-  });
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabCommitStatusSchema.parse(data);
-}
-
-/**
  * Get the current authenticated user
  * 현재 인증된 사용자 가져오기
  *
@@ -8777,6 +7522,10 @@ async function myIssues(options: MyIssuesOptions = {}): Promise<GitLabIssue[]> {
 
   // Use listIssues with assignee_username filter
   const listIssuesOptions: Omit<z.infer<typeof ListIssuesSchema>, "project_id"> = {
+    // Without an explicit scope, the global /issues endpoint defaults to
+    // created_by_me, which silently drops issues assigned to the user but
+    // created by someone else.
+    scope: "assigned_to_me",
     state: options.state || "opened", // Default to "opened" if not specified
     labels: options.labels,
     milestone: options.milestone,
@@ -9382,31 +8131,9 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         }
       }
 
-      case "create_branch": {
-        const args = CreateBranchSchema.parse(params.arguments);
-        let ref = args.ref;
-        if (!ref) {
-          ref = await getDefaultBranchRef(args.project_id);
-        }
-
-        const branch = await createBranch(args.project_id, {
-          name: args.branch,
-          ref,
-        });
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branch) }],
-        };
-      }
-
-      case "get_branch_diffs": {
-        const args = GetBranchDiffsSchema.parse(params.arguments);
-        const diffResp = await getBranchDiffs(args.project_id, args.from, args.to, args.straight);
-        diffResp.diffs = filterDiffsByPatterns(diffResp.diffs, args.excluded_file_patterns);
-        return {
-          content: [{ type: "text", text: JSON.stringify(diffResp) }],
-        };
-      }
+      case "create_branch":
+      case "get_branch_diffs":
+        return await handleBranchToolCall(params);
 
       case "search_repositories": {
         const args = SearchRepositoriesSchema.parse(params.arguments);
@@ -10358,97 +9085,14 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "get_draft_note": {
-        const args = GetDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        const draftNote = await getDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "list_draft_notes": {
-        const args = ListDraftNotesSchema.parse(params.arguments);
-        const { project_id, merge_request_iid } = args;
-
-        const draftNotes = await listDraftNotes(project_id, merge_request_iid);
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNotes) }],
-        };
-      }
-
-      case "create_draft_note": {
-        const args = CreateDraftNoteSchema.parse(params.arguments);
-        const {
-          project_id,
-          merge_request_iid,
-          body,
-          in_reply_to_discussion_id,
-          position,
-          resolve_discussion,
-        } = args;
-
-        const draftNote = await createDraftNote(
-          project_id,
-          merge_request_iid,
-          body,
-          in_reply_to_discussion_id,
-          position,
-          resolve_discussion
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "update_draft_note": {
-        const args = UpdateDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id, body, position, resolve_discussion } =
-          args;
-
-        const draftNote = await updateDraftNote(
-          project_id,
-          merge_request_iid,
-          draft_note_id,
-          body,
-          position,
-          resolve_discussion
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(draftNote) }],
-        };
-      }
-
-      case "delete_draft_note": {
-        const args = DeleteDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        await deleteDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: "Draft note deleted successfully" }],
-        };
-      }
-
-      case "publish_draft_note": {
-        const args = PublishDraftNoteSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, draft_note_id } = args;
-
-        const publishedNote = await publishDraftNote(project_id, merge_request_iid, draft_note_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(publishedNote) }],
-        };
-      }
-
-      case "bulk_publish_draft_notes": {
-        const args = BulkPublishDraftNotesSchema.parse(params.arguments);
-        const { project_id, merge_request_iid, ...options } = args;
-
-        const publishedNotes = await bulkPublishDraftNotes(project_id, merge_request_iid, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(publishedNotes) }],
-        };
-      }
+      case "get_draft_note":
+      case "list_draft_notes":
+      case "create_draft_note":
+      case "update_draft_note":
+      case "delete_draft_note":
+      case "publish_draft_note":
+      case "bulk_publish_draft_notes":
+        return await handleDraftNoteToolCall(params);
 
       case "create_merge_request_thread": {
         const args = CreateMergeRequestThreadSchema.parse(params.arguments);
@@ -11000,127 +9644,18 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_deployments": {
-        const args = ListDeploymentsSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const deployments = await listDeployments(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(deployments) }],
-        };
-      }
+      case "list_deployments":
+      case "get_deployment":
+      case "create_deployment":
+      case "update_deployment":
+      case "delete_deployment":
+      case "list_deployment_merge_requests":
+      case "approve_deployment":
+        return await handleDeploymentToolCall(params);
 
-      case "get_deployment": {
-        const { project_id, deployment_id } = GetDeploymentSchema.parse(params.arguments);
-        const deployment = await getDeployment(project_id, deployment_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(deployment) }],
-        };
-      }
-
-      case "create_deployment": {
-        const { project_id, ...body } = CreateDeploymentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(await deploymentRequest(project_id, "", "POST", body)),
-            },
-          ],
-        };
-      }
-      case "update_deployment": {
-        const { project_id, deployment_id, ...body } = UpdateDeploymentSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}`,
-                  "PUT",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "delete_deployment": {
-        const { project_id, deployment_id } = GetDeploymentSchema.parse(params.arguments);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}`,
-                  "DELETE"
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "list_deployment_merge_requests": {
-        const { project_id, deployment_id, ...query } = ListDeploymentMergeRequestsSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}/merge_requests`,
-                  "GET",
-                  undefined,
-                  query
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "approve_deployment": {
-        const { project_id, deployment_id, ...body } = DeploymentApprovalSchema.parse(
-          params.arguments
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                await deploymentRequest(
-                  project_id,
-                  `/${encodeGitLabPathSegment(deployment_id)}/approval`,
-                  "POST",
-                  body
-                )
-              ),
-            },
-          ],
-        };
-      }
-      case "list_project_runners": {
-        const { project_id, ...options } = ListProjectRunnersSchema.parse(params.arguments);
-        const runners = await listProjectRunners(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(runners) }],
-        };
-      }
-
-      case "get_runner": {
-        const { runner_id, project_id } = GetRunnerSchema.parse(params.arguments);
-        const runner = await getRunner(runner_id, project_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(runner) }],
-        };
-      }
+      case "list_project_runners":
+      case "get_runner":
+        return await handleRunnerToolCall(params);
 
       case "list_environments":
       case "get_environment":
@@ -11243,171 +9778,19 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_pipeline_schedules": {
-        const args = ListPipelineSchedulesSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const schedules = await listPipelineSchedules(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(schedules) }],
-        };
-      }
-
-      case "get_pipeline_schedule": {
-        const { project_id, pipeline_schedule_id } = GetPipelineScheduleSchema.parse(
-          params.arguments
-        );
-        const schedule = await getPipelineSchedule(project_id, pipeline_schedule_id);
-        return {
-          content: [{ type: "text", text: JSON.stringify(schedule) }],
-        };
-      }
-
-      case "list_pipeline_schedule_pipelines": {
-        const args = ListPipelineSchedulePipelinesSchema.parse(params.arguments);
-        const { project_id, pipeline_schedule_id, ...options } = args;
-        const pipelines = await listPipelineSchedulePipelines(
-          project_id,
-          pipeline_schedule_id,
-          options
-        );
-        return {
-          content: [{ type: "text", text: JSON.stringify(pipelines) }],
-        };
-      }
-
-      case "create_pipeline_schedule": {
-        const args = CreatePipelineScheduleSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const schedule = await createPipelineSchedule(project_id, options);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Created pipeline schedule #${schedule.id} "${schedule.description}" on ${schedule.ref} (cron: ${schedule.cron} ${schedule.cron_timezone ?? "UTC"}). Active: ${schedule.active}\nNext run: ${schedule.next_run_at ?? "not scheduled"}`,
-            },
-          ],
-        };
-      }
-
-      case "update_pipeline_schedule": {
-        const args = UpdatePipelineScheduleSchema.parse(params.arguments);
-        const { project_id, pipeline_schedule_id, ...options } = args;
-        const schedule = await updatePipelineSchedule(project_id, pipeline_schedule_id, options);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Updated pipeline schedule #${schedule.id} "${schedule.description}" on ${schedule.ref} (cron: ${schedule.cron} ${schedule.cron_timezone ?? "UTC"}). Active: ${schedule.active}\nNext run: ${schedule.next_run_at ?? "not scheduled"}`,
-            },
-          ],
-        };
-      }
-
-      case "delete_pipeline_schedule": {
-        const { project_id, pipeline_schedule_id } = DeletePipelineScheduleSchema.parse(
-          params.arguments
-        );
-        await deletePipelineSchedule(project_id, pipeline_schedule_id);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Deleted pipeline schedule #${pipeline_schedule_id}`,
-            },
-          ],
-        };
-      }
-
-      case "play_pipeline_schedule": {
-        const { project_id, pipeline_schedule_id } = PlayPipelineScheduleSchema.parse(
-          params.arguments
-        );
-        const result = await playPipelineSchedule(project_id, pipeline_schedule_id);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Ran pipeline schedule #${pipeline_schedule_id} immediately; the next scheduled run is unchanged. GitLab responded: ${result.message ?? "accepted"}`,
-            },
-          ],
-        };
-      }
-
-      case "take_ownership_pipeline_schedule": {
-        const { project_id, pipeline_schedule_id } = TakeOwnershipPipelineScheduleSchema.parse(
-          params.arguments
-        );
-        const schedule = await takeOwnershipPipelineSchedule(project_id, pipeline_schedule_id);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Took ownership of pipeline schedule #${schedule.id} "${schedule.description}". Owner: ${schedule.owner?.username ?? "unknown"}`,
-            },
-          ],
-        };
-      }
-
-      case "get_pipeline_schedule_variable": {
-        const { project_id, pipeline_schedule_id, key } = GetPipelineScheduleVariableSchema.parse(
-          params.arguments
-        );
-        const variable = await getPipelineScheduleVariable(project_id, pipeline_schedule_id, key);
-        return {
-          content: [{ type: "text", text: JSON.stringify(variable) }],
-        };
-      }
-
-      case "create_pipeline_schedule_variable": {
-        const args = CreatePipelineScheduleVariableSchema.parse(params.arguments);
-        const { project_id, pipeline_schedule_id, ...options } = args;
-        const variable = await createPipelineScheduleVariable(
-          project_id,
-          pipeline_schedule_id,
-          options
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Created variable '${variable.key}' on pipeline schedule #${pipeline_schedule_id}`,
-            },
-          ],
-        };
-      }
-
-      case "update_pipeline_schedule_variable": {
-        const args = UpdatePipelineScheduleVariableSchema.parse(params.arguments);
-        const { project_id, pipeline_schedule_id, key, ...options } = args;
-        const variable = await updatePipelineScheduleVariable(
-          project_id,
-          pipeline_schedule_id,
-          key,
-          options
-        );
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Updated variable '${variable.key}' on pipeline schedule #${pipeline_schedule_id}`,
-            },
-          ],
-        };
-      }
-
-      case "delete_pipeline_schedule_variable": {
-        const { project_id, pipeline_schedule_id, key } =
-          DeletePipelineScheduleVariableSchema.parse(params.arguments);
-        await deletePipelineScheduleVariable(project_id, pipeline_schedule_id, key);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Deleted variable '${key}' from pipeline schedule #${pipeline_schedule_id}`,
-            },
-          ],
-        };
-      }
+      case "list_pipeline_schedules":
+      case "get_pipeline_schedule":
+      case "list_pipeline_schedule_pipelines":
+      case "create_pipeline_schedule":
+      case "update_pipeline_schedule":
+      case "delete_pipeline_schedule":
+      case "play_pipeline_schedule":
+      case "take_ownership_pipeline_schedule":
+      case "get_pipeline_schedule_variable":
+      case "create_pipeline_schedule_variable":
+      case "update_pipeline_schedule_variable":
+      case "delete_pipeline_schedule_variable":
+        return await handlePipelineScheduleToolCall(params);
 
       case "play_pipeline_job": {
         const { project_id, job_id, job_variables_attributes, job_inputs } =
@@ -11613,56 +9996,13 @@ async function handleToolCall(params: any, context: ToolCallContext) {
       case "get_group_milestone_burndown_events":
         return await handleMilestoneToolCall(params);
 
-      case "list_commits": {
-        const args = ListCommitsSchema.parse(params.arguments);
-        const commits = await listCommits(args.project_id, args);
-        return {
-          content: [{ type: "text", text: JSON.stringify(commits) }],
-        };
-      }
-
-      case "get_commit": {
-        const args = GetCommitSchema.parse(params.arguments);
-        const commit = await getCommit(args.project_id, args.sha, args.stats);
-        return {
-          content: [{ type: "text", text: JSON.stringify(commit) }],
-        };
-      }
-
-      case "get_commit_diff": {
-        const args = GetCommitDiffSchema.parse(params.arguments);
-        const diff = await getCommitDiff(args.project_id, args.sha, args.full_diff);
-        return {
-          content: [{ type: "text", text: JSON.stringify(diff) }],
-        };
-      }
-
-      case "get_file_blame": {
-        const args = GetFileBlameSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const blame = await getFileBlame(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(blame) }],
-        };
-      }
-
-      case "list_commit_statuses": {
-        const args = ListCommitStatusesSchema.parse(params.arguments);
-        const { project_id, sha, ...options } = args;
-        const statuses = await listCommitStatuses(project_id, sha, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(statuses) }],
-        };
-      }
-
-      case "create_commit_status": {
-        const args = CreateCommitStatusSchema.parse(params.arguments);
-        const { project_id, sha, ...options } = args;
-        const status = await createCommitStatus(project_id, sha, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(status) }],
-        };
-      }
+      case "list_commits":
+      case "get_commit":
+      case "get_commit_diff":
+      case "get_file_blame":
+      case "list_commit_statuses":
+      case "create_commit_status":
+        return await handleCommitToolCall(params);
 
       case "list_group_iterations":
       case "get_group_iteration":
@@ -11902,262 +10242,16 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "get_branch": {
-        const args = GetBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const branch = GitLabBranchSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branch) }],
-        };
-      }
-
-      case "list_branches": {
-        const args = ListBranchesSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches`
-        );
-
-        if (args.search) {
-          url.searchParams.append("search", args.search);
-        }
-        if (args.page) {
-          url.searchParams.append("page", args.page.toString());
-        }
-        if (args.per_page) {
-          url.searchParams.append("per_page", args.per_page.toString());
-        }
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const branches = z.array(GitLabBranchSchema).parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branches) }],
-        };
-      }
-
-      case "delete_branch": {
-        const args = DeleteBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "DELETE",
-        });
-
-        await handleGitLabError(response);
-
-        return {
-          content: [
-            { type: "text", text: JSON.stringify({ status: "deleted", branch: args.branch_name }) },
-          ],
-        };
-      }
-
-      case "list_protected_branches": {
-        const args = ListProtectedBranchesSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches`
-        );
-        if (args.search) url.searchParams.append("search", args.search);
-        if (args.page) url.searchParams.append("page", String(args.page));
-        if (args.per_page) url.searchParams.append("per_page", String(args.per_page));
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = z.array(GitLabProtectedBranchSchema).parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "get_protected_branch": {
-        const args = GetProtectedBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "protect_branch": {
-        const args = ProtectBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches`
-        );
-
-        const body: Record<string, unknown> = { name: args.branch_name };
-        if (args.push_access_level !== undefined) body.push_access_level = args.push_access_level;
-        if (args.merge_access_level !== undefined)
-          body.merge_access_level = args.merge_access_level;
-        if (args.unprotect_access_level !== undefined)
-          body.unprotect_access_level = args.unprotect_access_level;
-        if (args.allow_force_push !== undefined) body.allow_force_push = args.allow_force_push;
-        if (args.code_owner_approval_required !== undefined)
-          body.code_owner_approval_required = args.code_owner_approval_required;
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "update_protected_branch": {
-        const args = UpdateProtectedBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const body: Record<string, unknown> = {};
-        if (args.allow_force_push !== undefined) body.allow_force_push = args.allow_force_push;
-        if (args.code_owner_approval_required !== undefined)
-          body.code_owner_approval_required = args.code_owner_approval_required;
-        if (args.allowed_to_push?.length) body.allowed_to_push = args.allowed_to_push;
-        if (args.allowed_to_merge?.length) body.allowed_to_merge = args.allowed_to_merge;
-        if (args.allowed_to_unprotect?.length)
-          body.allowed_to_unprotect = args.allowed_to_unprotect;
-
-        // GitLab docs: keep at least one unprotect grant, or the rule can no longer be
-        // changed or removed. Only requests that destroy an unprotect record pay for this GET.
-        // Best-effort preflight: PATCH has no conditional update, so a change made to the
-        // rule between this GET and the PATCH is not detected.
-        if (args.allowed_to_unprotect?.some(entry => entry._destroy === true)) {
-          const destroyedIds = new Set(
-            args.allowed_to_unprotect
-              .filter(entry => entry._destroy === true)
-              .map(entry => entry.id)
-          );
-          const currentResponse = await fetch(url.toString(), {
-            ...getFetchConfig(),
-          });
-          await handleGitLabError(currentResponse);
-          const current = GitLabProtectedBranchSchema.parse(await currentResponse.json());
-          // Records without an id cannot be destroyed by id, so they stay.
-          const kept = (current.unprotect_access_levels ?? []).filter(
-            record => record.id === undefined || !destroyedIds.has(record.id)
-          ).length;
-          // Entries with an id change an existing record; only entries without one add a grant.
-          const added = args.allowed_to_unprotect.filter(
-            entry => entry._destroy !== true && entry.id === undefined
-          ).length;
-          if (kept + added === 0) {
-            throw new ToolInputError(
-              `Refusing to update protected branch '${args.branch_name}': this request would remove every allowed_to_unprotect record, and GitLab advises keeping at least one so the rule can still be changed or removed. Keep one existing record or add a replacement entry in the same request.`
-            );
-          }
-        }
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "unprotect_branch": {
-        const args = UnprotectBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "DELETE",
-        });
-
-        await handleGitLabError(response);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ status: "unprotected", branch: args.branch_name }),
-            },
-          ],
-        };
-      }
-
-      case "update_default_branch": {
-        const args = UpdateDefaultBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "PUT",
-          body: JSON.stringify({ default_branch: args.default_branch }),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                status: "updated",
-                default_branch: args.default_branch,
-                project: redactSensitiveGitLabFields(data),
-              }),
-            },
-          ],
-        };
-      }
+      case "get_branch":
+      case "list_branches":
+      case "delete_branch":
+      case "list_protected_branches":
+      case "get_protected_branch":
+      case "protect_branch":
+      case "update_protected_branch":
+      case "unprotect_branch":
+      case "update_default_branch":
+        return await handleBranchToolCall(params);
 
       default:
         throw new Error(`Unknown tool: ${params.name}`);

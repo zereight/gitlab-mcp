@@ -166,7 +166,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 - [x] [`create_issue`](../tools/issues.md#create_issue) — `test/test-permission-mode.ts`, `test/test-token-optimizations.ts`
 - [x] [`list_issues`](../tools/issues.md#list_issues) — `test/dynamic-api-url-allowlist.test.ts`, `test/response-masking.test.ts`, `test/test-dynamic-project-scope.ts`, `test/test-list-issues.ts`, `test/test-token-optimizations.ts`
-- [x] [`my_issues`](../tools/issues.md#my_issues) — `test/response-masking.test.ts`, `test/test-health-check.ts`
+- [x] [`my_issues`](../tools/issues.md#my_issues) — `test/response-masking.test.ts`, `test/test-health-check.ts`, `test/test-my-issues.ts`
 - [x] [`get_issue`](../tools/issues.md#get_issue) — `test/test-issue-description-patch.ts`, `test/test-update-issue-slim.ts`
 - [x] [`update_issue`](../tools/issues.md#update_issue) — `test/test-update-issue-slim.ts`
 - [x] [`update_issue_description_patch`](../tools/issues.md#update_issue_description_patch) — `test/test-issue-description-patch.ts`
