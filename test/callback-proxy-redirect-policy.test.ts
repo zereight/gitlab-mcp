@@ -328,7 +328,10 @@ describe("callback proxy: redirect URI allowlist and consent", () => {
     assert.match(csrf!, /SameSite=Lax/);
 
     const html = await res.text();
-    assert.ok(html.includes("http://localhost:19999"), "page should show where the code goes");
+    const details = html.split("<form")[0];
+    assert.match(details, /An app on this device/);
+    assert.ok(details.includes(LOOPBACK_REDIRECT), "page should show where the code goes");
+    assert.strictEqual(details.match(/localhost:19999/g)?.length, 1);
     assert.ok(html.includes("My Editor via GitLab MCP Server"));
     assert.ok(!html.includes(mock.getUrl()), "GitLab URL must not appear before approval");
   });

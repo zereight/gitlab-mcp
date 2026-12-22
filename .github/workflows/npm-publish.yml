@@ -11,12 +11,13 @@ on:
   push:
     branches: [main]
     # Inputs of the published package: everything tsconfig.build.json
-    # compiles, plus the package and TypeScript config.
+    # compiles, plus the consent stylesheet, package and TypeScript config.
     paths:
       - "**.ts"
       - "!test/**"
       - "!scripts/**"
       - "!mcp-server/**"
+      - "oauth-consent.css"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"

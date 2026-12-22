@@ -3,6 +3,7 @@
 # Include specific files and directories
 !*.ts
 !auth
+!oauth-consent.css
 !mcp-server
 !masking
 !package-lock.json
