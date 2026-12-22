@@ -51,8 +51,9 @@ node --import tsx/esm --test --experimental-test-isolation=none test/utils/commi
   files to `test/path-segment-encoding.test.ts`.
 - **Fetch in tool modules:** read the shared `fetch` at call time through `getFetch()`. It is
   replaced when the cookie file changes.
-- **Permission modes:** a new tool that only reads goes in `readOnlyTools`; one that deletes
-  goes in `deleteTools`, or `modify` mode will expose it.
+- **Permission modes:** a new tool that only reads goes in `readOnlyTools`. One that deletes
+  goes in both `deleteTools`, or `modify` mode will expose it, and `destructiveTools`, or the
+  mock tests fail.
 - **stdout:** in stdio mode it carries only JSON-RPC. Log through the logger, which writes to
   stderr. Do not add `console.log`.
 - **Secrets:** never put tokens, cookies or `Authorization` headers in logs, errors, tests or
