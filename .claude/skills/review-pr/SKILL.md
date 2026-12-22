@@ -39,9 +39,11 @@ Check out the pull request in a separate worktree, not over your own changes.
 
 - Every project ID goes through `getEffectiveProjectId()`. A project outside
   `GITLAB_ALLOWED_PROJECT_IDS` is refused before any request is sent.
-- URL path values use `encodeGitLabPathSegment()` or `encodeGitLabPath()`.
+- Single URL path values use `encodeGitLabPathSegment()`. `encodeGitLabPath()` is only for paths
+  whose slashes stay in the URL.
 - New tools are in the right sets in `tools/registry.ts`: `readOnlyTools`, `deleteTools`,
-  `destructiveTools`. Check `readonly` and `modify` modes.
+  `destructiveTools`. Stop, cancel and unprotect tools count as deletes. Check `readonly` and
+  `modify` modes.
 - Tokens stay out of logs, errors and redirects to another origin.
 - Over HTTP, a request without credentials cannot use the server's own token.
 - New regular expressions do not backtrack badly on long input.

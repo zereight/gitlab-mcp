@@ -46,14 +46,17 @@ node --import tsx/esm --test --experimental-test-isolation=none test/utils/commi
 
 - **Project scope:** pass every project ID through `getEffectiveProjectId()`. It applies the
   project allowlist.
-- **URL paths:** build path segments with `encodeGitLabPathSegment()` or
-  `encodeGitLabPath()`, not `encodeURIComponent()`, which lets `../` through. Add new tool
-  files to `test/path-segment-encoding.test.ts`.
+- **URL paths:** encode a single value, such as a project ID, with
+  `encodeGitLabPathSegment()`. Use `encodeGitLabPath()` only where the slashes must stay in the
+  URL. `encodeURIComponent()` does not reject `../`. Add new tool files to
+  `test/path-segment-encoding.test.ts`.
 - **Fetch in tool modules:** read the shared `fetch` at call time through `getFetch()`. It is
   replaced when the cookie file changes.
-- **Permission modes:** a new tool that only reads goes in `readOnlyTools`. One that deletes
-  goes in both `deleteTools`, or `modify` mode will expose it, and `destructiveTools`, or the
-  mock tests fail.
+- **Permission modes:** a new tool that only reads goes in `readOnlyTools`. One that deletes or
+  tears something down (delete, stop, cancel, unprotect) goes in both `deleteTools`, or
+  `modify` mode will expose it, and `destructiveTools`, or the mock tests fail. A tool that
+  can both read and delete, like `gitlab_api_request`, stays out of `deleteTools` and checks
+  the mode on each call; follow `MIXED_ACCESS_TOOLS` in `tools/registry.ts`.
 - **stdout:** in stdio mode it carries only JSON-RPC. Log through the logger, which writes to
   stderr. Do not add `console.log`.
 - **Secrets:** never put tokens, cookies or `Authorization` headers in logs, errors, tests or
