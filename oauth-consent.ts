@@ -14,7 +14,7 @@
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import type { Request, Response } from "express";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { redirectUriMatches } from "@modelcontextprotocol/server-legacy/auth";
@@ -199,8 +199,44 @@ function describeRedirect(redirectUri: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
+function readConsentOverrides(file: string): string {
+  // Opening a FIFO must not wait for a writer before we can check the file type.
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw new Error("GITLAB_OAUTH_CONSENT_CSS_FILE must point to a regular file");
+    }
+    const buffer = Buffer.alloc(64 * 1024 + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const count = readSync(fd, buffer, size, buffer.length - size, size);
+      if (count === 0) {
+        return buffer.toString("utf8", 0, size).replace(/^\uFEFF/, "");
+      }
+      size += count;
+    }
+    throw new Error("GITLAB_OAUTH_CONSENT_CSS_FILE must be at most 64 KiB");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function loadConsentStyles(): string {
+  const defaults = readFileSync(new URL("./oauth-consent.css", import.meta.url), "utf8");
+  const file = process.env.GITLAB_OAUTH_CONSENT_CSS_FILE;
+  if (!file?.trim()) {
+    return defaults;
+  }
+
+  const overrides = readConsentOverrides(file);
+  if (/<\/style/i.test(overrides)) {
+    throw new Error("GITLAB_OAUTH_CONSENT_CSS_FILE must contain CSS without closing style tags");
+  }
+  return `${defaults}\n${overrides}`;
+}
+
 export class ConsentGate {
-  private readonly _styles = readFileSync(new URL("./oauth-consent.css", import.meta.url), "utf8");
+  private readonly _styles = loadConsentStyles();
   private readonly _resourceName: string;
   private readonly _secure: boolean;
   private readonly _rememberKey: Buffer;
