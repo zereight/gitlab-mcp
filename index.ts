@@ -394,6 +394,7 @@ import {
 } from "./tools/dependency-proxy.js";
 import { configureReleaseTools, handleReleaseToolCall } from "./tools/releases.js";
 import { configureSearchTools, handleSearchToolCall } from "./tools/search.js";
+import { configureBranchTools, handleBranchToolCall } from "./tools/branches.js";
 import { configureCiTools, handleCiToolCall } from "./tools/ci.js";
 import { configureCommitTools, handleCommitToolCall } from "./tools/commits.js";
 import {
@@ -435,8 +436,6 @@ import {
   CancelPipelineJobSchema,
   ErasePipelineJobSchema,
   CancelPipelineSchema,
-  CreateBranchOptionsSchema,
-  CreateBranchSchema,
   CreateIssueNoteSchema,
   CreateIssueOptionsSchema,
   CreateIssueSchema,
@@ -459,13 +458,6 @@ import {
   CreateRepositoryOptionsSchema,
   CreateRepositorySchema,
   CreateGroupSchema,
-  DeleteBranchSchema,
-  GetProtectedBranchSchema,
-  ListProtectedBranchesSchema,
-  ProtectBranchSchema,
-  UpdateProtectedBranchSchema,
-  UnprotectBranchSchema,
-  UpdateDefaultBranchSchema,
   DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteIssueEmojiReactionSchema,
@@ -475,8 +467,6 @@ import {
   DeleteMergeRequestNoteEmojiReactionSchema,
   type FileOperation,
   ForkRepositorySchema,
-  GetBranchDiffsSchema,
-  GetBranchSchema,
   GetFileContentsSchema,
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
@@ -502,8 +492,6 @@ import {
   GitLabCurrentUserSchema,
   type GitLabCommit,
   GitLabCommitSchema,
-  GitLabCompareResult,
-  GitLabCompareResultSchema,
   type GitLabContent,
   GitLabContentSchema,
   type GitLabCreateUpdateFileResponse,
@@ -517,8 +505,6 @@ import {
   GitLabDiscussionSchema,
   type GitLabFork,
   GitLabForkSchema,
-  GitLabBranchSchema,
-  GitLabProtectedBranchSchema,
   GitLabGroupSchema,
   type GitLabIssue,
   GitLabIssueSchema,
@@ -539,8 +525,6 @@ import {
   type GitLabProjectMember,
   GitLabProjectMemberSchema,
   GitLabProjectSchema,
-  type GitLabReference,
-  GitLabReferenceSchema,
   type GitLabRepository,
   GitLabRepositorySchema,
   type GitLabSearchResponse,
@@ -551,7 +535,6 @@ import {
   GitLabUserSchema,
   type GitLabUsersResponse,
   GitLabUsersResponseSchema,
-  ListBranchesSchema,
   ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
   ListIssueLabelEventsSchema,
@@ -1912,6 +1895,13 @@ configureCommitTools({
   handleGitLabError,
   getEffectiveProjectId,
 });
+configureBranchTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  getDefaultBranchRef,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
 configureDependencyProxyTools({
   getFetch: () => fetch,
   handleGitLabError,
@@ -2104,37 +2094,6 @@ async function forkProject(projectId: string, namespace?: string): Promise<GitLa
   await handleGitLabError(response);
   const data = await response.json();
   return GitLabForkSchema.parse(data);
-}
-
-/**
- * Create a new branch in a GitLab project
- * 새로운 브랜치 생성 (Create a new branch)
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {z.infer<typeof CreateBranchOptionsSchema>} options - Branch creation options
- * @returns {Promise<GitLabReference>} The created branch reference
- */
-async function createBranch(
-  projectId: string,
-  options: z.infer<typeof CreateBranchOptionsSchema>
-): Promise<GitLabReference> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  const effectiveProjectId = getEffectiveProjectId(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/repository/branches`
-  );
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify({
-      branch: options.name,
-      ref: options.ref,
-    }),
-  });
-
-  await handleGitLabError(response);
-  return GitLabReferenceSchema.parse(await response.json());
 }
 
 /**
@@ -5963,50 +5922,6 @@ async function getMergeRequestFileDiff(
 }
 
 /**
- * Get branch comparison diffs
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {string} from - The branch name or commit SHA to compare from
- * @param {string} to - The branch name or commit SHA to compare to
- * @param {boolean} [straight] - Comparison method: false for '...' (default), true for '--'
- * @returns {Promise<GitLabCompareResult>} Branch comparison results
- */
-async function getBranchDiffs(
-  projectId: string,
-  from: string,
-  to: string,
-  straight?: boolean
-): Promise<GitLabCompareResult> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/compare`
-  );
-
-  url.searchParams.append("from", from);
-  url.searchParams.append("to", to);
-
-  if (straight !== undefined) {
-    url.searchParams.append("straight", straight.toString());
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorBody}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabCompareResultSchema.parse(data);
-}
-
-/**
  * Update a merge request
  * MR 업데이트 함수 (Function to update merge request)
  *
@@ -8216,31 +8131,9 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         }
       }
 
-      case "create_branch": {
-        const args = CreateBranchSchema.parse(params.arguments);
-        let ref = args.ref;
-        if (!ref) {
-          ref = await getDefaultBranchRef(args.project_id);
-        }
-
-        const branch = await createBranch(args.project_id, {
-          name: args.branch,
-          ref,
-        });
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branch) }],
-        };
-      }
-
-      case "get_branch_diffs": {
-        const args = GetBranchDiffsSchema.parse(params.arguments);
-        const diffResp = await getBranchDiffs(args.project_id, args.from, args.to, args.straight);
-        diffResp.diffs = filterDiffsByPatterns(diffResp.diffs, args.excluded_file_patterns);
-        return {
-          content: [{ type: "text", text: JSON.stringify(diffResp) }],
-        };
-      }
+      case "create_branch":
+      case "get_branch_diffs":
+        return await handleBranchToolCall(params);
 
       case "search_repositories": {
         const args = SearchRepositoriesSchema.parse(params.arguments);
@@ -10349,262 +10242,16 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "get_branch": {
-        const args = GetBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const branch = GitLabBranchSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branch) }],
-        };
-      }
-
-      case "list_branches": {
-        const args = ListBranchesSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches`
-        );
-
-        if (args.search) {
-          url.searchParams.append("search", args.search);
-        }
-        if (args.page) {
-          url.searchParams.append("page", args.page.toString());
-        }
-        if (args.per_page) {
-          url.searchParams.append("per_page", args.per_page.toString());
-        }
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const branches = z.array(GitLabBranchSchema).parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(branches) }],
-        };
-      }
-
-      case "delete_branch": {
-        const args = DeleteBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "DELETE",
-        });
-
-        await handleGitLabError(response);
-
-        return {
-          content: [
-            { type: "text", text: JSON.stringify({ status: "deleted", branch: args.branch_name }) },
-          ],
-        };
-      }
-
-      case "list_protected_branches": {
-        const args = ListProtectedBranchesSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches`
-        );
-        if (args.search) url.searchParams.append("search", args.search);
-        if (args.page) url.searchParams.append("page", String(args.page));
-        if (args.per_page) url.searchParams.append("per_page", String(args.per_page));
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = z.array(GitLabProtectedBranchSchema).parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "get_protected_branch": {
-        const args = GetProtectedBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "protect_branch": {
-        const args = ProtectBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches`
-        );
-
-        const body: Record<string, unknown> = { name: args.branch_name };
-        if (args.push_access_level !== undefined) body.push_access_level = args.push_access_level;
-        if (args.merge_access_level !== undefined)
-          body.merge_access_level = args.merge_access_level;
-        if (args.unprotect_access_level !== undefined)
-          body.unprotect_access_level = args.unprotect_access_level;
-        if (args.allow_force_push !== undefined) body.allow_force_push = args.allow_force_push;
-        if (args.code_owner_approval_required !== undefined)
-          body.code_owner_approval_required = args.code_owner_approval_required;
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "update_protected_branch": {
-        const args = UpdateProtectedBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const body: Record<string, unknown> = {};
-        if (args.allow_force_push !== undefined) body.allow_force_push = args.allow_force_push;
-        if (args.code_owner_approval_required !== undefined)
-          body.code_owner_approval_required = args.code_owner_approval_required;
-        if (args.allowed_to_push?.length) body.allowed_to_push = args.allowed_to_push;
-        if (args.allowed_to_merge?.length) body.allowed_to_merge = args.allowed_to_merge;
-        if (args.allowed_to_unprotect?.length)
-          body.allowed_to_unprotect = args.allowed_to_unprotect;
-
-        // GitLab docs: keep at least one unprotect grant, or the rule can no longer be
-        // changed or removed. Only requests that destroy an unprotect record pay for this GET.
-        // Best-effort preflight: PATCH has no conditional update, so a change made to the
-        // rule between this GET and the PATCH is not detected.
-        if (args.allowed_to_unprotect?.some(entry => entry._destroy === true)) {
-          const destroyedIds = new Set(
-            args.allowed_to_unprotect
-              .filter(entry => entry._destroy === true)
-              .map(entry => entry.id)
-          );
-          const currentResponse = await fetch(url.toString(), {
-            ...getFetchConfig(),
-          });
-          await handleGitLabError(currentResponse);
-          const current = GitLabProtectedBranchSchema.parse(await currentResponse.json());
-          // Records without an id cannot be destroyed by id, so they stay.
-          const kept = (current.unprotect_access_levels ?? []).filter(
-            record => record.id === undefined || !destroyedIds.has(record.id)
-          ).length;
-          // Entries with an id change an existing record; only entries without one add a grant.
-          const added = args.allowed_to_unprotect.filter(
-            entry => entry._destroy !== true && entry.id === undefined
-          ).length;
-          if (kept + added === 0) {
-            throw new ToolInputError(
-              `Refusing to update protected branch '${args.branch_name}': this request would remove every allowed_to_unprotect record, and GitLab advises keeping at least one so the rule can still be changed or removed. Keep one existing record or add a replacement entry in the same request.`
-            );
-          }
-        }
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-
-        await handleGitLabError(response);
-        const data = GitLabProtectedBranchSchema.parse(await response.json());
-        return {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-        };
-      }
-
-      case "unprotect_branch": {
-        const args = UnprotectBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/protected_branches/${encodeGitLabPathSegment(args.branch_name)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "DELETE",
-        });
-
-        await handleGitLabError(response);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ status: "unprotected", branch: args.branch_name }),
-            },
-          ],
-        };
-      }
-
-      case "update_default_branch": {
-        const args = UpdateDefaultBranchSchema.parse(params.arguments);
-        const projectId = decodeURIComponent(args.project_id);
-        const effectiveProjectId = getEffectiveProjectId(projectId);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "PUT",
-          body: JSON.stringify({ default_branch: args.default_branch }),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                status: "updated",
-                default_branch: args.default_branch,
-                project: redactSensitiveGitLabFields(data),
-              }),
-            },
-          ],
-        };
-      }
+      case "get_branch":
+      case "list_branches":
+      case "delete_branch":
+      case "list_protected_branches":
+      case "get_protected_branch":
+      case "protect_branch":
+      case "update_protected_branch":
+      case "unprotect_branch":
+      case "update_default_branch":
+        return await handleBranchToolCall(params);
 
       default:
         throw new Error(`Unknown tool: ${params.name}`);
