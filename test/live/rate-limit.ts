@@ -5,9 +5,10 @@
  * This suite hits the Free burst limit
  * (https://docs.gitlab.com/user/gitlab_com/rate_limits/). The live suite spends one
  * token on direct REST calls and on the MCP servers it spawns, so a run can hit 429.
- * These helpers wait out a 429 and send again, within fixed bounds. Every other
- * response, error result, or thrown error comes back from the first attempt unchanged,
- * so a real failure still fails the test.
+ * These helpers wait out a 429 and send again, within fixed bounds. With `retryOutage`
+ * they do the same for a GitLab outage. Every other response, error result, or thrown
+ * error comes back from the first attempt unchanged, so a real failure still fails the
+ * test.
  */
 
 import { Client } from "@modelcontextprotocol/client";
@@ -40,10 +41,46 @@ export function isRateLimitText(text: string): boolean {
   return RATE_LIMIT_TEXT.test(text);
 }
 
+// A gateway status, or the 400 GitLab sends when it cannot connect to Gitaly.
+const OUTAGE_STATUSES = new Set([502, 503, 504]);
+const GITALY_DOWN_TEXT = "connections to all backends failing";
+
 export interface BackoffIo {
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
   now?: () => number;
+}
+
+export interface BackoffOptions extends BackoffIo {
+  /**
+   * Also retry a GitLab outage: 502, 503, 504, or a 400 saying Gitaly is unreachable.
+   * Unlike a 429, the failed request may have been carried out, so set this only for a
+   * read, or for a write that is refused, or does no harm, when it is carried out twice.
+   */
+  retryOutage?: boolean;
+}
+
+function outageCause(status: number | undefined, text: string): string | undefined {
+  if (status !== undefined && OUTAGE_STATUSES.has(status)) return String(status);
+  if (status === 400 && text.includes(GITALY_DOWN_TEXT)) return "400, Gitaly unreachable";
+  return undefined;
+}
+
+function explicitStatus(text: string): number | undefined {
+  const match = EXPLICIT_STATUS_TEXT.exec(text);
+  return match === null ? undefined : Number(match[1] ?? match[2]);
+}
+
+// Why this response should be sent again; undefined when it should not.
+async function responseCause(
+  response: Response,
+  retryOutage: boolean | undefined
+): Promise<string | undefined> {
+  if (response.status === 429) return "429";
+  if (!retryOutage) return undefined;
+  // Read a copy, so a 400 that is not an outage is returned with its body intact.
+  const text = response.status === 400 ? await response.clone().text() : "";
+  return outageCause(response.status, text);
 }
 
 function resolveIo(io: BackoffIo) {
@@ -87,29 +124,33 @@ export async function sleepInChunks(
 const seconds = (ms: number) => Math.ceil(ms / 1000);
 
 /**
- * Calls `send` again after a 429, honoring Retry-After, then RateLimit-Reset, then
- * 2^attempt seconds. Returns the last 429 after MAX_ATTEMPTS, or as soon as the
- * waits would pass MAX_TOTAL_WAIT_MS. `send` builds a new request each time.
+ * Calls `send` again after a 429, or an outage with `retryOutage`, honoring Retry-After,
+ * then RateLimit-Reset, then 2^attempt seconds. Returns the last such response after
+ * MAX_ATTEMPTS, or as soon as the waits would pass MAX_TOTAL_WAIT_MS. `send` builds a
+ * new request each time.
  */
 export async function fetchWithBackoff(
   send: () => Promise<Response>,
-  io: BackoffIo = {}
+  options: BackoffOptions = {}
 ): Promise<Response> {
-  const { sleep, log, now } = resolveIo(io);
+  const { sleep, log, now } = resolveIo(options);
   let waited = 0;
   for (let attempt = 0; ; attempt++) {
     const response = await send();
-    if (response.status !== 429) return response;
+    const cause = await responseCause(response, options.retryOutage);
+    if (cause === undefined) return response;
     if (attempt + 1 >= MAX_ATTEMPTS) {
-      log(`GitLab returned 429 ${MAX_ATTEMPTS} times; giving up`);
+      log(`GitLab returned ${cause} ${MAX_ATTEMPTS} times; giving up`);
       return response;
     }
     const wait = retryDelayMs(response, attempt, now());
     if (waited + wait > MAX_TOTAL_WAIT_MS) {
-      log(`GitLab returned 429; a ${seconds(wait)}s wait passes the 5 minute ceiling; giving up`);
+      log(
+        `GitLab returned ${cause}; a ${seconds(wait)}s wait passes the 5 minute ceiling; giving up`
+      );
       return response;
     }
-    log(`GitLab returned 429; retrying in ${seconds(wait)}s`);
+    log(`GitLab returned ${cause}; retrying in ${seconds(wait)}s`);
     // Free the connection; the caller only reads the response it gets back.
     await response.body?.cancel().catch(() => undefined);
     await sleepInChunks(wait, sleep);
@@ -150,7 +191,14 @@ function isGraphqlRateLimitData(result: CallToolResult): boolean {
   }
 }
 
-// undefined: not a rate limit. Otherwise the Retry-After the server forwarded, if any.
+interface RetryReason {
+  cause: string;
+  /** The Retry-After the server forwarded, if any. */
+  retryAfter?: string;
+}
+
+const RATE_LIMIT_CAUSE = "rate limit (429)";
+
 function rateLimitOf(result: CallToolResult): { retryAfter?: string } | undefined {
   if (result.isError !== true) return isGraphqlRateLimitData(result) ? {} : undefined;
   const meta = result._meta?.[HTTP_ERROR_META];
@@ -162,6 +210,30 @@ function rateLimitOf(result: CallToolResult): { retryAfter?: string } | undefine
   return isRateLimitText(textOf(result)) ? {} : undefined;
 }
 
+function outageOf(text: string, status = explicitStatus(text)): RetryReason | undefined {
+  const cause = outageCause(status, text);
+  return cause === undefined ? undefined : { cause: `outage (${cause})` };
+}
+
+// Why this tool result should be asked for again; undefined when it should not.
+function resultReason(
+  result: CallToolResult,
+  retryOutage: boolean | undefined
+): RetryReason | undefined {
+  const limited = rateLimitOf(result);
+  if (limited) return { cause: RATE_LIMIT_CAUSE, ...limited };
+  if (!retryOutage || result.isError !== true) return undefined;
+  const meta = result._meta?.[HTTP_ERROR_META];
+  const status = isRecord(meta) && typeof meta.status === "number" ? meta.status : undefined;
+  return outageOf(textOf(result), status);
+}
+
+function errorReason(error: unknown, retryOutage: boolean | undefined): RetryReason | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (isRateLimitText(error.message)) return { cause: RATE_LIMIT_CAUSE };
+  return retryOutage ? outageOf(error.message) : undefined;
+}
+
 /**
  * client.callTool, called again when GitLab rate-limited it: an error result with
  * HTTP status 429 or 429 wording, or a thrown error with 429 wording. An explicit
@@ -170,15 +242,16 @@ function rateLimitOf(result: CallToolResult): { retryAfter?: string } | undefine
  * retry 1, 30 s for retries 2 and 3. So if retry 1 used Retry-After and retry 2 has
  * none, retry 2 waits 30 s. Any other result or error, such as a refused stale
  * last_commit_id, is returned or thrown from the first call. GitLab refuses a 429
- * request without running it, so a mutation is safe to send again.
+ * request without running it, so a mutation is safe to send again. With `retryOutage`
+ * an outage is retried on the same schedule; see BackoffOptions for when that is safe.
  */
 export async function callToolWithBackoff(
   client: ToolCaller | Client,
   name: string,
   args: Record<string, unknown> = {},
-  io: BackoffIo = {}
+  options: BackoffOptions = {}
 ): Promise<CallToolResult> {
-  const { sleep, log, now } = resolveIo(io);
+  const { sleep, log, now } = resolveIo(options);
   const call = (): Promise<CallToolResult> =>
     client instanceof Client
       ? (client.callTool({ name, arguments: args }) as Promise<CallToolResult>)
@@ -186,15 +259,15 @@ export async function callToolWithBackoff(
   let waited = 0;
   for (let retry = 0; ; retry++) {
     let last: { result: CallToolResult } | { error: unknown };
-    let retryAfter: string | undefined;
+    let reason: RetryReason | undefined;
     try {
       const result = await call();
-      const limited = rateLimitOf(result);
-      if (!limited) return result;
+      reason = resultReason(result, options.retryOutage);
+      if (!reason) return result;
       last = { result };
-      retryAfter = limited.retryAfter;
     } catch (error) {
-      if (!(error instanceof Error && isRateLimitText(error.message))) throw error;
+      reason = errorReason(error, options.retryOutage);
+      if (!reason) throw error;
       last = { error };
     }
     const settle = (): CallToolResult => {
@@ -202,18 +275,18 @@ export async function callToolWithBackoff(
       return last.result;
     };
     if (retry >= TOOL_RETRY_WAITS_MS.length) {
-      log(`${name}: GitLab rate limit (429) after ${retry} retries; giving up`);
+      log(`${name}: GitLab ${reason.cause} after ${retry} retries; giving up`);
       return settle();
     }
-    const advertised = retryAfterMs(retryAfter, now());
+    const advertised = retryAfterMs(reason.retryAfter, now());
     const wait = Number.isNaN(advertised) ? TOOL_RETRY_WAITS_MS[retry] : Math.max(advertised, 0);
     if (waited + wait > MAX_TOTAL_WAIT_MS) {
       log(
-        `${name}: GitLab rate limit (429); a ${seconds(wait)}s wait passes the 5 minute ceiling; giving up`
+        `${name}: GitLab ${reason.cause}; a ${seconds(wait)}s wait passes the 5 minute ceiling; giving up`
       );
       return settle();
     }
-    log(`${name}: GitLab rate limit (429); retrying in ${seconds(wait)}s`);
+    log(`${name}: GitLab ${reason.cause}; retrying in ${seconds(wait)}s`);
     await sleepInChunks(wait, sleep);
     waited += wait;
   }

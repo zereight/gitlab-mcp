@@ -190,7 +190,7 @@ function toolHarness(...outcomes: Outcome[]) {
     },
   };
   const run = () => callToolWithBackoff(client, "fake_tool", { project_id: "1" }, io);
-  return { calls, waits, logs, run };
+  return { client, calls, waits, logs, run };
 }
 
 describe("live rate limit: callToolWithBackoff", () => {
@@ -381,5 +381,112 @@ describe("live rate limit: callToolWithBackoff", () => {
       { name: "fake_tool", arguments: { project_id: "1" } },
     ]);
     assert.deepEqual(waits, [15_000]);
+  });
+});
+
+const GITALY_DOWN =
+  '{"message":"14:connections to all backends failing; last error: UNKNOWN: Connection refused."}';
+
+describe("live rate limit: retryOutage", () => {
+  test("fetchWithBackoff retries 502, 503, 504 and a Gitaly connection failure", async () => {
+    for (const [status, body, cause] of [
+      [502, "<html>Bad gateway</html>", "502"],
+      [503, "", "503"],
+      [504, "", "504"],
+      [400, GITALY_DOWN, "400, Gitaly unreachable"],
+    ] as const) {
+      const { io, waits, logs } = recorder();
+      const replies = [new Response(body, { status }), new Response("ok", { status: 201 })];
+      let calls = 0;
+      const response = await fetchWithBackoff(async () => replies[calls++], {
+        ...io,
+        retryOutage: true,
+      });
+      assert.equal(response, replies[1], cause);
+      assert.deepEqual(waits, [1000], cause);
+      assert.deepEqual(logs, [`GitLab returned ${cause}; retrying in 1s`]);
+    }
+  });
+
+  test("fetchWithBackoff returns other statuses at once, body intact", async () => {
+    for (const status of [200, 400, 401, 403, 404, 409, 500]) {
+      const { io, waits } = recorder();
+      const sent = new Response(`body ${status}`, { status });
+      let calls = 0;
+      const response = await fetchWithBackoff(
+        async () => {
+          calls++;
+          return sent;
+        },
+        { ...io, retryOutage: true }
+      );
+      assert.equal(response, sent);
+      assert.equal(calls, 1);
+      assert.deepEqual(waits, []);
+      assert.equal(await response.text(), `body ${status}`);
+    }
+  });
+
+  test("fetchWithBackoff gives up after 5 attempts and returns the last outage body", async () => {
+    const { io, waits, logs } = recorder();
+    let calls = 0;
+    const response = await fetchWithBackoff(
+      async () => {
+        calls++;
+        return new Response(GITALY_DOWN, { status: 400 });
+      },
+      { ...io, retryOutage: true }
+    );
+    assert.equal(calls, 5);
+    assert.deepEqual(waits, [1000, 2000, 4000, 8000]);
+    assert.equal(await response.text(), GITALY_DOWN);
+    assert.equal(logs.at(-1), "GitLab returned 400, Gitaly unreachable 5 times; giving up");
+  });
+
+  const outages: Outcome[] = [
+    errorResult("GitLab API error: 502 Bad Gateway\n<!DOCTYPE html>", { status: 502 }),
+    errorResult("GitLab API error: 503 Service Unavailable"),
+    errorResult(`GitLab API error: 400 Bad Request\n${GITALY_DOWN}`, { status: 400 }),
+    new Error("Failed to call tool 'fake_tool': GitLab API error: 504 Gateway Timeout"),
+  ];
+
+  test("callToolWithBackoff retries an outage result or error only when asked to", async () => {
+    for (const outage of outages) {
+      const { io, waits } = recorder();
+      const h = toolHarness(outage, OK);
+      assert.equal(
+        await callToolWithBackoff(h.client, "fake_tool", {}, { ...io, retryOutage: true }),
+        OK
+      );
+      assert.deepEqual(waits, [15_000]);
+
+      const off = toolHarness(outage, OK);
+      if (outage instanceof Error) {
+        await assert.rejects(off.run(), thrown => thrown === outage);
+      } else {
+        assert.equal(await off.run(), outage);
+      }
+      assert.equal(off.calls.length, 1);
+    }
+  });
+
+  test("callToolWithBackoff returns a refusal or a non-outage error at once", async () => {
+    for (const result of [
+      STALE_COMMIT,
+      errorResult("GitLab API error: 500 Internal Server Error", { status: 500 }),
+      // The HTTP status wins over a status quoted in the text.
+      errorResult("GitLab API error: 502 in a title", { status: 404 }),
+      errorResult("Project 502 is not in GITLAB_ALLOWED_PROJECT_IDS"),
+      { content: [{ type: "text", text: "GitLab API error: 502" }] } satisfies CallToolResult,
+    ]) {
+      const { io, waits } = recorder();
+      const h = toolHarness(result, OK);
+      assert.equal(
+        await callToolWithBackoff(h.client, "fake_tool", {}, { ...io, retryOutage: true }),
+        result
+      );
+      assert.equal(h.calls.length, 1);
+      assert.deepEqual(waits, []);
+    }
   });
 });

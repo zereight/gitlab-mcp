@@ -20,8 +20,8 @@
  * Skips without a token or TEST_GROUP_ID (a group the token can upload to, numeric ID
  * or full path). If GitLab answers the upload with 403 (no access to the group) or 404
  * (unknown group), the tests that need it skip with the status and GitLab's message.
- * Any other setup failure, 401 and a 429 that outlasts the retries included, fails the
- * run. The allowlist uses TEST_PROJECT_ID when set, else project 1; the server never
+ * Any other setup failure, 401 and a 429 or GitLab outage that outlasts the retries
+ * included, fails the run. The allowlist uses TEST_PROJECT_ID when set, else project 1; the server never
  * requests that project on these paths.
  */
 
@@ -78,7 +78,9 @@ async function callDownload(
 ): Promise<ToolOutcome> {
   assert.ok(client, "MCP client should be connected");
   try {
-    const result = await callToolWithBackoff(client, "download_attachment", args);
+    const result = await callToolWithBackoff(client, "download_attachment", args, {
+      retryOutage: true,
+    });
     return { isError: result.isError === true, text: redact(textOf(result)) };
   } catch (error) {
     return { isError: true, text: redact(error instanceof Error ? error.message : String(error)) };
@@ -172,12 +174,17 @@ describe(
     before(async () => {
       root = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-e2e-group-upload-"));
 
-      // FormData is built per attempt: a 429 retry sends a new request.
-      const response = await fetchWithBackoff(() => {
-        const form = new FormData();
-        form.append("file", new Blob([content], { type: "text/plain" }), uploadName);
-        return gitlab("POST", `${groupPath}/uploads`, form);
-      });
+      // FormData is built per attempt: a retry sends a new request. If an upload that
+      // got a 5xx was stored anyway, that copy stays in the group, as it would without a
+      // retry: the response that names its secret is lost.
+      const response = await fetchWithBackoff(
+        () => {
+          const form = new FormData();
+          form.append("file", new Blob([content], { type: "text/plain" }), uploadName);
+          return gitlab("POST", `${groupPath}/uploads`, form);
+        },
+        { retryOutage: true }
+      );
       const body = redact(await response.text());
       // 403 and 404 mean TEST_GROUP_ID does not fit this token. Anything else fails.
       if (response.status === 403 || response.status === 404) {
