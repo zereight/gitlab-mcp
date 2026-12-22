@@ -12,7 +12,8 @@ WORKDIR /app
 # runs the prepare script, which builds build/.
 RUN --mount=type=cache,target=/root/.npm npm ci
 
-RUN --mount=type=cache,target=/root/.npm-production npm ci --ignore-scripts --omit-dev
+# Replace node_modules with production dependencies for the release stage.
+RUN --mount=type=cache,target=/root/.npm-production npm ci --ignore-scripts --omit=dev
 
 FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS release
 
@@ -24,12 +25,13 @@ WORKDIR /app
 COPY --from=builder /app/build /app/build
 COPY --from=builder /app/package.json /app/package.json
 COPY --from=builder /app/package-lock.json /app/package-lock.json
+# Copied, not installed here: this stage is Alpine, so npm would hit the arm64
+# crash described above. Safe while no production dependency has native code.
+COPY --from=builder /app/node_modules /app/node_modules
 
 ENV NODE_ENV=production
 
 EXPOSE 3002
-
-RUN npm ci --ignore-scripts --omit-dev
 
 USER node
 
