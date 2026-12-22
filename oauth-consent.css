@@ -1,0 +1,127 @@
+:root {
+  --bg: #ffffff;
+  --bg-sub: #f6f8fa;
+  --border: #d0d7de;
+  --text: #1f2328;
+  --text-muted: #59636e;
+  --accent: #116329;
+  --on-accent: var(--bg);
+  --warning: #9a6700;
+  --focus: #0969da;
+  --radius: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --bg-sub: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-muted: #8b949e;
+    --accent: #3fb950;
+    --warning: #d29922;
+    --focus: #58a6ff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  padding: 1rem;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  font:
+    1rem/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  color: var(--text);
+  background: var(--bg-sub);
+}
+main {
+  width: min(100%, 34rem);
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.6rem;
+  line-height: 1.25;
+}
+p {
+  margin: 0;
+  color: var(--text-muted);
+}
+dl {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  background: var(--bg-sub);
+  border-radius: var(--radius);
+}
+dt {
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+dd + dt {
+  margin-top: 1rem;
+}
+dd {
+  margin: 0.125rem 0 0;
+}
+.target {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+code {
+  font:
+    0.875rem/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.warn {
+  border-left: 3px solid var(--warning);
+  padding-left: 0.8rem;
+  color: inherit;
+  font-size: 0.925rem;
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+button {
+  flex: 1 1 7rem;
+  padding: 0.65rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: inherit;
+  background: var(--bg);
+}
+button:hover {
+  background: var(--bg-sub);
+}
+button[value="approve"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: transparent;
+}
+button[value="approve"]:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
