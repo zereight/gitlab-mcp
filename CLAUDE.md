@@ -55,9 +55,11 @@ node --import tsx/esm --test --experimental-test-isolation=none test/utils/commi
 - **Permission modes:** a new tool that only reads goes in `readOnlyTools`. One that deletes or
   tears something down (delete, stop, cancel, unprotect) goes in both `deleteTools`, or
   `modify` mode will expose it, and `destructiveTools`, or the mock tests fail. A tool that
-  can both read and delete, like `gitlab_api_request`, goes in `readOnlyTools`,
+  can both read and delete or tear down, like `gitlab_api_request`, goes in `readOnlyTools`,
   `destructiveTools` and `MIXED_ACCESS_TOOLS`, but not in `deleteTools`, which would hide its
-  reads too. Its handler must refuse writes in `readonly` mode and deletes in `modify` mode.
+  reads too. Its handler must refuse writes in `readonly` mode and deletes and teardowns in
+  `modify` mode, as `execute_graphql` does. `gitlab_api_request` is the documented exception:
+  in `modify` it rejects only HTTP `DELETE`.
 - **stdout:** in stdio mode it carries only JSON-RPC. Log through the logger, which writes to
   stderr. Do not add `console.log`.
 - **Secrets:** never put tokens, cookies or `Authorization` headers in logs, errors, tests or
