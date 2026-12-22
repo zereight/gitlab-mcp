@@ -181,6 +181,17 @@ Conventions enforced by CI:
 
 6. **Review** — a maintainer will review. We try to respond within a few days. Small, focused PRs get merged fastest. Changes to permissions, auth, tokens, network, or default behavior need maintainer approval.
 
+## Working with Claude Code
+
+The repository includes what Claude Code needs to work on it:
+
+- [`CLAUDE.md`](https://github.com/zereight/gitlab-mcp/blob/main/CLAUDE.md) has the commands, the code layout, and the rules that are easy to break.
+- [`/review-pr <number>`](https://github.com/zereight/gitlab-mcp/blob/main/.claude/skills/review-pr/SKILL.md) reviews a pull request for behavior and security. You can run it on your own change before you ask for a review.
+
+You do not need Claude to contribute. If Claude helped write a commit, keep the
+`Co-Authored-By: Claude` trailer that Claude Code adds. You are responsible for
+the change either way, so read it and test it before you open the pull request.
+
 ## Documentation contributions
 
 This site is generated from `docs/` with

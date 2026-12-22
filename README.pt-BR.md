@@ -9,6 +9,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
+[![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#mantido-com-claude)
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [Português (Brasil)](./README.pt-BR.md)
 
@@ -783,6 +784,17 @@ npm run test:integration
 ```
 
 Todos os testes de autorização remota usam um servidor GitLab mockado e não exigem credenciais reais do GitLab.
+
+## Mantido com Claude
+
+Contribuidores e o mantenedor desenvolvem este projeto com o Claude, e os resultados já foram publicados: uma correção que mantém tokens fora dos logs de debug, correções de CSRF e XSS no OAuth, listas de projetos permitidos por sessão, a ferramenta `update_file_patch` e mais. O mantenedor também usa o Claude para revisar pull requests e decide o que é mesclado e publicado.
+
+- [Built with Claude](./docs/reference/built-with-claude.md) (em inglês) lista o que foi publicado, com o pull request e a versão de cada mudança.
+- Commits escritos com o Claude o citam como coautor: [veja esses commits](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits).
+- O [`CLAUDE.md`](./CLAUDE.md) passa ao Claude Code as regras de build, testes e segurança do projeto.
+- Quem contribui pode fazer o mesmo tipo de revisão: abra o repositório no Claude Code e use [`/review-pr <número>`](./.claude/skills/review-pr/SKILL.md).
+
+Este é um projeto independente, sem vínculo com a Anthropic nem endosso dela.
 
 ## Patrocínio 💖
 
