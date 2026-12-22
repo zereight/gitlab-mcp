@@ -224,8 +224,9 @@ function resultReason(
   if (limited) return { cause: RATE_LIMIT_CAUSE, ...limited };
   if (!retryOutage || result.isError !== true) return undefined;
   const meta = result._meta?.[HTTP_ERROR_META];
-  const status = isRecord(meta) && typeof meta.status === "number" ? meta.status : undefined;
-  return outageOf(textOf(result), status);
+  const { status, retryAfter } = isRecord(meta) ? meta : {};
+  const outage = outageOf(textOf(result), typeof status === "number" ? status : undefined);
+  return outage && typeof retryAfter === "string" ? { ...outage, retryAfter } : outage;
 }
 
 function errorReason(error: unknown, retryOutage: boolean | undefined): RetryReason | undefined {

@@ -470,6 +470,29 @@ describe("live rate limit: retryOutage", () => {
     }
   });
 
+  test("callToolWithBackoff honors the Retry-After forwarded with an outage", async () => {
+    const outage = (retryAfter: string) =>
+      errorResult("GitLab API error: 503 Service Unavailable", { status: 503, retryAfter });
+    const short = recorder();
+    const h = toolHarness(outage("20"), OK);
+    assert.equal(
+      await callToolWithBackoff(h.client, "fake_tool", {}, { ...short.io, retryOutage: true }),
+      OK
+    );
+    assert.deepEqual(short.waits, [20_000]);
+
+    // Above the 5 minute ceiling: returned at once.
+    const long = recorder();
+    const result = outage("600");
+    const over = toolHarness(result, OK);
+    assert.equal(
+      await callToolWithBackoff(over.client, "fake_tool", {}, { ...long.io, retryOutage: true }),
+      result
+    );
+    assert.equal(over.calls.length, 1);
+    assert.deepEqual(long.waits, []);
+  });
+
   test("callToolWithBackoff returns a refusal or a non-outage error at once", async () => {
     for (const result of [
       STALE_COMMIT,
