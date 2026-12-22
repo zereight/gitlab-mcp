@@ -45,10 +45,11 @@
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "build": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && npm run copy:css && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "copy:css": "node -e \"const fs = require('fs'); fs.mkdirSync('build', { recursive: true }); fs.copyFileSync('oauth-consent.css', 'build/oauth-consent.css')\"",
     "prepare": "npm run build",
     "dev": "npm run build && node build/index.js",
-    "watch": "tsc -p tsconfig.build.json --watch",
+    "watch": "npm run copy:css && tsc -p tsconfig.build.json --watch",
     "changelog": "auto-changelog -p",
     "test": "npm run test:all",
     "test:all": "npm run build && npm run test:mock && npm run test:live",

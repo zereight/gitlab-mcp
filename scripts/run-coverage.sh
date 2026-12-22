@@ -29,6 +29,7 @@ trap restore_build EXIT
 echo "Building with source maps for coverage..." >&2
 node -e "require('fs').rmSync('build',{recursive:true,force:true})"
 tsc -p tsconfig.build.json --sourceMap
+npm run copy:css
 node -e "require('fs').chmodSync('build/index.js', '755')"
 
 # One c8 invocation: the report step reads the build/*.js.map files, so it must

@@ -73,6 +73,9 @@ npm run watch      # tsc --watch in one terminal
 node build/index.js   # restart this as needed in another
 ```
 
+Watch mode copies `oauth-consent.css` only at startup. After editing it, run
+`npm run copy:css` before restarting the server.
+
 See [Environment Variables](docs/configuration/environment-variables.md) for
 the complete list of flags the server understands.
 

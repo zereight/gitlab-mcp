@@ -14,6 +14,7 @@
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Request, Response } from "express";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { redirectUriMatches } from "@modelcontextprotocol/server-legacy/auth";
@@ -193,12 +194,13 @@ function safeEqual(a: string, b: string): boolean {
 function describeRedirect(redirectUri: string): string {
   const url = new URL(redirectUri);
   if (LOOPBACK_HOSTS.has(url.hostname)) {
-    return `an app on your own computer (${url.protocol}//${url.host})`;
+    return "An app on this device";
   }
   return `${url.protocol}//${url.host}`;
 }
 
 export class ConsentGate {
+  private readonly _styles = readFileSync(new URL("./oauth-consent.css", import.meta.url), "utf8");
   private readonly _resourceName: string;
   private readonly _secure: boolean;
   private readonly _rememberKey: Buffer;
@@ -342,16 +344,18 @@ export class ConsentGate {
     this._sendPage(
       res,
       200,
-      "Approve MCP client",
-      `<p>An MCP client wants to use ${escapeHtml(this._resourceName)} with your GitLab account.</p>
-    <p class="label">After you sign in to GitLab, access is sent to</p>
-    <p class="target">${escapeHtml(describeRedirect(params.redirectUri))}</p>
-    <p class="uri">${escapeHtml(params.redirectUri)}</p>
-    <p class="label">Client name (chosen by the client, not verified)</p>
-    <p>${escapeHtml(clientName)}</p>
-    <p class="label">Requested scopes</p>
-    <p>${escapeHtml(scopes)}</p>
-    <p class="warn">Approve only if you started this sign-in from your own MCP client and you recognize the address above.</p>
+      "Allow GitLab access?",
+      `<p>This MCP client wants to use ${escapeHtml(this._resourceName)} on your behalf.</p>
+    <dl>
+      <dt>Who gets access</dt>
+      <dd class="target">${escapeHtml(describeRedirect(params.redirectUri))}</dd>
+      <dd><code>${escapeHtml(params.redirectUri)}</code></dd>
+      <dt>Client name (unverified)</dt>
+      <dd><bdi>${escapeHtml(clientName)}</bdi></dd>
+      <dt>Requested scopes</dt>
+      <dd><code>${escapeHtml(scopes)}</code></dd>
+    </dl>
+    <p class="warn">Only approve if you started this sign-in and recognize the address.</p>
     <form method="post">
       ${hidden}
       <button type="submit" name="consent_action" value="approve">Approve</button>
@@ -378,15 +382,7 @@ export class ConsentGate {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #1f1f1f; }
-    .label { margin-bottom: 0.2rem; color: #555; font-size: 0.9rem; }
-    .label + p { margin-top: 0; }
-    .target { font-size: 1.25rem; font-weight: 600; }
-    .uri { word-break: break-all; color: #555; font-family: ui-monospace, monospace; font-size: 0.85rem; }
-    .warn { margin: 1.5rem 0; }
-    button { font-size: 1rem; padding: 0.5rem 1.25rem; margin-right: 0.5rem; }
-  </style>
+  <style>${this._styles}</style>
 </head>
 <body>
   <main>
