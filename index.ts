@@ -409,6 +409,7 @@ import {
   handlePipelineTriggerToolCall,
 } from "./tools/pipeline-triggers.js";
 import { configureRunnerTools, handleRunnerToolCall } from "./tools/runners.js";
+import { configureUserTools, handleUserToolCall } from "./tools/users.js";
 import { configureDraftNoteTools, handleDraftNoteToolCall } from "./tools/draft-notes.js";
 import {
   configureVulnerabilityTools,
@@ -485,11 +486,6 @@ import {
   GetProjectSchema,
   type GetRepositoryTreeOptions,
   GetRepositoryTreeSchema,
-  GetUsersSchema,
-  GetUserSchema,
-  GitLabUserFullSchema,
-  WhoAmISchema,
-  GitLabCurrentUserSchema,
   type GitLabCommit,
   GitLabCommitSchema,
   type GitLabContent,
@@ -522,8 +518,6 @@ import {
   GitLabPipelineJobSchema,
   GitLabPipelineSchema,
   type GitLabProject,
-  type GitLabProjectMember,
-  GitLabProjectMemberSchema,
   GitLabProjectSchema,
   type GitLabRepository,
   GitLabRepositorySchema,
@@ -533,8 +527,6 @@ import {
   GitLabTreeItemSchema,
   type GitLabUser,
   GitLabUserSchema,
-  type GitLabUsersResponse,
-  GitLabUsersResponseSchema,
   ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
   ListIssueLabelEventsSchema,
@@ -558,10 +550,6 @@ import {
   ListPipelineJobsSchema,
   type ListPipelinesOptions,
   ListPipelinesSchema,
-  type ListProjectMembersOptions,
-  ListProjectMembersSchema,
-  type ListGroupMembersOptions,
-  ListGroupMembersSchema,
   ListProjectsSchema,
   MarkdownUploadSchema,
   MarkdownUploadRemoteSchema,
@@ -1901,6 +1889,13 @@ configureBranchTools({
   getEffectiveProjectId,
   getDefaultBranchRef,
   createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+});
+configureUserTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  rejectIfStrictProjectScope,
+  throwUserApiScopeErrorUnlessRateLimitedAsync,
 });
 configureDependencyProxyTools({
   getFetch: () => fetch,
@@ -7415,53 +7410,6 @@ async function getRepositoryTree(
 }
 
 /**
- * Get a single user from GitLab
- *
- * @param {string} username - The username to look up
- * @returns {Promise<GitLabUser | null>} The user data, or null when GitLab has no such user.
- * HTTP and response-shape errors are thrown so the tool call reports them as errors.
- */
-async function getUser(username: string): Promise<GitLabUser | null> {
-  const url = new URL(`${getEffectiveApiUrl()}/users`);
-  url.searchParams.append("username", username);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-
-  // GitLab returns an array of the users that match the username; an empty array means
-  // no such user. Any other shape is a failed lookup, not a missing user, so it throws.
-  const users = z.array(z.looseObject({ username: z.string() })).parse(await response.json());
-
-  // GitLab usernames are looked up case-insensitively ("Username search is
-  // case-insensitive" in the Users API docs) and returned in their stored spelling.
-  const wanted = username.toLowerCase();
-  const exactMatch = users.find(user => user.username.toLowerCase() === wanted);
-  return exactMatch ? GitLabUserSchema.parse(exactMatch) : null;
-}
-
-/**
- * Get multiple users from GitLab
- *
- * @param {string[]} usernames - Array of usernames to look up
- * @returns {Promise<GitLabUsersResponse>} Object with usernames as keys and user objects or null as values.
- * A username GitLab does not know maps to null; a failed lookup (HTTP error, rate limit,
- * unexpected response) throws so the tool call returns an error instead of a "not found".
- */
-async function getUsers(usernames: string[]): Promise<GitLabUsersResponse> {
-  const users: Record<string, GitLabUser | null> = {};
-
-  // Process usernames sequentially to avoid rate limiting
-  for (const username of usernames) {
-    users[username] = await getUser(username);
-  }
-
-  return GitLabUsersResponseSchema.parse(users);
-}
-
-/**
  * Get the current authenticated user
  * 현재 인증된 사용자 가져오기
  *
@@ -7544,78 +7492,6 @@ async function myIssues(options: MyIssuesOptions = {}): Promise<GitLabIssue[]> {
     listIssuesOptions.assignee_id = currentUser.id;
   }
   return listIssues(effectiveProjectId, listIssuesOptions);
-}
-
-/**
- * List members of a GitLab project
- * GitLab 프로젝트 멤버 목록 조회
- *
- * @param {string} projectId - Project ID or URL-encoded path
- * @param {Omit<ListProjectMembersOptions, "project_id">} options - Options for filtering members
- * @returns {Promise<GitLabProjectMember[]>} List of project members
- */
-async function listProjectMembers(
-  projectId: string,
-  options: Omit<ListProjectMembersOptions, "project_id"> = {}
-): Promise<GitLabProjectMember[]> {
-  projectId = decodeURIComponent(projectId);
-  const effectiveProjectId = getEffectiveProjectId(projectId);
-  const membersPath = options.include_inheritance ? "members/all" : "members";
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/${membersPath}`
-  );
-
-  // Add query parameters
-  if (options.query) url.searchParams.append("query", options.query);
-  if (options.user_ids) {
-    options.user_ids.forEach(id => url.searchParams.append("user_ids[]", id.toString()));
-  }
-  if (options.skip_users) {
-    options.skip_users.forEach(id => url.searchParams.append("skip_users[]", id.toString()));
-  }
-  if (options.per_page) url.searchParams.append("per_page", options.per_page.toString());
-  if (options.page) url.searchParams.append("page", options.page.toString());
-
-  const response = await fetch(url.toString(), getFetchConfig());
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabProjectMemberSchema).parse(data);
-}
-
-/**
- * List members of a GitLab group
- * GitLab 그룹 멤버 목록 조회
- *
- * @param {string} groupId - Group ID or URL-encoded path
- * @param {Omit<ListGroupMembersOptions, "group_id">} options - Options for filtering members
- * @returns {Promise<GitLabProjectMember[]>} List of group members
- */
-async function listGroupMembers(
-  groupId: string,
-  options: Omit<ListGroupMembersOptions, "group_id"> = {}
-): Promise<GitLabProjectMember[]> {
-  groupId = decodeURIComponent(groupId);
-  const membersPath = options.include_inheritance ? "members/all" : "members";
-  const url = new URL(
-    `${getEffectiveApiUrl()}/groups/${encodeGitLabPathSegment(groupId)}/${membersPath}`
-  );
-
-  if (options.query) url.searchParams.append("query", options.query);
-  if (options.user_ids) {
-    options.user_ids.forEach(id => url.searchParams.append("user_ids[]", id.toString()));
-  }
-  if (options.skip_users) {
-    options.skip_users.forEach(id => url.searchParams.append("skip_users[]", id.toString()));
-  }
-  if (options.per_page) url.searchParams.append("per_page", options.per_page.toString());
-  if (options.page) url.searchParams.append("page", options.page.toString());
-
-  const response = await fetch(url.toString(), getFetchConfig());
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return z.array(GitLabProjectMemberSchema).parse(data);
 }
 
 /**
@@ -9007,73 +8883,12 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         };
       }
 
-      case "list_project_members": {
-        const args = ListProjectMembersSchema.parse(params.arguments);
-        const { project_id, ...options } = args;
-        const members = await listProjectMembers(project_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(members) }],
-        };
-      }
-
-      case "list_group_members": {
-        rejectIfStrictProjectScope("list_group_members");
-        const args = ListGroupMembersSchema.parse(params.arguments);
-        const { group_id, ...options } = args;
-        const members = await listGroupMembers(group_id, options);
-        return {
-          content: [{ type: "text", text: JSON.stringify(members) }],
-        };
-      }
-
-      case "get_users": {
-        const args = GetUsersSchema.parse(params.arguments);
-        const usersMap = await getUsers(args.usernames);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(usersMap) }],
-        };
-      }
-
-      case "get_user": {
-        const args = GetUserSchema.parse(params.arguments);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/users/${encodeGitLabPathSegment(args.user_id)}`
-        );
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const user = GitLabUserFullSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(user) }],
-        };
-      }
-
-      case "whoami": {
-        WhoAmISchema.parse(params.arguments ?? {});
-        const url = new URL(`${getEffectiveApiUrl()}/user`);
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        if (response.status === 403) {
-          await throwUserApiScopeErrorUnlessRateLimitedAsync(response);
-        }
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const user = GitLabCurrentUserSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(user) }],
-        };
-      }
+      case "list_project_members":
+      case "list_group_members":
+      case "get_users":
+      case "get_user":
+      case "whoami":
+        return await handleUserToolCall(params);
 
       case "create_note": {
         const args = CreateNoteSchema.parse(params.arguments);
