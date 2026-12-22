@@ -47,7 +47,10 @@ describe("Docker image Node runtime", () => {
     const releaseStage = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
     assert.doesNotMatch(releaseStage, /^RUN /m);
     assert.match(releaseStage, /^COPY --from=builder \/app\/node_modules /m);
-    assert.match(dockerfile, /^RUN .*npm ci --ignore-scripts --omit=dev$/m);
+    // The last install in the builder decides which node_modules is copied.
+    const builderStage = dockerfile.slice(0, dockerfile.lastIndexOf("\nFROM "));
+    const installs = builderStage.match(/^RUN .*npm ci.*$/gm) ?? [];
+    assert.match(installs.at(-1) ?? "", /npm ci --ignore-scripts --omit=dev$/);
   });
 
   // node_modules is installed on glibc and copied to musl. That is only safe
