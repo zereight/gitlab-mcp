@@ -1139,8 +1139,9 @@ All remote authorization tests use a mock GitLab server and do not require actua
 
 ## Maintained with Claude
 
-Claude is part of how this project is maintained. The maintainer uses it to review pull requests, reproduce bugs, write regression tests, and check changes to auth and permissions. The maintainer decides what gets merged and released.
+Contributors and the maintainer build this project with Claude, and the results have shipped: a fix that keeps tokens out of debug logs, OAuth CSRF and XSS fixes, per-session project allowlists, the `update_file_patch` tool, and more. The maintainer also uses Claude to review pull requests, and decides what gets merged and released.
 
+- [Built with Claude](./docs/reference/built-with-claude.md) lists what shipped, with the pull request and release for each change.
 - Commits written with Claude name it as co-author: [see those commits](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits).
 - [`CLAUDE.md`](./CLAUDE.md) gives Claude Code this project's build, test and security rules.
 - Contributors can run the same kind of review: open the repository in Claude Code and use [`/review-pr <number>`](./.claude/skills/review-pr/SKILL.md).

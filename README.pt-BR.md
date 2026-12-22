@@ -787,8 +787,9 @@ Todos os testes de autorização remota usam um servidor GitLab mockado e não e
 
 ## Mantido com Claude
 
-O Claude faz parte da manutenção deste projeto. O mantenedor o usa para revisar pull requests, reproduzir bugs, escrever testes de regressão e verificar mudanças em autenticação e permissões. O mantenedor decide o que é mesclado e publicado.
+Contribuidores e o mantenedor desenvolvem este projeto com o Claude, e os resultados já foram publicados: uma correção que mantém tokens fora dos logs de debug, correções de CSRF e XSS no OAuth, listas de projetos permitidos por sessão, a ferramenta `update_file_patch` e mais. O mantenedor também usa o Claude para revisar pull requests e decide o que é mesclado e publicado.
 
+- [Built with Claude](./docs/reference/built-with-claude.md) (em inglês) lista o que foi publicado, com o pull request e a versão de cada mudança.
 - Commits escritos com o Claude o citam como coautor: [veja esses commits](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits).
 - O [`CLAUDE.md`](./CLAUDE.md) passa ao Claude Code as regras de build, testes e segurança do projeto.
 - Quem contribui pode fazer o mesmo tipo de revisão: abra o repositório no Claude Code e use [`/review-pr <número>`](./.claude/skills/review-pr/SKILL.md).

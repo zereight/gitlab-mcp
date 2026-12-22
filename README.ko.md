@@ -786,8 +786,9 @@ npm run test:integration
 
 ## Claude로 유지보수합니다
 
-이 프로젝트는 Claude와 함께 유지보수합니다. 메인테이너는 PR 리뷰, 버그 재현, 회귀 테스트 작성, 인증·권한 변경 점검에 Claude를 씁니다. 무엇을 머지하고 릴리스할지는 메인테이너가 결정합니다.
+기여자와 메인테이너가 Claude로 이 프로젝트를 만들고, 그 결과가 실제로 배포됐습니다. 디버그 로그에 토큰이 남지 않게 한 수정, OAuth CSRF·XSS 수정, 세션별 프로젝트 허용 목록, `update_file_patch` 도구 등이 있습니다. 메인테이너는 PR 리뷰에도 Claude를 쓰며, 무엇을 머지하고 릴리스할지는 메인테이너가 결정합니다.
 
+- [Built with Claude](./docs/reference/built-with-claude.md)(영문)에서 배포된 변경과 해당 PR, 릴리스를 볼 수 있습니다.
 - Claude와 함께 작성한 커밋에는 Claude가 공동 작성자로 표시됩니다: [해당 커밋 보기](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits)
 - [`CLAUDE.md`](./CLAUDE.md)에는 Claude Code가 따를 빌드·테스트·보안 규칙이 있습니다.
 - 기여자도 같은 방식으로 리뷰할 수 있습니다. Claude Code에서 이 저장소를 열고 [`/review-pr <번호>`](./.claude/skills/review-pr/SKILL.md)를 실행하세요.

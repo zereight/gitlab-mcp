@@ -784,8 +784,9 @@ npm run test:integration
 
 ## 使用 Claude 维护
 
-本项目在 Claude 的协助下维护。维护者用它审查 PR、复现 bug、编写回归测试，并检查认证和权限相关的改动。合并和发布由维护者决定。
+贡献者和维护者使用 Claude 开发本项目，成果已经发布：避免 token 写入调试日志的修复、OAuth CSRF 和 XSS 修复、按会话设置的项目允许列表、`update_file_patch` 工具等。维护者也用 Claude 审查 PR，合并和发布由维护者决定。
 
+- [Built with Claude](./docs/reference/built-with-claude.md)（英文）列出了已发布的改动，以及对应的 PR 和版本。
 - 与 Claude 一起编写的提交会将其列为共同作者：[查看这些提交](https://github.com/search?q=repo%3Azereight%2Fgitlab-mcp+%22Co-authored-by%3A+Claude%22&type=commits)。
 - [`CLAUDE.md`](./CLAUDE.md) 为 Claude Code 提供本项目的构建、测试和安全规则。
 - 贡献者也可以进行同样的审查：在 Claude Code 中打开本仓库，运行 [`/review-pr <编号>`](./.claude/skills/review-pr/SKILL.md)。
