@@ -61,7 +61,9 @@ const RAISE_CPU_PATCH =
   ">>>>>>> REPLACE";
 
 // Callers retry a 429: gitlabJson and other reads through fetchWithBackoff, the
-// cleanup DELETE through deleteScratch.
+// cleanup DELETE through deleteScratch. All but the cleanup also retry an outage. That
+// cannot add a second commit: GitLab refuses to create the same branch or file twice, and
+// a patch that landed no longer finds its SEARCH text.
 async function gitlab(
   method: string,
   path: string,
@@ -82,7 +84,9 @@ async function gitlabJson(
   path: string,
   body?: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  const response = await fetchWithBackoff(() => gitlab(method, path, body));
+  const response = await fetchWithBackoff(() => gitlab(method, path, body), {
+    retryOutage: true,
+  });
   if (!response.ok) {
     assert.fail(`${method} ${path} failed: ${response.status} ${await response.text()}`);
   }
@@ -106,13 +110,14 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
   const fileApiPath = `${projectPath}/repository/files/${encodeURIComponent(filePath)}`;
   const crlfFilePath = `gitlab-mcp-e2e/update-file-patch-${stamp}-crlf.md`;
   const crlfFileApiPath = `${projectPath}/repository/files/${encodeURIComponent(crlfFilePath)}`;
-  let branchCreated = false;
+  let branchRequested = false;
   let initialLastCommitId: string;
   let client: StdioTestClient | undefined;
 
   async function rawBytes(apiPath: string = fileApiPath): Promise<Buffer> {
-    const response = await fetchWithBackoff(() =>
-      gitlab("GET", `${apiPath}/raw?ref=${encodeURIComponent(branch)}`)
+    const response = await fetchWithBackoff(
+      () => gitlab("GET", `${apiPath}/raw?ref=${encodeURIComponent(branch)}`),
+      { retryOutage: true }
     );
     if (!response.ok) {
       assert.fail(`reading ${apiPath} failed: ${response.status} ${await response.text()}`);
@@ -130,23 +135,29 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
 
   async function callPatch(args: Record<string, unknown>) {
     assert.ok(client, "MCP client should be connected");
-    return callToolWithBackoff(client, "update_file_patch", {
-      project_id: TEST_PROJECT_ID,
-      file_path: filePath,
-      branch,
-      commit_message: "gitlab-mcp e2e: update_file_patch",
-      patch_type: "search_replace",
-      ...args,
-    });
+    return callToolWithBackoff(
+      client,
+      "update_file_patch",
+      {
+        project_id: TEST_PROJECT_ID,
+        file_path: filePath,
+        branch,
+        commit_message: "gitlab-mcp e2e: update_file_patch",
+        patch_type: "search_replace",
+        ...args,
+      },
+      { retryOutage: true }
+    );
   }
 
   before(async () => {
     const project = await gitlabJson("GET", projectPath);
+    // Set first: a request that failed with a 5xx may still have created the branch.
+    branchRequested = true;
     await gitlabJson("POST", `${projectPath}/repository/branches`, {
       branch,
       ref: String(project.default_branch),
     });
-    branchCreated = true;
 
     await gitlabJson("POST", fileApiPath, {
       branch,
@@ -175,7 +186,7 @@ describe("live: update_file_patch", { skip: SKIP_REASON }, () => {
     try {
       await client?.disconnect();
     } finally {
-      if (branchCreated) {
+      if (branchRequested) {
         await deleteScratch(
           () =>
             gitlab("DELETE", `${projectPath}/repository/branches/${encodeURIComponent(branch)}`),
