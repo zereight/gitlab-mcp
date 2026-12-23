@@ -11,10 +11,14 @@ import {
   JOB_LOG_MAX_PATTERN_LENGTH,
   JOB_LOG_MAX_REGEX_PROGRAM_SIZE,
   JOB_LOG_MAX_SEARCH_CHARS,
+  JOB_LOG_MAX_WINDOW_CHARS,
+  JOB_LOG_MAX_WINDOW_LINES,
   JOB_LOG_MIN_CHUNK_CHARS,
   JOB_LOG_SEARCH_BUDGET_MS,
   JobLogSearchError,
+  formatJobLogPage,
   readJobLogTail,
+  readJobLogWindow,
   searchJobLog,
 } from "../../utils/job-log-search.js";
 
@@ -689,6 +693,201 @@ describe("When formatting a job log search", () => {
 
       assert.match(text, new RegExp(`\\n1\\|${JOB_LOG_CUT_MARKER}x+NEEDLE$`));
       assert.match(text, /cut to 4000 characters; … marks omitted text/);
+    });
+  });
+});
+
+function wholeLogPage(log: string, offset: number, maxLines: number) {
+  const lines = log.split("\n");
+  const endIndex = Math.max(0, lines.length - offset);
+  const startIndex = Math.max(0, endIndex - maxLines);
+  const selected = lines.slice(startIndex, endIndex);
+  const headers =
+    startIndex > 0 || endIndex < lines.length
+      ? [
+          `[Log truncated: showing ${selected.length} of ${lines.length} lines, skipped ${startIndex} from start, ${offset} from end]`,
+        ]
+      : [];
+  return { headers, text: selected.join("\n") };
+}
+
+const WINDOW_LOGS = [
+  "",
+  "single",
+  "trailing newline\n",
+  "a\nb\nc",
+  "crlf\r\nlines\r\n",
+  "\n\n\n",
+  "✓ ünïcödé line\n".repeat(300),
+];
+
+describe("When readJobLogWindow reads a job log", () => {
+  describe("in chunks of any size", () => {
+    it("should keep the same last lines and line count as splitting the whole log", async () => {
+      for (const log of WINDOW_LOGS) {
+        const lines = log.split("\n");
+        for (const chunkBytes of [1, 3, 64, 65_536]) {
+          for (const keepLines of [1, 2, 5, 1000]) {
+            const window = await readJobLogWindow(byteChunks(log, chunkBytes), keepLines);
+
+            assert.deepEqual(window.lines, lines.slice(-keepLines));
+            assert.equal(window.totalLines, lines.length);
+            assert.equal(window.firstLine, lines.length - window.lines.length);
+          }
+        }
+      }
+    });
+  });
+
+  describe("and formatJobLogPage pages it", () => {
+    it("should return the same page as the whole log for every offset and limit", async () => {
+      const log = Array.from({ length: 50 }, (_, index) => `line ${index + 1}`).join("\n");
+      for (const offset of [0, 1, 10, 49, 50, 80]) {
+        for (const maxLines of [1, 7, 50, 1000]) {
+          const window = await readJobLogWindow(byteChunks(log, 16), offset + maxLines);
+
+          assert.deepEqual(
+            formatJobLogPage(window, offset, maxLines),
+            wholeLogPage(log, offset, maxLines)
+          );
+        }
+      }
+    });
+  });
+
+  describe("with a log over the window character limit", () => {
+    it("should keep no more than the window limit and still count every line", async () => {
+      const log = streamedOversizedLog();
+
+      const window = await readJobLogWindow(byteChunks(log), Number.MAX_SAFE_INTEGER);
+
+      const keptChars = window.lines.reduce((sum, line) => sum + line.length, 0);
+      assert.ok(keptChars <= JOB_LOG_MAX_WINDOW_CHARS);
+      assert.equal(window.totalLines, log.split("\n").length);
+      assert.ok(window.firstLine > 0);
+    });
+
+    it("should say which requested lines are not available", async () => {
+      const log = streamedOversizedLog();
+      const offset = 1;
+      const maxLines = log.split("\n").length;
+
+      const window = await readJobLogWindow(byteChunks(log), offset + maxLines);
+      const page = formatJobLogPage(window, offset, maxLines);
+
+      assert.match(page.headers.join("\n"), /lines 1-\d+ of the requested range are not available/);
+      assert.ok(page.text.length <= JOB_LOG_MAX_WINDOW_CHARS);
+    });
+  });
+
+  describe("with more lines than the window line limit", () => {
+    it("should keep only the last lines up to that limit and still count every line", async () => {
+      const totalLines = JOB_LOG_MAX_WINDOW_LINES + 5;
+      const log = "\n".repeat(totalLines - 1);
+
+      const window = await readJobLogWindow(byteChunks(log), Number.MAX_SAFE_INTEGER);
+      const page = formatJobLogPage(window, 1e12, 1000);
+
+      assert.equal(window.lines.length, JOB_LOG_MAX_WINDOW_LINES);
+      assert.equal(window.totalLines, totalLines);
+      assert.equal(window.firstLine, 5);
+      assert.equal(page.text, "");
+    });
+  });
+
+  describe("with a log whose text is exactly the window character limit", () => {
+    it("should keep every line of it", async () => {
+      const log = `${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS - 1)}\n`;
+
+      const window = await readJobLogWindow(byteChunks(log), 2);
+
+      assert.deepEqual(formatJobLogPage(window, 0, 2), wholeLogPage(log, 0, 2));
+    });
+  });
+
+  describe("with a line longer than the window character limit", () => {
+    const longLine = `glpat-${"x".repeat(JOB_LOG_MAX_WINDOW_CHARS)}END`;
+
+    it("should withhold the whole line whether or not a newline ends it", async () => {
+      for (const log of [longLine, `${longLine}\n`]) {
+        for (const chunkBytes of [65_536, log.length]) {
+          const window = await readJobLogWindow(byteChunks(log, chunkBytes), 2);
+          const page = formatJobLogPage(window, 0, 2);
+
+          assert.deepEqual(window.withheldLines, [0]);
+          assert.doesNotMatch(page.text, /x|END/);
+          assert.deepEqual(page.headers, [
+            `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: 1.]`,
+          ]);
+        }
+      }
+    });
+
+    it("should keep the lines around it", async () => {
+      const log = `before\n${longLine}\nafter`;
+
+      const page = formatJobLogPage(await readJobLogWindow(byteChunks(log), 3), 0, 3);
+
+      assert.equal(page.text, "before\n\nafter");
+      assert.deepEqual(page.headers, [
+        `[Lines longer than ${JOB_LOG_MAX_WINDOW_CHARS} characters are not shown: 2.]`,
+      ]);
+    });
+
+    it("should not report it outside the requested range", async () => {
+      const log = `${longLine}\nlast`;
+
+      const page = formatJobLogPage(await readJobLogWindow(byteChunks(log), 1), 0, 1);
+
+      assert.equal(page.text, "last");
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 1 of 2 lines, skipped 1 from start, 0 from end]",
+      ]);
+    });
+  });
+});
+
+function keptWindow(totalLines: number, firstLine: number) {
+  return {
+    lines: Array.from(
+      { length: totalLines - firstLine },
+      (_, index) => `line ${firstLine + index + 1}`
+    ),
+    totalLines,
+    firstLine,
+    withheldLines: [],
+  };
+}
+
+describe("When formatJobLogPage pages a window that dropped early lines", () => {
+  describe("with a requested range entirely before the kept lines", () => {
+    it("should report only the requested lines as not available", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 80, 10);
+
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 0 of 100 lines, skipped 20 from start, 80 from end]",
+        `[Only the last ${JOB_LOG_MAX_WINDOW_CHARS} characters and ${JOB_LOG_MAX_WINDOW_LINES} lines of the log are kept: lines 11-20 of the requested range are not available.]`,
+      ]);
+      assert.equal(page.text, "");
+    });
+  });
+
+  describe("with a requested range that starts before the kept lines", () => {
+    it("should show the kept part and report the rest", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 5, 10);
+
+      assert.equal(page.text, ["line 91", "line 92", "line 93", "line 94", "line 95"].join("\n"));
+      assert.match(page.headers.join("\n"), /lines 86-90 of the requested range are not available/);
+    });
+  });
+
+  describe("with an offset past the start of the log", () => {
+    it("should not report unavailable lines", () => {
+      const page = formatJobLogPage(keptWindow(100, 90), 150, 10);
+
+      assert.deepEqual(page.headers, [
+        "[Log truncated: showing 0 of 100 lines, skipped 0 from start, 150 from end]",
+      ]);
     });
   });
 });

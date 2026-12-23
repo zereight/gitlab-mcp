@@ -258,9 +258,11 @@ import {
   applyUpdateMergeRequestDraftTitle,
 } from "./utils/merge-request-draft.js";
 import {
+  formatJobLogPage,
   formatJobLogSearch,
   JobLogSearchError,
   readJobLogTail,
+  readJobLogWindow,
   searchJobLog,
   type JobLogTail,
 } from "./utils/job-log-search.js";
@@ -6843,30 +6845,15 @@ async function getPipelineJobOutput(
     return `${JOB_TRACE_NOTICE}\n\n${await formatPipelineJobSearch(trace, query, pattern)}`;
   }
 
-  const fullTrace = await response.text();
   const { limit, offset } = query;
-  const lines = fullTrace.split("\n");
   const startOffset = offset || 0;
   const maxLines = Math.min(limit || MAX_JOB_TRACE_LINES, MAX_JOB_TRACE_LINES);
-
-  // Return lines from the end, skipping offset lines and limiting to maxLines
-  const endIndex = Math.max(0, lines.length - startOffset);
-  const startIndex = Math.max(0, endIndex - maxLines);
-
-  const selectedLines = lines.slice(startIndex, endIndex);
-  const result = selectedLines.join("\n");
-
-  // Add metadata about truncation
-  if (startIndex > 0 || endIndex < lines.length) {
-    const totalLines = lines.length;
-    const shownLines = selectedLines.length;
-    const skippedFromStart = startIndex;
-    const skippedFromEnd = startOffset;
-
-    return `${JOB_TRACE_NOTICE}\n[Log truncated: showing ${shownLines} of ${totalLines} lines, skipped ${skippedFromStart} from start, ${skippedFromEnd} from end]\n\n${result}`;
-  }
-
-  return `${JOB_TRACE_NOTICE}\n\n${result}`;
+  const window = await readJobLogWindow(
+    response.body ?? new Blob([]).stream(),
+    startOffset + maxLines
+  );
+  const page = formatJobLogPage(window, startOffset, maxLines);
+  return `${[JOB_TRACE_NOTICE, ...page.headers].join("\n")}\n\n${page.text}`;
 }
 
 async function formatPipelineJobSearch(
