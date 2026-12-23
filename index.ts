@@ -5574,8 +5574,10 @@ async function buildMergeRequestCommitAdditionSummary(
   mergeRequest: GitLabMergeRequest
 ): Promise<GitLabMergeRequestWithDeploymentSummary["commit_addition_summary"]> {
   try {
-    const sourceCommitCount = await getMergeRequestSourceCommitCount(projectId, mergeRequest.iid);
-    const mergeMethod = await getProjectMergeMethod(projectId);
+    const [sourceCommitCount, mergeMethod] = await Promise.all([
+      getMergeRequestSourceCommitCount(projectId, mergeRequest.iid),
+      getProjectMergeMethod(projectId),
+    ]);
     const mergeCommitCount = estimateMergeCommitCount(mergeMethod, sourceCommitCount);
 
     const summary =
@@ -5871,7 +5873,7 @@ async function getMergeRequestFileDiff(
   const remaining = new Set(filePaths);
   const results: any[] = [];
   let page = 1;
-  const perPage = 20;
+  const perPage = 100;
 
   while (remaining.size > 0) {
     const url = new URL(
@@ -5901,11 +5903,17 @@ async function getMergeRequestFileDiff(
       }
     }
 
-    if (items.length < perPage) {
-      break;
+    // The header is empty on the last page. A page shorter than asked for only means the
+    // end when there is no header, because a server may send smaller pages.
+    const nextPageHeader = response.headers.get("x-next-page");
+    if (nextPageHeader === null) {
+      if (items.length < perPage) break;
+      page++;
+    } else {
+      const nextPage = Number.parseInt(nextPageHeader, 10);
+      if (!(nextPage > page)) break;
+      page = nextPage;
     }
-
-    page++;
   }
 
   for (const notFound of remaining) {
@@ -8564,18 +8572,12 @@ async function handleToolCall(params: any, context: ToolCallContext) {
             content: [{ type: "text", text: JSON.stringify({ ...mergeRequest, ...dependencies }) }],
           };
         }
-        const deploymentSummary = await buildMergeRequestDeploymentSummary(
-          args.project_id,
-          mergeRequest
-        );
-        const commitAdditionSummary = await buildMergeRequestCommitAdditionSummary(
-          args.project_id,
-          mergeRequest
-        );
-        const approvalSummary = await buildMergeRequestApprovalSummary(
-          args.project_id,
-          mergeRequest.iid
-        );
+        // Each builder reports its own failure in its summary, so none of these rejects.
+        const [deploymentSummary, commitAdditionSummary, approvalSummary] = await Promise.all([
+          buildMergeRequestDeploymentSummary(args.project_id, mergeRequest),
+          buildMergeRequestCommitAdditionSummary(args.project_id, mergeRequest),
+          buildMergeRequestApprovalSummary(args.project_id, mergeRequest.iid),
+        ]);
         const mergeRequestWithDeploymentSummary: GitLabMergeRequestWithDeploymentSummary = {
           ...mergeRequest,
           ...dependencies,
