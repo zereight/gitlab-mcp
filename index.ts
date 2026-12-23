@@ -5877,6 +5877,7 @@ async function getMergeRequestFileDiff(
   // More efficient than N separate searches when fetching multiple files.
   const remaining = new Set(filePaths);
   const results: any[] = [];
+  const seen = new Set<string>();
   let page = 1;
   const perPage = 100;
 
@@ -5909,9 +5910,13 @@ async function getMergeRequestFileDiff(
     }
 
     // A short page does not mean the end, because a server may send smaller pages than
-    // asked for. The header is empty on the last page; without it, read to an empty page.
+    // asked for. The header is empty on the last page. Without it, read until a page is
+    // empty or adds no new file, so a server that repeats a page cannot loop forever.
+    const seenBefore = seen.size;
+    for (const item of items) seen.add(JSON.stringify([item.old_path, item.new_path]));
     const nextPageHeader = response.headers.get("x-next-page");
     if (nextPageHeader === null) {
+      if (seen.size === seenBefore) break;
       page++;
     } else {
       const nextPage = Number.parseInt(nextPageHeader, 10);

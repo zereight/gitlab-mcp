@@ -675,6 +675,24 @@ describe("deployment and environment tools", () => {
 
 describe("get_merge_request include_summaries requests", () => {
   const IID = "89";
+  const mergeRequest = {
+    id: "89",
+    iid: IID,
+    project_id: TEST_PROJECT_ID,
+    title: "t",
+    description: "",
+    state: "opened",
+    author: { id: "1", username: "a", name: "a", avatar_url: null, web_url: "https://x/a" },
+    source_branch: "f",
+    target_branch: "main",
+    web_url: "https://x/mr/89",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    merged_at: null,
+    closed_at: null,
+    merge_commit_sha: TEST_MERGE_REQUEST_SHA,
+    labels: [],
+  };
   let mockGitLab: MockGitLabServer;
 
   before(async () => {
@@ -683,6 +701,13 @@ describe("get_merge_request include_summaries requests", () => {
       validTokens: [MOCK_TOKEN],
     });
     await mockGitLab.start();
+    mockGitLab.addMockHandler(
+      "get",
+      `/projects/${TEST_PROJECT_ID}/merge_requests/${IID}`,
+      (_req, res) => {
+        res.json(mergeRequest);
+      }
+    );
   });
 
   after(async () => {
@@ -690,24 +715,6 @@ describe("get_merge_request include_summaries requests", () => {
   });
 
   test("sends the independent lookups at the same time", async () => {
-    const mergeRequest = {
-      id: "89",
-      iid: IID,
-      project_id: TEST_PROJECT_ID,
-      title: "t",
-      description: "",
-      state: "opened",
-      author: { id: "1", username: "a", name: "a", avatar_url: null, web_url: "https://x/a" },
-      source_branch: "f",
-      target_branch: "main",
-      web_url: "https://x/mr/89",
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-      merged_at: null,
-      closed_at: null,
-      merge_commit_sha: TEST_MERGE_REQUEST_SHA,
-      labels: [],
-    };
     const lookups: Record<string, unknown> = {
       [`/projects/${TEST_PROJECT_ID}/deployments`]: [],
       [`/projects/${TEST_PROJECT_ID}/merge_requests/${IID}/commits`]: [{ id: "c1" }],
@@ -722,13 +729,6 @@ describe("get_merge_request include_summaries requests", () => {
     let mostWaiting = 0;
     const releaseAll = () => waiting.splice(0).forEach(send => send());
 
-    mockGitLab.addMockHandler(
-      "get",
-      `/projects/${TEST_PROJECT_ID}/merge_requests/${IID}`,
-      (_req, res) => {
-        res.json(mergeRequest);
-      }
-    );
     // Hold every lookup until all have arrived. One-at-a-time requests never fill the
     // group, so the timer lets them finish and the count shows it.
     for (const [path, body] of Object.entries(lookups)) {

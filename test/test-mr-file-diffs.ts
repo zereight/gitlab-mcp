@@ -314,6 +314,20 @@ describe('get_merge_request_file_diff', () => {
     assert.strictEqual(requests.length, 4);
   });
 
+  test('stops when a server without the header repeats the same page', async () => {
+    let requests = 0;
+    mockGitLab.addMockHandler('get', `/projects/${TEST_PROJECT_ID}/merge_requests/205/diffs`, (_req, res) => {
+      requests++;
+      // Ends the loop with an error, so a regression fails here instead of hanging.
+      if (requests > 5) res.status(400).json({ message: 'too many requests for one file' });
+      else res.json([{ old_path: 'src/a.ts', new_path: 'src/a.ts', diff: '' }]);
+    });
+
+    const [missing] = await fileDiffPaths('205', ['src/missing.ts']);
+    assert.match(missing, /File not found/);
+    assert.strictEqual(requests, 2);
+  });
+
   test('returns error objects for not-found files', async () => {
     // Request some existing + non-existing files
     const fileDiff = await callGetMergeRequestFileDiff(
