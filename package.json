@@ -1,6 +1,6 @@
 {
   "name": "@zereight/mcp-gitlab",
-  "version": "3.4.1",
+  "version": "3.4.3",
   "mcpName": "io.github.zereight/gitlab-mcp",
   "description": "GitLab MCP server for projects, merge requests, issues, pipelines, wiki, releases, and more",
   "keywords": [
@@ -45,10 +45,11 @@
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "build": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && npm run copy:css && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "copy:css": "node -e \"const fs = require('fs'); fs.mkdirSync('build', { recursive: true }); fs.copyFileSync('oauth-consent.css', 'build/oauth-consent.css')\"",
     "prepare": "npm run build",
     "dev": "npm run build && node build/index.js",
-    "watch": "tsc -p tsconfig.build.json --watch",
+    "watch": "npm run copy:css && tsc -p tsconfig.build.json --watch",
     "changelog": "auto-changelog -p",
     "test": "npm run test:all",
     "test:all": "npm run build && npm run test:mock && npm run test:live",
@@ -91,11 +92,12 @@
     "fetch-cookie": "^3.1.0",
     "jmespath": "^0.16.0",
     "open": "^10.2.0",
-    "pino": "^9.7.0",
+    "pino": "^10.4.0",
     "pino-pretty": "^13.0.0",
     "pkce-challenge": "^5.0.0",
-    "re2js": "2.10.0",
+    "re2js": "2.11.0",
     "socks-proxy-agent": "^8.0.5",
+    "sonic-boom": "^5.0.2",
     "tldts": "^6.1.86",
     "tough-cookie": "^5.1.2",
     "undici": "^6.29.1",

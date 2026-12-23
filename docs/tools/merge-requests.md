@@ -670,7 +670,7 @@ List draft notes for a merge request. For one known resource, use the matching g
 
 *✏️ Writes*
 
-Create a draft note for a merge request. If the resource already exists, use the update tool.
+Queue one unpublished merge request comment. For a batch review, create one draft per finding, then call bulk_publish_draft_notes once. If the resource already exists, use the update tool.
 
 **Parameters**
 
@@ -732,7 +732,7 @@ Publish a single draft note.
 
 *✏️ Writes*
 
-Publish all draft notes for a merge request. Optionally sets reviewer_state and posts a summary note (GitLab 19.2+). Can set reviewer_state even with no drafts.
+Publish all your drafts on this MR across sessions. Skip empty submissions. For a standalone summary, use create_merge_request_note. On GitLab 19.2+, include any summary (note) and reviewer_state. Either works without drafts. On older versions, draft the batch summary first.
 
 **Parameters**
 
@@ -748,7 +748,7 @@ Publish all draft notes for a merge request. Optionally sets reviewer_state and 
 
 *✏️ Writes*
 
-Create a new thread on a merge request. Start a review thread. Use `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.
+Post a merge request thread immediately. Use `create_draft_note` for a batch review, `create_merge_request_note` for an unthreaded note and `create_merge_request_discussion_note` to reply.
 
 **Parameters**
 

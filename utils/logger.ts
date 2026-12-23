@@ -1,12 +1,6 @@
 import { createRequire } from "node:module";
-import {
-  pino,
-  destination,
-  stdSerializers,
-  type DestinationStream,
-  type LogFn,
-  type Logger,
-} from "pino";
+import { pino, stdSerializers, type DestinationStream, type LogFn, type Logger } from "pino";
+import sonicBoom from "sonic-boom";
 import { redactUrlSecretsInError, redactUrlSecretsInLogLine } from "./redact-url.js";
 
 const require = createRequire(import.meta.url);
@@ -43,6 +37,9 @@ const STDERR_FD = 2;
 const ASYNC_LOG_MIN_LENGTH = 1024 * 1024;
 const ASYNC_LOG_MAX_WRITE = ASYNC_LOG_MIN_LENGTH + 1;
 const ASYNC_LOG_FLUSH_INTERVAL_MS = 100;
+// sonic-boom sleeps 100 ms before each EAGAIN retry, so a stderr reader that has
+// stopped reading holds process exit for about a second, not until it reads again.
+const EXIT_FLUSH_MAX_RETRIES = 10;
 
 interface PrettyFactoryOptions {
   readonly colorize: boolean;
@@ -63,6 +60,7 @@ interface FlushableDestination extends DestinationStream {
 }
 
 const startupFlushes = new WeakMap<Logger, () => void>();
+const exitFlushes = new Set<() => void>();
 
 function isPrettyModule(value: unknown): value is PrettyModule {
   if (typeof value !== "function" || !("prettyFactory" in value)) {
@@ -92,14 +90,92 @@ function loadPrettifier(): Prettifier {
   return prettyModule.prettyFactory({ colorize: true, levelFirst: true });
 }
 
-function createAsyncStderr(): ReturnType<typeof destination> {
-  return destination({
-    dest: STDERR_FD,
+function isBrokenPipe(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EPIPE";
+}
+
+/** Flush buffered lines once more when the process exits. */
+function flushOnExit(flushSync: () => void): void {
+  if (exitFlushes.size === 0) {
+    process.once("exit", () => {
+      for (const flush of exitFlushes) {
+        try {
+          flush();
+        } catch {
+          // The process is ending, so a failed log write has nowhere to be reported.
+        }
+      }
+    });
+  }
+  exitFlushes.add(flushSync);
+}
+
+/**
+ * Buffered, asynchronous stderr.
+ *
+ * pino's destination() builds this stream with the sonic-boom 4 that pino depends
+ * on. Its flushSync() retries a failed write forever, whatever the error. When the
+ * reader of stderr had gone (a stdio client that exited), the flush on process exit
+ * retried EPIPE without end and the server never exited. sonic-boom 5 throws for an
+ * error that a retry cannot fix, so the stream is built here, together with the two
+ * things destination() added to it: logging stops at the first EPIPE, and buffered
+ * lines are flushed when the process exits.
+ */
+function createAsyncStderr(): FlushableDestination {
+  const sonic = new sonicBoom.SonicBoom({
+    fd: STDERR_FD,
     sync: false,
     minLength: ASYNC_LOG_MIN_LENGTH,
     maxWrite: ASYNC_LOG_MAX_WRITE,
     periodicFlush: ASYNC_LOG_FLUSH_INTERVAL_MS,
   });
+  let readerGone = false;
+  sonic.on("error", (error: Error) => {
+    if (!isBrokenPipe(error)) {
+      throw error;
+    }
+    readerGone = true;
+  });
+  const flushSync = (): void => {
+    if (readerGone) {
+      return;
+    }
+    try {
+      sonic.flushSync();
+    } catch (error) {
+      if (!isBrokenPipe(error)) {
+        throw error;
+      }
+      readerGone = true;
+    }
+  };
+  // sonic-boom retries EAGAIN without limit by default. The cap is set only for
+  // the flush on exit: on the stream it would also reach async writes, and the
+  // error listener above rethrows anything but EPIPE.
+  const retries = sonic as typeof sonic & { maxWriteRetries: number };
+  flushOnExit(() => {
+    retries.maxWriteRetries = EXIT_FLUSH_MAX_RETRIES;
+    try {
+      flushSync();
+    } finally {
+      retries.maxWriteRetries = 0;
+    }
+  });
+  return {
+    write(line: string): void {
+      if (!readerGone) {
+        sonic.write(line);
+      }
+    },
+    flush(callback?: (error?: Error) => void): void {
+      if (readerGone) {
+        callback?.();
+        return;
+      }
+      sonic.flush(callback);
+    },
+    flushSync,
+  };
 }
 
 /**
@@ -112,7 +188,7 @@ function createAsyncStderr(): ReturnType<typeof destination> {
  */
 function createPrettyDestination(): FlushableDestination {
   const prettify = loadPrettifier();
-  const sonic = createAsyncStderr();
+  const stderr = createAsyncStderr();
   return {
     write(message: string): void {
       const source = message.endsWith("\n") ? message.slice(0, -1) : message;
@@ -120,13 +196,13 @@ function createPrettyDestination(): FlushableDestination {
       if (typeof line !== "string" || line.length === 0) {
         return;
       }
-      sonic.write(line);
+      stderr.write(line);
     },
     flush(callback?: (error?: Error) => void): void {
-      sonic.flush(callback);
+      stderr.flush(callback);
     },
     flushSync(): void {
-      sonic.flushSync();
+      stderr.flushSync();
     },
   };
 }
