@@ -527,8 +527,8 @@ Get a pipeline job trace. It is read-only. Without pattern, lines come from the 
 |---|---|:-:|---|
 | `project_id` | string | ✓ | Project ID or URL-encoded path |
 | `job_id` | string | ✓ | The ID of the job |
-| `limit` | number |  | Maximum number of lines to return from the end of the log (default/max: 1000). Ignored when pattern is set. |
-| `offset` | number |  | Number of lines to skip from the end of the log (default: 0). Ignored when pattern is set. |
+| `limit` | integer |  | Maximum number of lines to return from the end of the log (default/max: 1000). Ignored when pattern is set. |
+| `offset` | integer |  | Number of lines to skip from the end of the log (default: 0). Ignored when pattern is set. |
 | `pattern` | string |  | Substring to search for in the full job log. When set, the full log (only its last 10,000,000 characters when longer) is searched and limit and offset are ignored. Empty is treated as omitted. Maximum 500 characters. |
 | `regex` | boolean |  | When true, treat pattern as an RE2 regular expression, matched in linear time. Backreferences and lookaround are not supported. Invalid, unsupported or overly complex expressions return an error. Default: false. |
 | `case_sensitive` | boolean |  | Match case when true. Default: false (case-insensitive). Used only when pattern is set. |
