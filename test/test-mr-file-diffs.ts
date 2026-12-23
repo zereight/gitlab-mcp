@@ -305,11 +305,13 @@ describe('get_merge_request_file_diff', () => {
     assert.strictEqual(requests.length, 1);
   });
 
-  test('pages by item count when there is no next-page header', async () => {
-    const requests = serveDiffs('204', { total: 150, maxPerPage: 100, nextPageHeader: false });
+  test('reads up to an empty page when there is no next-page header', async () => {
+    const requests = serveDiffs('204', { total: 70, maxPerPage: 30, nextPageHeader: false });
 
-    assert.deepStrictEqual(await fileDiffPaths('204', ['src/file-149.ts']), ['src/file-149.ts']);
-    assert.strictEqual(requests.length, 2);
+    const [found, missing] = await fileDiffPaths('204', ['src/file-69.ts', 'src/missing.ts']);
+    assert.strictEqual(found, 'src/file-69.ts');
+    assert.match(missing, /File not found/);
+    assert.strictEqual(requests.length, 4);
   });
 
   test('returns error objects for not-found files', async () => {

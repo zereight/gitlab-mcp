@@ -5574,10 +5574,15 @@ async function buildMergeRequestCommitAdditionSummary(
   mergeRequest: GitLabMergeRequest
 ): Promise<GitLabMergeRequestWithDeploymentSummary["commit_addition_summary"]> {
   try {
-    const [sourceCommitCount, mergeMethod] = await Promise.all([
+    const [commitCountResult, mergeMethodResult] = await Promise.allSettled([
       getMergeRequestSourceCommitCount(projectId, mergeRequest.iid),
       getProjectMergeMethod(projectId),
     ]);
+    // When both fail, always report the commit error, whichever failed first.
+    if (commitCountResult.status === "rejected") throw commitCountResult.reason;
+    if (mergeMethodResult.status === "rejected") throw mergeMethodResult.reason;
+    const sourceCommitCount = commitCountResult.value;
+    const mergeMethod = mergeMethodResult.value;
     const mergeCommitCount = estimateMergeCommitCount(mergeMethod, sourceCommitCount);
 
     const summary =
@@ -5903,11 +5908,10 @@ async function getMergeRequestFileDiff(
       }
     }
 
-    // The header is empty on the last page. A page shorter than asked for only means the
-    // end when there is no header, because a server may send smaller pages.
+    // A short page does not mean the end, because a server may send smaller pages than
+    // asked for. The header is empty on the last page; without it, read to an empty page.
     const nextPageHeader = response.headers.get("x-next-page");
     if (nextPageHeader === null) {
-      if (items.length < perPage) break;
       page++;
     } else {
       const nextPage = Number.parseInt(nextPageHeader, 10);

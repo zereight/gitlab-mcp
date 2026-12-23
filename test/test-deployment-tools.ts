@@ -755,4 +755,34 @@ describe("get_merge_request include_summaries requests", () => {
     assert.strictEqual(result.commit_addition_summary.merge_method, "merge");
     assert.strictEqual(result.approval_summary.source_endpoint, "approval_state");
   });
+
+  test("reports the commit lookup error when the merge method lookup fails first", async () => {
+    mockGitLab.addMockHandler(
+      "get",
+      `/projects/${TEST_PROJECT_ID}/merge_requests/${IID}/commits`,
+      (_req, res) => {
+        setTimeout(() => res.status(400).json({ message: "commits failed" }), 200);
+      }
+    );
+    mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}`, (_req, res) => {
+      res.status(400).json({ message: "project failed" });
+    });
+    for (const path of ["deployments", `merge_requests/${IID}/approval_state`]) {
+      mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}/${path}`, (_req, res) => {
+        res.json(path === "deployments" ? [] : { rules: [] });
+      });
+    }
+
+    const result = await callTool(
+      "get_merge_request",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: IID, include_summaries: true },
+      {
+        GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
+        GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
+      }
+    );
+
+    assert.match(result.commit_addition_summary.unavailable_reason, /commits failed/);
+    assert.strictEqual(result.deployment_summary.unavailable_reason, undefined);
+  });
 });
