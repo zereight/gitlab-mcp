@@ -29,6 +29,7 @@ const pathBuildingSources = [
   readSource("../tools/pipeline-triggers.ts"),
   readSource("../tools/runners.ts"),
   readSource("../tools/users.ts"),
+  readSource("../tools/emoji-reactions.ts"),
   readSource("../tools/namespaces.ts"),
   readSource("../tools/iterations.ts"),
   readSource("../tools/pipeline-schedules.ts"),
@@ -62,6 +63,8 @@ const rawPathSegmentPatterns = [
   "/protected_branches/${args.branch_name}",
   "/users/${userId}",
   "/users/${args.user_id}",
+  "/award_emoji/${awardId}",
+  "/award_emoji/${opts.awardId}",
 ];
 
 test("GitLab URL path IDs are encoded before interpolation", () => {
@@ -108,6 +111,7 @@ const serverSources = [
   ["tools/pipeline-triggers.ts", "../tools/pipeline-triggers.ts"],
   ["tools/runners.ts", "../tools/runners.ts"],
   ["tools/users.ts", "../tools/users.ts"],
+  ["tools/emoji-reactions.ts", "../tools/emoji-reactions.ts"],
   ["tools/namespaces.ts", "../tools/namespaces.ts"],
   ["tools/iterations.ts", "../tools/iterations.ts"],
   ["tools/pipeline-schedules.ts", "../tools/pipeline-schedules.ts"],
