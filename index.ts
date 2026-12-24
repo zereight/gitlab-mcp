@@ -252,7 +252,6 @@ import {
   toGitLabCommitActions,
   type RepoFileEncoding,
 } from "./utils/gitlab-commit-actions.js";
-import { redactSensitiveGitLabFields } from "./utils/redact-sensitive.js";
 import {
   applyCreateMergeRequestDraftTitle,
   applyUpdateMergeRequestDraftTitle,
@@ -416,6 +415,7 @@ import {
   configureEmojiReactionTools,
   handleEmojiReactionToolCall,
 } from "./tools/emoji-reactions.js";
+import { configureProjectTools, handleProjectToolCall } from "./tools/projects.js";
 import { configureDraftNoteTools, handleDraftNoteToolCall } from "./tools/draft-notes.js";
 import {
   configureVulnerabilityTools,
@@ -454,14 +454,10 @@ import {
   CreateNoteSchema,
   CreateOrUpdateFileSchema,
   CreatePipelineSchema,
-  CreateRepositoryOptionsSchema,
-  CreateRepositorySchema,
-  CreateGroupSchema,
   DeleteMergeRequestBlockSchema,
   DeleteIssueSchema,
   DeleteMergeRequestNoteSchema,
   type FileOperation,
-  ForkRepositorySchema,
   GetFileContentsSchema,
   GetIssueSchema,
   GetMergeRequestDiffsSchema,
@@ -477,7 +473,6 @@ import {
   WaitForPipelineSchema,
   WaitForPipelineJobSchema,
   PlayPipelineJobsSchema,
-  GetProjectSchema,
   type GetRepositoryTreeOptions,
   GetRepositoryTreeSchema,
   type GitLabCommit,
@@ -493,9 +488,6 @@ import {
   // Discussion Schemas
   GitLabDiscussionNoteSchema, // Added
   GitLabDiscussionSchema,
-  type GitLabFork,
-  GitLabForkSchema,
-  GitLabGroupSchema,
   type GitLabIssue,
   GitLabIssueSchema,
   GitLabResourceLabelEventSchema,
@@ -511,17 +503,11 @@ import {
   type GitLabPipelineJob,
   GitLabPipelineJobSchema,
   GitLabPipelineSchema,
-  type GitLabProject,
-  GitLabProjectSchema,
-  type GitLabRepository,
   GitLabRepositorySchema,
-  type GitLabSearchResponse,
-  GitLabSearchResponseSchema,
   type GitLabTreeItem,
   GitLabTreeItemSchema,
   type GitLabUser,
   GitLabUserSchema,
-  ListGroupProjectsSchema,
   ListIssueDiscussionsSchema,
   ListIssueLabelEventsSchema,
   ListIssueStateEventsSchema,
@@ -544,7 +530,6 @@ import {
   ListPipelineJobsSchema,
   type ListPipelinesOptions,
   ListPipelinesSchema,
-  ListProjectsSchema,
   MarkdownUploadSchema,
   MarkdownUploadRemoteSchema,
   DownloadAttachmentSchema,
@@ -571,13 +556,11 @@ import {
   PushFilesSchema,
   RetryPipelineJobSchema,
   RetryPipelineSchema,
-  SearchRepositoriesSchema,
   UpdateIssueNoteSchema,
   UpdateIssueSchema,
   UpdateIssueDescriptionPatchSchema,
   UpdateFilePatchSchema,
   ReorderIssueSchema,
-  UpdateProjectSchema,
   UpdateMergeRequestNoteSchema,
   UpdateMergeRequestDiscussionNoteSchema,
   UpdateMergeRequestSchema,
@@ -1560,28 +1543,6 @@ function rejectIfStrictProjectScope(toolName: string): void {
 }
 
 /**
- * Filter a project listing down to the effective allowlist
- * Applies only when ENABLE_STRICT_PROJECT_SCOPE is set and an allowlist is in effect
- * Allowlist entries may be numeric IDs or full namespace paths
- */
-function filterProjectsByAllowlist<T extends Pick<GitLabProject, "id" | "path_with_namespace">>(
-  projects: T[]
-): T[] {
-  if (!ENABLE_STRICT_PROJECT_SCOPE) {
-    return projects;
-  }
-  const allowedProjectIds = getEffectiveAllowedProjectIds();
-  if (allowedProjectIds.length === 0) {
-    return projects;
-  }
-  return projects.filter(
-    project =>
-      allowedProjectIds.includes(String(project.id)) ||
-      allowedProjectIds.includes(project.path_with_namespace)
-  );
-}
-
-/**
  * Options for the download sinks that stream a file through `fetchWithValidatedRedirects`.
  *
  * GitLab answers a release asset, a job artifact or an uploaded file with a redirect to
@@ -1795,9 +1756,6 @@ const WORK_ITEM_NOT_FOUND_HINT =
   "check project_id and the work item iid (the #number shown in GitLab, not the global ID).";
 const WORK_ITEM_TYPE_NOT_FOUND_HINT =
   "this project does not offer that work item type (some types need a higher GitLab tier or are turned off); use another type, such as issue or task.";
-// Unlike the generic getEffectiveProjectId hint, this one does not suggest setting
-// GITLAB_PROJECT_ID: fork_repository is rejected whenever GITLAB_PROJECT_ID is set.
-const FORK_PROJECT_ID_REQUIRED_HINT = "pass project_id (numeric ID or group%2Fproject).";
 configureReleaseTools({
   getFetch: () => fetch,
   handleGitLabError,
@@ -1892,6 +1850,14 @@ configureEmojiReactionTools({
   executeGraphQL,
   resolveWorkItemGID,
   createProjectAccessDeniedError: message => new ProjectAccessDeniedError(message),
+});
+configureProjectTools({
+  getFetch: () => fetch,
+  handleGitLabError,
+  getEffectiveProjectId,
+  rejectIfProjectScopedDeployment,
+  createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+  logger,
 });
 configureDependencyProxyTools({
   getFetch: () => fetch,
@@ -2043,48 +2009,6 @@ function rejectIfProjectScopedDeployment(toolName: string): void {
       `${toolName} is not allowed while a project allowlist is in effect (GITLAB_ALLOWED_PROJECT_IDS or a session scope restricts access to configured projects)`
     );
   }
-}
-
-/**
- * Create a fork of a GitLab project
- * 프로젝트 포크 생성 (Create a project fork)
- *
- * @param {string} projectId - The ID or URL-encoded path of the project
- * @param {string} [namespace] - The namespace to fork the project to
- * @returns {Promise<GitLabFork>} The created fork
- */
-async function forkProject(projectId: string, namespace?: string): Promise<GitLabFork> {
-  projectId = decodeURIComponent(projectId); // Decode project ID
-  // fork_repository has already rejected GITLAB_PROJECT_ID and allowlist setups, so there is
-  // no default project to fall back to. Fail here with a fork-specific hint instead of the
-  // generic getEffectiveProjectId one.
-  if (!projectId) {
-    throw new ToolInputError(
-      withRecoveryHint("No project ID provided", FORK_PROJECT_ID_REQUIRED_HINT)
-    );
-  }
-  const effectiveProjectId = getEffectiveProjectId(projectId);
-  const url = new URL(
-    `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}/fork`
-  );
-
-  if (namespace) {
-    url.searchParams.append("namespace", namespace);
-  }
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-    method: "POST",
-  });
-
-  // Handle case where project already exists
-  if (response.status === 409) {
-    throw new GitLabApiError("Project already exists in the target namespace", response);
-  }
-
-  await handleGitLabError(response);
-  const data = await response.json();
-  return GitLabForkSchema.parse(data);
 }
 
 /**
@@ -5173,95 +5097,6 @@ async function createCommit(
 }
 
 /**
- * Search for GitLab projects
- * 프로젝트 검색
- *
- * @param {string} query - The search query
- * @param {number} [page=1] - The page number
- * @param {number} [perPage=20] - Number of items per page
- * @returns {Promise<GitLabSearchResponse>} The search results
- */
-async function searchProjects(
-  query: string,
-  page: number = 1,
-  perPage: number = 20
-): Promise<GitLabSearchResponse> {
-  const url = new URL(`${getEffectiveApiUrl()}/projects`);
-  url.searchParams.append("search", query);
-  url.searchParams.append("page", page.toString());
-  url.searchParams.append("per_page", perPage.toString());
-  url.searchParams.append("order_by", "id");
-  url.searchParams.append("sort", "desc");
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorBody}`,
-      response
-    );
-  }
-
-  const unfiltered = (await response.json()) as GitLabRepository[];
-  const projects = filterProjectsByAllowlist(unfiltered);
-  const totalCount = response.headers.get("x-total");
-  const totalPages = response.headers.get("x-total-pages");
-  const nextPage = response.headers.get("x-next-page");
-
-  // GitLab API doesn't return the total headers for results > 10,000
-  // Keep the unfiltered totals so callers paginate past pages the allowlist filter thinned out;
-  // without them, total_pages stays unset and next_page carries the continuation signal
-  const count = totalCount ? Number.parseInt(totalCount, 10) : projects.length;
-
-  return GitLabSearchResponseSchema.parse({
-    count,
-    total_pages: totalPages ? Number.parseInt(totalPages, 10) : undefined,
-    next_page: nextPage ? Number.parseInt(nextPage, 10) : undefined,
-    current_page: page,
-    items: projects,
-  });
-}
-
-/**
- * Create a new GitLab repository
- * 새 저장소 생성
- *
- * @param {z.infer<typeof CreateRepositoryOptionsSchema>} options - Repository creation options
- * @returns {Promise<GitLabRepository>} The created repository
- */
-async function createRepository(
-  options: z.infer<typeof CreateRepositoryOptionsSchema>
-): Promise<GitLabRepository> {
-  const response = await fetch(`${getEffectiveApiUrl()}/projects`, {
-    ...getFetchConfig(),
-    method: "POST",
-    body: JSON.stringify({
-      name: options.name,
-      ...(options.namespace_id !== undefined ? { namespace_id: options.namespace_id } : {}),
-      description: options.description,
-      visibility: options.visibility,
-      initialize_with_readme: options.initialize_with_readme,
-      default_branch: "main",
-      path: options.name.toLowerCase().replaceAll(/\s+/g, "-"),
-    }),
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    throw new GitLabApiError(
-      `GitLab API error: ${response.status} ${response.statusText}\n${errorBody}`,
-      response
-    );
-  }
-
-  const data = await response.json();
-  return GitLabRepositorySchema.parse(data);
-}
-
-/**
  * Get merge request details
  * MR 조회 함수 (Function to retrieve merge request)
  *
@@ -6391,85 +6226,6 @@ async function getMergeRequestVersion(
   await handleGitLabError(response);
   const data = await response.json();
   return GitLabMergeRequestVersionDetailSchema.parse(data);
-}
-
-/**
- * List projects
- * 프로젝트 목록 조회
- *
- * @param {Object} options - Options for listing projects
- * @returns {Promise<GitLabProject[]>} List of projects
- */
-async function listProjects(
-  options: z.infer<typeof ListProjectsSchema> = {}
-): Promise<GitLabProject[]> {
-  // Construct the query parameters
-  const params = new URLSearchParams();
-  appendFilterParams(params, options);
-
-  // Make the API request
-  const response = await fetch(`${getEffectiveApiUrl()}/projects?${params.toString()}`, {
-    ...getFetchConfig(),
-  });
-
-  // Handle errors
-  await handleGitLabError(response);
-
-  // Parse and return the data
-  const data = await response.json();
-  return filterProjectsByAllowlist(z.array(GitLabProjectSchema).parse(data));
-}
-
-/**
- * List all projects in a GitLab group
- *
- * @param {z.infer<typeof ListGroupProjectsSchema>} options - Options for listing group projects
- * @returns {Promise<GitLabProject[]>} Array of projects in the group
- */
-async function listGroupProjects(
-  options: z.infer<typeof ListGroupProjectsSchema>
-): Promise<GitLabProject[]> {
-  const url = new URL(
-    `${getEffectiveApiUrl()}/groups/${encodeGitLabPathSegment(options.group_id)}/projects`
-  );
-
-  // Add optional parameters to URL
-  if (options.include_subgroups) url.searchParams.append("include_subgroups", "true");
-  if (options.search) url.searchParams.append("search", options.search);
-  if (options.order_by) url.searchParams.append("order_by", options.order_by);
-  if (options.sort) url.searchParams.append("sort", options.sort);
-  if (options.page) url.searchParams.append("page", options.page.toString());
-  if (options.per_page) url.searchParams.append("per_page", options.per_page.toString());
-  if (options.archived !== undefined)
-    url.searchParams.append("archived", options.archived.toString());
-  if (options.visibility) url.searchParams.append("visibility", options.visibility);
-  if (options.with_issues_enabled !== undefined)
-    url.searchParams.append("with_issues_enabled", options.with_issues_enabled.toString());
-  if (options.with_merge_requests_enabled !== undefined)
-    url.searchParams.append(
-      "with_merge_requests_enabled",
-      options.with_merge_requests_enabled.toString()
-    );
-  if (options.min_access_level !== undefined)
-    url.searchParams.append("min_access_level", options.min_access_level.toString());
-  if (options.with_programming_language)
-    url.searchParams.append("with_programming_language", options.with_programming_language);
-  if (options.starred !== undefined) url.searchParams.append("starred", options.starred.toString());
-  if (options.statistics !== undefined)
-    url.searchParams.append("statistics", options.statistics.toString());
-  if (options.with_custom_attributes !== undefined)
-    url.searchParams.append("with_custom_attributes", options.with_custom_attributes.toString());
-  if (options.with_security_reports !== undefined)
-    url.searchParams.append("with_security_reports", options.with_security_reports.toString());
-  if (options.topic) url.searchParams.append("topic", options.topic);
-
-  const response = await fetch(url.toString(), {
-    ...getFetchConfig(),
-  });
-
-  await handleGitLabError(response);
-  const projects = await response.json();
-  return filterProjectsByAllowlist(GitLabProjectSchema.array().parse(projects));
 }
 
 /**
@@ -7813,94 +7569,24 @@ async function handleToolCall(params: any, context: ToolCallContext) {
         }
       }
 
-      case "fork_repository": {
-        rejectIfProjectScopedDeployment("fork_repository");
-        const forkArgs = ForkRepositorySchema.parse(params.arguments);
-        try {
-          const forkedProject = await forkProject(forkArgs.project_id, forkArgs.namespace);
-          return {
-            content: [{ type: "text", text: JSON.stringify(forkedProject) }],
-          };
-        } catch (forkError) {
-          // Argument errors (e.g. an empty project_id) belong to the central handler, which
-          // returns them as isError results with a Next: hint.
-          if (forkError instanceof ToolInputError) {
-            throw forkError;
-          }
-          logger.error({ err: forkError }, "Error forking repository");
-          let forkErrorMessage = "Failed to fork repository";
-          if (forkError instanceof Error) {
-            const reason =
-              describeFetchTransportError(forkError) ?? redactUrlSecretsInErrorMessage(forkError);
-            forkErrorMessage = `${forkErrorMessage}: ${reason}`;
-          }
-          const forkFailure = {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({ error: forkErrorMessage }),
-              },
-            ],
-          };
-          markToolResultAsAuditFailure(forkFailure, forkError);
-          return forkFailure;
-        }
-      }
+      case "fork_repository":
+        return await handleProjectToolCall(params);
 
       case "create_branch":
       case "get_branch_diffs":
         return await handleBranchToolCall(params);
 
-      case "search_repositories": {
-        const args = SearchRepositoriesSchema.parse(params.arguments);
-        const results = await searchProjects(args.search, args.page, args.per_page);
-        return {
-          content: [{ type: "text", text: JSON.stringify(results) }],
-        };
-      }
+      case "search_repositories":
+        return await handleProjectToolCall(params);
 
       case "search_code":
       case "search_project_code":
       case "search_group_code":
         return await handleSearchToolCall(params);
 
-      case "create_repository": {
-        rejectIfProjectScopedDeployment("create_repository");
-        const args = CreateRepositorySchema.parse(params.arguments);
-        const repository = await createRepository(args);
-        return {
-          content: [{ type: "text", text: JSON.stringify(repository) }],
-        };
-      }
-
-      case "create_group": {
-        rejectIfProjectScopedDeployment("create_group");
-        const args = CreateGroupSchema.parse(params.arguments);
-        const url = new URL(`${getEffectiveApiUrl()}/groups`);
-
-        const body: Record<string, unknown> = {
-          name: args.name,
-          path: args.path,
-        };
-        if (args.description) body.description = args.description;
-        if (args.visibility) body.visibility = args.visibility;
-        if (args.parent_id) body.parent_id = args.parent_id;
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-          method: "POST",
-          headers: { ...getFetchConfig().headers, "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        const group = GitLabGroupSchema.parse(data);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(group) }],
-        };
-      }
+      case "create_repository":
+      case "create_group":
+        return await handleProjectToolCall(params);
 
       case "get_file_contents": {
         const args = GetFileContentsSchema.parse(params.arguments);
@@ -8548,66 +8234,10 @@ async function handleToolCall(params: any, context: ToolCallContext) {
       case "verify_namespace":
         return await handleNamespaceToolCall(params);
 
-      case "get_project": {
-        const args = GetProjectSchema.parse(params.arguments);
-        const options = params.arguments as {
-          license?: boolean;
-          statistics?: boolean;
-          with_custom_attributes?: boolean;
-        };
-        const effectiveProjectId = getEffectiveProjectId(args.project_id);
-        const url = new URL(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}`
-        );
-
-        if (options.license) url.searchParams.append("license", "true");
-        if (options.statistics) url.searchParams.append("statistics", "true");
-        if (options.with_custom_attributes)
-          url.searchParams.append("with_custom_attributes", "true");
-
-        const response = await fetch(url.toString(), {
-          ...getFetchConfig(),
-        });
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        // Return raw data without parsing through our schema to avoid type mismatches in tests,
-        // but strip credential fields (e.g. runners_token) so they never reach the AI context.
-        return {
-          content: [{ type: "text", text: JSON.stringify(redactSensitiveGitLabFields(data)) }],
-        };
-      }
-
-      case "list_projects": {
-        const args = ListProjectsSchema.parse(params.arguments);
-        const projects = await listProjects(args);
-
-        return {
-          content: [{ type: "text", text: JSON.stringify(projects) }],
-        };
-      }
-
-      case "update_project": {
-        const { project_id, ...updates } = UpdateProjectSchema.parse(params.arguments);
-        const effectiveProjectId = getEffectiveProjectId(project_id);
-        const body = Object.fromEntries(
-          Object.entries(updates).filter(([, value]) => value !== undefined)
-        );
-        const response = await fetch(
-          `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}`,
-          {
-            ...getFetchConfig(),
-            method: "PUT",
-            body: JSON.stringify(body),
-          }
-        );
-
-        await handleGitLabError(response);
-        const data = await response.json();
-        return {
-          content: [{ type: "text", text: JSON.stringify(redactSensitiveGitLabFields(data)) }],
-        };
-      }
+      case "get_project":
+      case "list_projects":
+      case "update_project":
+        return await handleProjectToolCall(params);
 
       case "list_project_members":
       case "list_group_members":
@@ -8991,13 +8621,8 @@ async function handleToolCall(params: any, context: ToolCallContext) {
       case "delete_label":
         return await handleLabelToolCall(params);
 
-      case "list_group_projects": {
-        const args = ListGroupProjectsSchema.parse(params.arguments);
-        const projects = await listGroupProjects(args);
-        return {
-          content: [{ type: "text", text: JSON.stringify(projects) }],
-        };
-      }
+      case "list_group_projects":
+        return await handleProjectToolCall(params);
 
       case "list_wiki_pages":
       case "get_wiki_page":
