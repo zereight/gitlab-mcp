@@ -2,11 +2,12 @@
  * Live regression for merge request round-trip optimizations over MCP stdio.
  * Creates one scratch branch with a single commit adding 105 files in
  * TEST_PROJECT_ID, opens an MR, and exercises:
- *   1. get_merge_request_file_diff across page 1 (file-000), page 2 (file-104,
- *      proving per_page=100 + x-next-page paging against real GitLab), and a
- *      missing path (proving clean termination on the final page).
- *   2. get_merge_request with include_summaries: true (proving parallel
- *      deployment, commit-addition, and approval summary lookups).
+ *   1. get_merge_request_file_diff across page 1 (file-000), a later page
+ *      (file-104), and a missing path (clean termination on the last page).
+ *   2. get_merge_request with include_summaries: true, verifying all three
+ *      summary objects are returned without fallback errors.
+ * Concurrency overlap and exact page-size assertions are covered by the mock
+ * tests in test/test-deployment-tools.ts and test/test-mr-file-diffs.ts.
  * Closes the scratch MR and deletes the branch afterwards; never merges anything.
  *
  * Skips without a token or TEST_PROJECT_ID, like test/validate-api.js. With
@@ -36,6 +37,8 @@ const SKIP_REASON = !GITLAB_TOKEN
     : false;
 
 const FILE_COUNT = 105;
+const DIFF_READY_TIMEOUT_MS = 15_000;
+const DIFF_READY_POLL_MS = 500;
 
 async function gitlab(
   method: string,
@@ -56,12 +59,12 @@ async function gitlabJson(
   method: string,
   path: string,
   body?: Record<string, unknown>
-): Promise<Record<string, unknown>> {
+): Promise<unknown> {
   const response = await fetchWithBackoff(() => gitlab(method, path, body));
   if (!response.ok) {
     assert.fail(`${method} ${path} failed: ${response.status} ${await response.text()}`);
   }
-  return (await response.json()) as Record<string, unknown>;
+  return response.json();
 }
 
 function resultText(result: { content: unknown }): string {
@@ -70,6 +73,16 @@ function resultText(result: { content: unknown }): string {
 
 function filePathFor(prefix: string, index: number): string {
   return `${prefix}/file-${String(index).padStart(3, "0")}.txt`;
+}
+
+async function waitForMrDiffsReady(projectPath: string, iid: string): Promise<void> {
+  const deadline = Date.now() + DIFF_READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const items = await gitlabJson("GET", `${projectPath}/merge_requests/${iid}/diffs?per_page=1`);
+    if (Array.isArray(items) && items.length > 0) return;
+    await new Promise(resolve => setTimeout(resolve, DIFF_READY_POLL_MS));
+  }
+  assert.fail(`MR !${iid} diffs did not become ready within ${DIFF_READY_TIMEOUT_MS}ms`);
 }
 
 describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, () => {
@@ -97,7 +110,7 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
   }
 
   before(async () => {
-    const project = await gitlabJson("GET", projectPath);
+    const project = (await gitlabJson("GET", projectPath)) as Record<string, unknown>;
     assert.ok(project.default_branch, "sandbox project must have a default branch");
     defaultBranch = String(project.default_branch);
 
@@ -119,13 +132,15 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
       actions,
     });
 
-    const mr = await gitlabJson("POST", `${projectPath}/merge_requests`, {
+    const mr = (await gitlabJson("POST", `${projectPath}/merge_requests`, {
       source_branch: branch,
       target_branch: defaultBranch,
       title: `gitlab-mcp e2e: round-trip paging ${stamp}`,
-    });
+    })) as Record<string, unknown>;
     assert.ok(mr.iid, "created scratch MR should have an IID");
     mrIid = String(mr.iid);
+
+    await waitForMrDiffsReady(projectPath, mrIid);
 
     client = new StdioTestClient();
     await client.connect("build/index.js", {
@@ -193,7 +208,7 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
     );
 
     const last = diffs.find(d => d.new_path === lastFile);
-    assert.ok(last, `expected diff for ${lastFile} on page 2`);
+    assert.ok(last, `expected diff for ${lastFile} on a later page`);
     assert.ok(
       typeof last.diff === "string" && last.diff.includes(`fixture line ${FILE_COUNT - 1}`),
       `expected diff body for ${lastFile}`
@@ -203,7 +218,7 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
     assert.ok(missing, `expected File not found entry for ${missingFile}`);
   });
 
-  test("get_merge_request with include_summaries returns all three summaries in parallel", async () => {
+  test("get_merge_request with include_summaries returns all three summaries", async () => {
     assert.ok(mrIid, "scratch MR should exist");
     const mr = (await callToolParsed("get_merge_request", {
       merge_request_iid: mrIid,
@@ -215,7 +230,7 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
         source_commits_count?: number | null;
         unavailable_reason?: string;
       };
-      approval_summary?: Record<string, unknown>;
+      approval_summary?: { unavailable_reason?: string };
     };
 
     assert.strictEqual(String(mr.iid), mrIid);
@@ -237,5 +252,10 @@ describe("live: merge request round-trip optimizations", { skip: SKIP_REASON }, 
       "scratch MR has exactly 1 source commit"
     );
     assert.ok(mr.approval_summary, "expected approval_summary");
+    assert.strictEqual(
+      mr.approval_summary.unavailable_reason,
+      undefined,
+      `unexpected approval_summary unavailable_reason: ${mr.approval_summary.unavailable_reason}`
+    );
   });
 });
