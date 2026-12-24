@@ -214,7 +214,7 @@ describe('get_merge_request_file_diff', () => {
   });
 
   test('returns diffs for existing files in single page', async () => {
-    // Request only first few files that fit in one page (per_page=20)
+    // Request only first few files that fit in one page
     const fileDiff = await callGetMergeRequestFileDiff(
       {
         project_id: TEST_PROJECT_ID,
@@ -235,9 +235,7 @@ describe('get_merge_request_file_diff', () => {
     assert.deepStrictEqual(paths, ['README.md', 'src/index.ts'].sort());
   });
 
-  test('handles pagination when result spans multiple pages', async () => {
-    // Request more files than fit in one page (we have 15 total, per_page defaults to 20)
-    // but let's use a smaller per_page by testing with unidiff param
+  test('returns diffs for several files', async () => {
     const fileDiff = await callGetMergeRequestFileDiff(
       {
         project_id: TEST_PROJECT_ID,
@@ -256,6 +254,78 @@ describe('get_merge_request_file_diff', () => {
 
     assert.ok(Array.isArray(fileDiff), 'Response should be an array');
     assert.strictEqual(fileDiff.length, 3, 'Should return 3 diff results');
+  });
+
+  // Serves `total` diffs the way GitLab pages them, never more than `maxPerPage` at a time.
+  function serveDiffs(iid: string, options: { total: number; maxPerPage: number; nextPageHeader: boolean }) {
+    const requests: Array<{ page: number; perPage: number }> = [];
+    mockGitLab.addMockHandler('get', `/projects/${TEST_PROJECT_ID}/merge_requests/${iid}/diffs`, (req, res) => {
+      const page = Number(req.query.page);
+      const perPage = Number(req.query.per_page);
+      requests.push({ page, perPage });
+      const size = Math.min(perPage, options.maxPerPage);
+      const paths = Array.from({ length: options.total }, (_, i) => `src/file-${i}.ts`);
+      if (options.nextPageHeader) {
+        res.setHeader('x-next-page', page * size < options.total ? String(page + 1) : '');
+      }
+      res.json(
+        paths.slice((page - 1) * size, page * size).map(path => ({ old_path: path, new_path: path, diff: '' }))
+      );
+    });
+    return requests;
+  }
+
+  const fileDiffPaths = async (iid: string, filePaths: string[]) => {
+    const result = await callGetMergeRequestFileDiff(
+      { project_id: TEST_PROJECT_ID, merge_request_iid: iid, file_paths: filePaths },
+      { GITLAB_API_URL: `${mockGitLabUrl}/api/v4`, GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN }
+    );
+    return result.map((f: any) => f.new_path ?? f.error);
+  };
+
+  test('asks for the largest page, so a late file needs few requests', async () => {
+    const requests = serveDiffs('201', { total: 150, maxPerPage: 100, nextPageHeader: true });
+
+    assert.deepStrictEqual(await fileDiffPaths('201', ['src/file-149.ts']), ['src/file-149.ts']);
+    assert.deepStrictEqual(requests, [{ page: 1, perPage: 100 }, { page: 2, perPage: 100 }]);
+  });
+
+  test('keeps paging when the server sends smaller pages than asked for', async () => {
+    const requests = serveDiffs('202', { total: 70, maxPerPage: 30, nextPageHeader: true });
+
+    assert.deepStrictEqual(await fileDiffPaths('202', ['src/file-69.ts']), ['src/file-69.ts']);
+    assert.strictEqual(requests.length, 3);
+  });
+
+  test('stops at the last page when a file is missing', async () => {
+    const requests = serveDiffs('203', { total: 100, maxPerPage: 100, nextPageHeader: true });
+
+    const [missing] = await fileDiffPaths('203', ['src/missing.ts']);
+    assert.match(missing, /File not found/);
+    assert.strictEqual(requests.length, 1);
+  });
+
+  test('reads up to an empty page when there is no next-page header', async () => {
+    const requests = serveDiffs('204', { total: 70, maxPerPage: 30, nextPageHeader: false });
+
+    const [found, missing] = await fileDiffPaths('204', ['src/file-69.ts', 'src/missing.ts']);
+    assert.strictEqual(found, 'src/file-69.ts');
+    assert.match(missing, /File not found/);
+    assert.strictEqual(requests.length, 4);
+  });
+
+  test('stops when a server without the header repeats the same page', async () => {
+    let requests = 0;
+    mockGitLab.addMockHandler('get', `/projects/${TEST_PROJECT_ID}/merge_requests/205/diffs`, (_req, res) => {
+      requests++;
+      // Ends the loop with an error, so a regression fails here instead of hanging.
+      if (requests > 5) res.status(400).json({ message: 'too many requests for one file' });
+      else res.json([{ old_path: 'src/a.ts', new_path: 'src/a.ts', diff: '' }]);
+    });
+
+    const [missing] = await fileDiffPaths('205', ['src/missing.ts']);
+    assert.match(missing, /File not found/);
+    assert.strictEqual(requests, 2);
   });
 
   test('returns error objects for not-found files', async () => {

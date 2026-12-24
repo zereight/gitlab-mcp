@@ -5574,8 +5574,15 @@ async function buildMergeRequestCommitAdditionSummary(
   mergeRequest: GitLabMergeRequest
 ): Promise<GitLabMergeRequestWithDeploymentSummary["commit_addition_summary"]> {
   try {
-    const sourceCommitCount = await getMergeRequestSourceCommitCount(projectId, mergeRequest.iid);
-    const mergeMethod = await getProjectMergeMethod(projectId);
+    const [commitCountResult, mergeMethodResult] = await Promise.allSettled([
+      getMergeRequestSourceCommitCount(projectId, mergeRequest.iid),
+      getProjectMergeMethod(projectId),
+    ]);
+    // When both fail, always report the commit error, whichever failed first.
+    if (commitCountResult.status === "rejected") throw commitCountResult.reason;
+    if (mergeMethodResult.status === "rejected") throw mergeMethodResult.reason;
+    const sourceCommitCount = commitCountResult.value;
+    const mergeMethod = mergeMethodResult.value;
     const mergeCommitCount = estimateMergeCommitCount(mergeMethod, sourceCommitCount);
 
     const summary =
@@ -5870,8 +5877,9 @@ async function getMergeRequestFileDiff(
   // More efficient than N separate searches when fetching multiple files.
   const remaining = new Set(filePaths);
   const results: any[] = [];
+  const seen = new Set<string>();
   let page = 1;
-  const perPage = 20;
+  const perPage = 100;
 
   while (remaining.size > 0) {
     const url = new URL(
@@ -5901,11 +5909,20 @@ async function getMergeRequestFileDiff(
       }
     }
 
-    if (items.length < perPage) {
-      break;
+    // A short page does not mean the end, because a server may send smaller pages than
+    // asked for. The header is empty on the last page. Without it, read until a page is
+    // empty or adds no new file, so a server that repeats a page cannot loop forever.
+    const seenBefore = seen.size;
+    for (const item of items) seen.add(JSON.stringify([item.old_path, item.new_path]));
+    const nextPageHeader = response.headers.get("x-next-page");
+    if (nextPageHeader === null) {
+      if (seen.size === seenBefore) break;
+      page++;
+    } else {
+      const nextPage = Number.parseInt(nextPageHeader, 10);
+      if (!(nextPage > page)) break;
+      page = nextPage;
     }
-
-    page++;
   }
 
   for (const notFound of remaining) {
@@ -8564,18 +8581,12 @@ async function handleToolCall(params: any, context: ToolCallContext) {
             content: [{ type: "text", text: JSON.stringify({ ...mergeRequest, ...dependencies }) }],
           };
         }
-        const deploymentSummary = await buildMergeRequestDeploymentSummary(
-          args.project_id,
-          mergeRequest
-        );
-        const commitAdditionSummary = await buildMergeRequestCommitAdditionSummary(
-          args.project_id,
-          mergeRequest
-        );
-        const approvalSummary = await buildMergeRequestApprovalSummary(
-          args.project_id,
-          mergeRequest.iid
-        );
+        // Each builder reports its own failure in its summary, so none of these rejects.
+        const [deploymentSummary, commitAdditionSummary, approvalSummary] = await Promise.all([
+          buildMergeRequestDeploymentSummary(args.project_id, mergeRequest),
+          buildMergeRequestCommitAdditionSummary(args.project_id, mergeRequest),
+          buildMergeRequestApprovalSummary(args.project_id, mergeRequest.iid),
+        ]);
         const mergeRequestWithDeploymentSummary: GitLabMergeRequestWithDeploymentSummary = {
           ...mergeRequest,
           ...dependencies,

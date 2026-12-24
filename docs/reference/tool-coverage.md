@@ -119,11 +119,11 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`list_branches`](../tools/merge-requests.md#list_branches) — `test/branch-commit-tools.test.ts`
 - [x] [`get_merge_request_conflicts`](../tools/merge-requests.md#get_merge_request_conflicts) — `test/test-merge-request-conflicts.ts`
 - [x] [`list_merge_request_pipelines`](../tools/merge-requests.md#list_merge_request_pipelines) — `test/test-merge-request-pipelines.ts`
-- [x] [`get_merge_request`](../tools/merge-requests.md#get_merge_request) — `test/gitlab-api-tool-errors.test.ts`, `test/merge-request-dependencies.test.ts`, `test/test-deployment-tools.ts`
+- [x] [`get_merge_request`](../tools/merge-requests.md#get_merge_request) — `test/gitlab-api-tool-errors.test.ts`, `test/live/merge-request-round-trips.test.ts`, `test/merge-request-dependencies.test.ts`, `test/test-deployment-tools.ts`
 - [x] [`get_merge_request_diffs`](../tools/merge-requests.md#get_merge_request_diffs) — `test/test-mr-diffs-filter.ts`, `test/test-structured-content-675.ts`
 - [x] [`list_merge_request_changed_files`](../tools/merge-requests.md#list_merge_request_changed_files) — `test/test-mr-file-diffs.ts`
 - [ ] [`list_merge_request_diffs`](../tools/merge-requests.md#list_merge_request_diffs)
-- [x] [`get_merge_request_file_diff`](../tools/merge-requests.md#get_merge_request_file_diff) — `test/test-mr-file-diffs.ts`
+- [x] [`get_merge_request_file_diff`](../tools/merge-requests.md#get_merge_request_file_diff) — `test/live/merge-request-round-trips.test.ts`, `test/test-mr-file-diffs.ts`
 - [ ] [`list_merge_request_versions`](../tools/merge-requests.md#list_merge_request_versions)
 - [ ] [`get_merge_request_version`](../tools/merge-requests.md#get_merge_request_version)
 - [x] [`update_merge_request`](../tools/merge-requests.md#update_merge_request) — `test/live/merge-request-draft.test.ts`, `test/merge-request-dependencies.test.ts`, `test/merge-request-draft.test.ts`

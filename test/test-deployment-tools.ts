@@ -672,3 +672,117 @@ describe("deployment and environment tools", () => {
     );
   });
 });
+
+describe("get_merge_request include_summaries requests", () => {
+  const IID = "89";
+  const mergeRequest = {
+    id: "89",
+    iid: IID,
+    project_id: TEST_PROJECT_ID,
+    title: "t",
+    description: "",
+    state: "opened",
+    author: { id: "1", username: "a", name: "a", avatar_url: null, web_url: "https://x/a" },
+    source_branch: "f",
+    target_branch: "main",
+    web_url: "https://x/mr/89",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    merged_at: null,
+    closed_at: null,
+    merge_commit_sha: TEST_MERGE_REQUEST_SHA,
+    labels: [],
+  };
+  let mockGitLab: MockGitLabServer;
+
+  before(async () => {
+    mockGitLab = new MockGitLabServer({
+      port: await findMockServerPort(),
+      validTokens: [MOCK_TOKEN],
+    });
+    await mockGitLab.start();
+    mockGitLab.addMockHandler(
+      "get",
+      `/projects/${TEST_PROJECT_ID}/merge_requests/${IID}`,
+      (_req, res) => {
+        res.json(mergeRequest);
+      }
+    );
+  });
+
+  after(async () => {
+    await mockGitLab.stop();
+  });
+
+  test("sends the independent lookups at the same time", async () => {
+    const lookups: Record<string, unknown> = {
+      [`/projects/${TEST_PROJECT_ID}/deployments`]: [],
+      [`/projects/${TEST_PROJECT_ID}/merge_requests/${IID}/commits`]: [{ id: "c1" }],
+      [`/projects/${TEST_PROJECT_ID}`]: { id: TEST_PROJECT_ID, merge_method: "merge" },
+      [`/projects/${TEST_PROJECT_ID}/merge_requests/${IID}/approval_state`]: {
+        approval_rules_overwritten: false,
+        rules: [{ id: "1", name: "r", rule_type: "regular", approvals_required: 0, approved: true, approved_by: [] }],
+      },
+    };
+    const total = Object.keys(lookups).length;
+    const waiting: Array<() => void> = [];
+    let mostWaiting = 0;
+    const releaseAll = () => waiting.splice(0).forEach(send => send());
+
+    // Hold every lookup until all have arrived. One-at-a-time requests never fill the
+    // group, so the timer lets them finish and the count shows it.
+    for (const [path, body] of Object.entries(lookups)) {
+      mockGitLab.addMockHandler("get", path, (_req, res) => {
+        waiting.push(() => res.json(body));
+        mostWaiting = Math.max(mostWaiting, waiting.length);
+        if (waiting.length === total) releaseAll();
+        else setTimeout(releaseAll, 2000).unref();
+      });
+    }
+
+    const result = await callTool(
+      "get_merge_request",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: IID, include_summaries: true },
+      {
+        GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
+        GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
+      }
+    );
+
+    assert.strictEqual(mostWaiting, total);
+    assert.strictEqual(result.deployment_summary.total_count, 0);
+    assert.strictEqual(result.commit_addition_summary.source_commits_count, 1);
+    assert.strictEqual(result.commit_addition_summary.merge_method, "merge");
+    assert.strictEqual(result.approval_summary.source_endpoint, "approval_state");
+  });
+
+  test("reports the commit lookup error when the merge method lookup fails first", async () => {
+    mockGitLab.addMockHandler(
+      "get",
+      `/projects/${TEST_PROJECT_ID}/merge_requests/${IID}/commits`,
+      (_req, res) => {
+        setTimeout(() => res.status(400).json({ message: "commits failed" }), 200);
+      }
+    );
+    mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}`, (_req, res) => {
+      res.status(400).json({ message: "project failed" });
+    });
+    for (const path of ["deployments", `merge_requests/${IID}/approval_state`]) {
+      mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}/${path}`, (_req, res) => {
+        res.json(path === "deployments" ? [] : { rules: [] });
+      });
+    }
+
+    const result = await callTool(
+      "get_merge_request",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: IID, include_summaries: true },
+      {
+        GITLAB_API_URL: `${mockGitLab.getUrl()}/api/v4`,
+        GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
+      }
+    );
+
+    assert.match(result.commit_addition_summary.unavailable_reason, /commits failed/);
+    assert.strictEqual(result.deployment_summary.unavailable_reason, undefined);
+  });
+});
