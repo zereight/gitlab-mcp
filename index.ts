@@ -182,7 +182,7 @@ import {
 } from "./cli/doctor.js";
 import { runSetup } from "./cli/setup.js";
 import { formatCliError, formatToolOutput } from "./cli/output.js";
-import { finalizeToolCallResult, readOwnRecord } from "./cli/compact-mcp-result.js";
+import { finalizeToolCallResult, readOwnRecord } from "./tools/compact-mcp-result.js";
 import { toolUsesDefaultProject } from "./tools/default-project-usage.js";
 import { compileDeniedToolsRegex } from "./tools/denied-regex.js";
 import { registerDownloadProxy } from "./downloads/proxy.js";
