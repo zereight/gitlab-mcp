@@ -33,7 +33,7 @@ import {
   getEffectiveAllowedProjectIds,
   getEffectiveApiUrl,
   getFetchConfig,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { PROJECT_NOT_FOUND_HINT, withRecoveryHint } from "../utils/error-hints.js";
 import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";

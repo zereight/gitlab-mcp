@@ -19,7 +19,7 @@ for (const key of [
 process.env.GITLAB_PERSONAL_ACCESS_TOKEN = "test-token-projects-0000";
 process.env.ENABLE_STRICT_PROJECT_SCOPE = "true";
 
-const context = await import("../../server/gitlab-request-context.js");
+const context = await import("../../auth/request-context.js");
 const projects = await import("../../tools/projects.js");
 const { allTools } = await import("../../tools/registry.js");
 const { ToolInputError } = await import("../../utils/tool-input-error.js");

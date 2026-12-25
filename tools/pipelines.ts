@@ -52,7 +52,7 @@ import {
   buildAuthHeaders,
   getEffectiveApiUrl,
   getFetchConfig,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { openSafeOutputWriteStream, resolveDownloadRoot } from "../utils/helpers.js";
 import {
   formatJobLogPage,
