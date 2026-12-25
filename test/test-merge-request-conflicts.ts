@@ -20,6 +20,7 @@ const TEST_MR_IID_LEGACY = "43";
 const TEST_MR_IID_MISSING = "44";
 const TEST_MR_IID_LIST = "45";
 const TEST_MR_IID_NO_PUSH_ACCESS = "46";
+const TEST_MR_IID_LOST_PAGE = "47";
 
 const conflictFile = (path: string) => ({
   ourPath: path,
@@ -146,6 +147,8 @@ describe("get_merge_request_conflicts", () => {
         res.json(mergeRequest([conflictFile("src/app.ts")]));
       } else if (variables.iid === TEST_MR_IID_NO_PUSH_ACCESS) {
         res.json(mergeRequest(null, "NO_PUSH_ACCESS"));
+      } else if (variables.iid === TEST_MR_IID_LOST_PAGE && variables.after === "page-2") {
+        res.json(mergeRequest(null));
       } else if (variables.after === "page-2") {
         res.json(
           mergeRequest({
@@ -205,6 +208,17 @@ describe("get_merge_request_conflicts", () => {
       conflictFile("src/app.ts"),
       conflictFile("src/other.ts"),
     ]);
+  });
+
+  test("errors when a later page of conflict files is missing", async () => {
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_LOST_PAGE },
+        baseEnv()
+      ),
+      /The list is incomplete/
+    );
   });
 
   test("returns conflict files when conflictFiles is a list (GitLab 19.4 to 19.7)", async () => {

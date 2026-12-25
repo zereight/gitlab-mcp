@@ -3886,7 +3886,11 @@ async function getMergeRequestConflicts(
         pageInfo.endCursor
       );
       const page = next.project?.mergeRequest?.conflictFiles;
-      if (!page || Array.isArray(page)) break;
+      if (!page || Array.isArray(page)) {
+        throw new Error(
+          `GitLab returned no conflict files after the first ${files.length}. The list is incomplete, try again.`
+        );
+      }
       files.push(...(page.nodes ?? []));
       pageInfo = page.pageInfo;
     }
