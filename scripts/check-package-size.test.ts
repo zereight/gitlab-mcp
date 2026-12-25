@@ -59,5 +59,9 @@ describe("check-package-size", () => {
     assert.throws(() => parsePositiveInt("0", 100), /positive integer/);
     assert.throws(() => parsePositiveInt("-5", 100), /positive integer/);
     assert.throws(() => parsePositiveInt("abc", 100), /positive integer/);
+    assert.throws(() => parsePositiveInt("5.35e5", 100), /positive integer/);
+    assert.throws(() => parsePositiveInt("535000junk", 100), /positive integer/);
+    assert.throws(() => parsePositiveInt("10.5", 100), /positive integer/);
+    assert.throws(() => parsePositiveInt("9007199254740992", 100), /positive integer/);
   });
 });

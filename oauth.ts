@@ -34,6 +34,7 @@ function escapeHtml(str: string): string {
 }
 
 export const DEFAULT_OAUTH_FLOW_TIMEOUT_MS = 5 * 60 * 1000;
+export const MAX_OAUTH_FLOW_TIMEOUT_MS = 2_147_483_647;
 export const DEFAULT_MAX_PENDING_OAUTH_REQUESTS = 100;
 
 interface PendingAuthRequest {
@@ -528,7 +529,10 @@ export class GitLabOAuth {
 
   private getFlowTimeoutMs(): number {
     const configured = this.config.flowTimeoutMs;
-    return configured !== undefined && Number.isFinite(configured) && configured > 0
+    return configured !== undefined &&
+      Number.isFinite(configured) &&
+      configured > 0 &&
+      configured <= MAX_OAUTH_FLOW_TIMEOUT_MS
       ? configured
       : DEFAULT_OAUTH_FLOW_TIMEOUT_MS;
   }
@@ -660,12 +664,13 @@ export class GitLabOAuth {
               return;
             }
 
-            const newRequestId = parsedUrl.query.requestId as string;
-            if (!newRequestId) {
+            const rawRequestId = parsedUrl.query.requestId;
+            if (typeof rawRequestId !== "string" || !rawRequestId) {
               res.writeHead(400, { "Content-Type": "text/plain" });
               res.end("Missing requestId parameter");
               return;
             }
+            const newRequestId = rawRequestId;
 
             if (
               pendingAuthRequests.has(newRequestId) ||
@@ -709,15 +714,20 @@ export class GitLabOAuth {
                 startedAt: requestStartedAt,
               });
             });
+            // Attach a rejection handler immediately so a timeout or shutdown while
+            // awaiting authorization URL generation cannot trigger unhandledRejection.
+            authPromise.catch(() => undefined);
 
             try {
               const authUrl = await this.getAuthorizationUrl(newState);
-              logger.info("Opening browser for new authentication request...");
-              logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
-              (this.config.openBrowser ?? open)(authUrl).catch(err => {
-                logger.error({ err }, "Failed to open browser");
-                logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
-              });
+              if (pendingAuthRequests.has(newRequestId)) {
+                logger.info("Opening browser for new authentication request...");
+                logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
+                (this.config.openBrowser ?? open)(authUrl).catch(err => {
+                  logger.error({ err }, "Failed to open browser");
+                  logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
+                });
+              }
             } catch (error) {
               const err = error instanceof Error ? error : new Error(String(error));
               const pending = cleanupPendingAuth(newRequestId, newState);
@@ -883,12 +893,14 @@ export class GitLabOAuth {
         logger.info(`Shared OAuth callback server listening on port ${callbackPort}`);
         try {
           const authUrl = await this.getAuthorizationUrl(state);
-          logger.info("Opening browser for authentication...");
-          logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
-          (this.config.openBrowser ?? open)(authUrl).catch(err => {
-            logger.error({ err }, "Failed to open browser");
-            logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
-          });
+          if (pendingAuthRequests.has(initialRequestId)) {
+            logger.info("Opening browser for authentication...");
+            logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
+            (this.config.openBrowser ?? open)(authUrl).catch(err => {
+              logger.error({ err }, "Failed to open browser");
+              logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
+            });
+          }
         } catch (error) {
           const err = error instanceof Error ? error : new Error(String(error));
           const pending = cleanupPendingAuth(initialRequestId, state);

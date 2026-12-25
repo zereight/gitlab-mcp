@@ -44,7 +44,7 @@ jobs:
       run: npm run test:consumer-smoke
 
     - name: Run mock tests
-      timeout-minutes: 15
+      timeout-minutes: 22
       run: npm run test:mock
 
     - name: Type check

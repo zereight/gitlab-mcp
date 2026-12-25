@@ -500,4 +500,99 @@ describe("shared OAuth callback helper", () => {
       await closeSharedOAuthServersAsync();
     }
   });
+
+  test("falls back to default timeout when flowTimeoutMs exceeds the 32-bit timer limit", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const flow = makeClient("overflow-timeout", { flowTimeoutMs: 2_147_483_648 }).getAccessToken();
+    flow.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      // An unguarded 2^31 delay wraps to 1 ms in Node's setTimeout and rejects immediately.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.strictEqual(getSharedOAuthStateCounts().pendingAuthRequests, 1);
+
+      const cb = await completeFlowAsync(openedUrls[opened]);
+      assert.strictEqual(cb.status, 200);
+      const token = await flow;
+      assert.match(token, /^helper-token-/);
+    } finally {
+      await denyOpenFlowsAsync();
+      await closeSharedOAuthServersAsync();
+    }
+  });
+
+  test("handles /auth-request timeout during authorization URL generation without unhandled rejection", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const client = makeClient("url-race", { flowTimeoutMs: 30 });
+    const clientWithPrivate = client as unknown as {
+      getAuthorizationUrl: (state: string) => Promise<string>;
+    };
+    const origGetAuthUrl = clientWithPrivate.getAuthorizationUrl.bind(client);
+    let urlCalls = 0;
+    clientWithPrivate.getAuthorizationUrl = async (st: string) => {
+      urlCalls += 1;
+      if (urlCalls >= 2) {
+        await new Promise(resolve => setTimeout(resolve, 120));
+      }
+      return origGetAuthUrl(st);
+    };
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    const primary = client.getAccessToken();
+    primary.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      const key = fs.readFileSync(keyPath(), "utf8").trim();
+      const openedBeforeSecond = openedUrls.length;
+      const { response } = requestHelper({
+        path: "/auth-request?requestId=slow-url-race",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+        timeoutMs: 5000,
+      });
+      const res = await response;
+      assert.strictEqual(res.status, 500);
+      assert.match(res.body, /OAuth flow timed out for request slow-url-race/);
+      // Must not open a browser for a request that already timed out.
+      assert.strictEqual(openedUrls.length, openedBeforeSecond);
+      assert.deepStrictEqual(unhandled, []);
+      await assert.rejects(primary, /OAuth flow timed out/);
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 0,
+        stateToRequestId: 0,
+        requestIdToOAuthInstance: 0,
+      });
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      settledStates.add(stateOf(openedUrls[opened]));
+      await closeSharedOAuthServersAsync();
+    }
+  });
+
+  test("rejects duplicate requestId query parameters with 400", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const primary = makeClient("dup-query").getAccessToken();
+    primary.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      const key = fs.readFileSync(keyPath(), "utf8").trim();
+      const { response } = requestHelper({
+        path: "/auth-request?requestId=first&requestId=second",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+      });
+      assert.strictEqual((await response).status, 400);
+    } finally {
+      await denyOpenFlowsAsync();
+      await closeSharedOAuthServersAsync();
+    }
+  });
 });

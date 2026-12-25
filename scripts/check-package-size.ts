@@ -31,8 +31,12 @@ export function parsePositiveInt(value: string | undefined, fallback: number): n
   if (value === undefined || value === "") {
     return fallback;
   }
-  const parsed = Number.parseInt(String(value), 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
+  const trimmed = String(value).trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Expected a positive integer, got: ${value}`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new Error(`Expected a positive integer, got: ${value}`);
   }
   return parsed;
