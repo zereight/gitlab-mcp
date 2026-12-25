@@ -17,12 +17,8 @@ import {
 } from "./utils/server-launcher.js";
 import { MockGitLabServer, findMockServerPort } from "./utils/mock-gitlab-server.js";
 import { CustomHeaderClient } from "./clients/custom-header-client.js";
-import {
-  TOOLSET_DEFINITIONS,
-  advertisesReadOnly,
-  findSmallestToolsetForTool,
-  readOnlyTools,
-} from "../tools/registry.js";
+import { advertisesReadOnly } from "../tools/registry.js";
+import { TOOLSET_DEFINITIONS, findSmallestToolsetForTool, readOnlyTools } from "../tools/tool-policy.js";
 
 const MOCK_TOKEN = "glpat-toolset-test-token";
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseToolProfile } from "../../config-tool-profile.js";
-import { isToolsetFullyActive } from "../../tools/registry.js";
+import { isToolsetFullyActive } from "../../tools/tool-policy.js";
 import {
   isExcludedBySlimProfile,
   shouldApplySlimToolProfile,
