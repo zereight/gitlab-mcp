@@ -70,6 +70,7 @@
     "test:token-budget:update": "npm run build && UPDATE_TOKEN_BUDGET=1 node --import tsx/esm --test --experimental-test-isolation=none test/tools-list-budget.test.ts",
     "lint": "eslint .",
     "check:runtime-deps": "node scripts/check-runtime-deps.mjs",
+    "check:package-size": "tsx scripts/check-package-size.ts",
     "check:skill-sync": "tsx scripts/check-skill-sync.ts",
     "check:module-cycles": "tsx scripts/check-module-cycles.ts",
     "docs:tools": "tsx scripts/generate-tool-docs.ts && tsx scripts/generate-tool-coverage.ts",

@@ -5,7 +5,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
-import { GitLabClientPool } from '../gitlab-client-pool.js';
+import { GitLabClientPool, parseNoProxy } from '../gitlab-client-pool.js';
 
 console.log('🚫 NO_PROXY Test Suite');
 console.log('');
@@ -195,6 +195,57 @@ describe('NO_PROXY Pattern Matching', () => {
       bypassToProxy.constructor.name,
       'Agent',
       'redirect onto proxied host should use proxy'
+    );
+  });
+
+  test('should pre-parse NO_PROXY rules cleanly including edge cases', () => {
+    assert.deepStrictEqual(parseNoProxy(undefined), []);
+    assert.deepStrictEqual(parseNoProxy(''), []);
+    assert.deepStrictEqual(parseNoProxy(' , , '), []);
+    assert.deepStrictEqual(parseNoProxy(' * '), [{ kind: 'wildcard' }]);
+    assert.deepStrictEqual(parseNoProxy(' LocalHost , .Internal.COM:8443 , gitlab.local: '), [
+      { kind: 'exact', host: 'localhost', port: undefined },
+      { kind: 'suffix', suffix: 'internal.com', dotSuffix: '.internal.com', port: '8443' },
+      { kind: 'exact', host: 'gitlab.local', port: undefined },
+    ]);
+  });
+
+  test('should handle suffix apex, suffix with port, trailing colon, and invalid redirect origins', () => {
+    const pool = new GitLabClientPool({
+      httpProxy: 'http://proxy.example.com:8080',
+      httpsProxy: 'http://proxy.example.com:8080',
+      noProxy: '.internal.com,.corp.example:8443,trailing.local:',
+    });
+
+    assert.strictEqual(
+      pool.getOrCreateAgentForUrl('https://internal.com/api/v4').constructor.name,
+      'Agent',
+      'apex domain should match leading-dot suffix'
+    );
+    assert.notStrictEqual(
+      pool.getOrCreateAgentForUrl('https://notinternal.com/api/v4').constructor.name,
+      'Agent',
+      'unrelated domain ending with suffix chars should not bypass'
+    );
+    assert.strictEqual(
+      pool.getOrCreateAgentForUrl('https://gitlab.corp.example:8443/api/v4').constructor.name,
+      'Agent',
+      'suffix rule with matching port should bypass'
+    );
+    assert.notStrictEqual(
+      pool.getOrCreateAgentForUrl('https://gitlab.corp.example/api/v4').constructor.name,
+      'Agent',
+      'suffix rule with non-matching port should use proxy'
+    );
+    assert.strictEqual(
+      pool.getOrCreateAgentForUrl('https://trailing.local/api/v4').constructor.name,
+      'Agent',
+      'trailing colon with empty port should bypass any port'
+    );
+    assert.notStrictEqual(
+      pool.getDispatcherForOrigin('https://gitlab.external.com/api/v4', 'not-a-valid-url').constructor.name,
+      'Agent',
+      'invalid redirect origin should fall back to proxy dispatcher without throwing'
     );
   });
 });
