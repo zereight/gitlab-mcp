@@ -19,7 +19,6 @@ import {
   GITLAB_MASKING_WORKSPACE_DIR,
   GITLAB_PERMISSION_MODE,
   GITLAB_TOOLSETS_RAW,
-  GITLAB_TOOLS_RAW,
   HOST,
   HTTP_PROXY,
   HTTPS_PROXY,
@@ -34,15 +33,12 @@ import {
   PORT,
   REMOTE_AUTHORIZATION,
   USE_OAUTH,
-  GITLAB_TOOL_POLICY_APPROVE_RAW,
-  GITLAB_TOOL_POLICY_HIDDEN_RAW,
   GITLAB_OAUTH_ALLOWED_GROUPS,
   GITLAB_MCP_COMPACT_RESULTS,
   GITLAB_MCP_COMPACT_RESULT_CHARS,
   GITLAB_MCP_COMPACT_TOOL_NAMES,
   GITLAB_ENABLE_MCP_APPS,
   GITLAB_MCP_LIST_SUMMARY_DEFAULT,
-  GITLAB_TOOL_PROFILE,
   GITLAB_DOWNLOAD_DIR,
   GITLAB_ALLOWED_PROJECT_IDS,
   GITLAB_PROJECT_ID,
@@ -179,7 +175,10 @@ import {
 import { runSetup } from "./cli/setup.js";
 import { formatCliError, formatToolOutput } from "./cli/output.js";
 import { finalizeToolCallResult, readOwnRecord } from "./tools/compact-mcp-result.js";
-import { compileDeniedToolsRegex } from "./tools/denied-regex.js";
+import {
+  configuredToolExposureSettings,
+  createToolExposurePolicy,
+} from "./tools/exposure-policy.js";
 import { registerDownloadProxy } from "./downloads/proxy.js";
 import type { DownloadProxyDependencies } from "./downloads/proxy.js";
 import { createDownloadToken } from "./utils/download-token.js";
@@ -315,13 +314,7 @@ import { advertisesReadOnly, allTools, allToolNames } from "./tools/registry.js"
 import {
   readOnlyTools,
   destructiveTools,
-  deleteTools,
-  parseEnabledToolsets,
-  parseIndividualTools,
-  isToolInEnabledToolset,
-  findSmallestToolsetForTool,
   isExplicitOnlyToolsetId,
-  isExplicitToolsetOnlyTool,
   isToolsetFullyActive,
   listDiscoverableCategories,
   TOOLSET_DEFINITIONS,
@@ -401,22 +394,12 @@ import {
   handleVulnerabilityToolCall,
 } from "./tools/vulnerabilities.js";
 import { ToolInputError } from "./utils/tool-input-error.js";
-import {
-  buildUnavailableToolMessage,
-  isSkippedByDiscoverActivation,
-} from "./tools/discover-activation.js";
 import { selectCallableHiddenToolNames, selectExposedTools } from "./tools/exposed-tools.js";
-import {
-  assertToolAllowedByPermissionMode,
-  createPermissionModeGate,
-  type PermissionModeConfig,
-} from "./tools/permission.js";
 import {
   createListedToolsCache,
   decorateToolsForList,
   type ListedToolDecorationContext,
 } from "./tools/listed-tools.js";
-import { isExcludedBySlimProfile, shouldApplySlimToolProfile } from "./tools/tool-profile.js";
 import { shouldCompactToolResult } from "./utils/compact-tool-allowlist.js";
 import {
   CreateIssueNoteSchema,
@@ -526,46 +509,20 @@ const SERVER_DESCRIPTION =
 const SERVER_WEBSITE_URL = "https://zereight.github.io/gitlab-mcp/";
 
 /**
- * Error text for a call to a tool that tools/list omits.
- * Suggests `discover_tools` only when that call would add the tool.
- * Regex-denied tools stay blocked, and slim-excluded tools are not activated.
- */
-function buildToolUnavailableMessage(toolName: string): string {
-  const toolset = findSmallestToolsetForTool(toolName);
-  return buildUnavailableToolMessage({
-    toolName,
-    toolset,
-    deniedByRegex: GITLAB_DENIED_TOOLS_REGEX?.test(toolName) === true,
-    excludedBySlimProfile: isExcludedFromToolsetListing(toolName),
-    enabledByCurrentToolsets: isToolInEnabledToolset(toolName, enabledToolsets),
-    explicitToolsetOnly: toolset !== undefined && isExplicitOnlyToolsetId(toolset),
-  });
-}
-
-/**
  * Create a new MCP Server instance with request handlers registered.
  * Each transport connection gets its own Server instance to prevent
  * cross-client data leakage (GHSA-345p-7cg4-v4c7).
  */
 /** Builds an MCP server with the tool list filtered by toolsets, permission mode, and policy. */
 function createServer(): McpServer {
-  const exposedToolSelection = {
-    tools: allTools,
-    isInEnabledToolset: (toolName: string) => isToolInEnabledToolset(toolName, enabledToolsets),
-    individuallyEnabledTools,
-    isAllowedByPermissionMode: isToolAllowedByPermissionMode,
-    deniedToolsRegex: GITLAB_DENIED_TOOLS_REGEX,
-    hiddenToolNames: hiddenToolSet,
-    applySlimProfile,
-    isAdditiveEnablementAllowed: (toolName: string) => !isExplicitToolsetOnlyTool(toolName),
-  };
+  const exposedToolSelection = toolExposure.selectionOf(allTools);
   const filteredTools = selectExposedTools(exposedToolSelection);
   // Unlisted but callable; extended by discover_tools alongside filteredTools.
   const callableHiddenToolNames = selectCallableHiddenToolNames(exposedToolSelection);
   const listedToolDecoration: ListedToolDecorationContext = {
     readOnlyToolNames: new Set([...readOnlyTools].filter(toolName => advertisesReadOnly(toolName))),
     destructiveToolNames: destructiveTools,
-    approveToolNames: approveToolSet,
+    approveToolNames: toolExposure.approveToolNames,
     jmespathArgument: JMESPATH_TOOL_ARGUMENT,
     jmespathArgumentDescription: JMESPATH_TOOL_ARGUMENT_DESCRIPTION,
     listSummaryDefault: GITLAB_MCP_LIST_SUMMARY_DEFAULT,
@@ -785,11 +742,11 @@ function createServer(): McpServer {
         // the other list filters still expose them, so hiding a tool never enables it.
         // Permission-mode denials fall through so handleToolCall reports its mode-specific error.
         if (
-          isToolAllowedByPermissionMode(toolName) &&
+          toolExposure.isAllowedByPermissionMode(toolName) &&
           !callableHiddenToolNames.has(toolName) &&
           !filteredTools.some(t => t.name === toolName)
         ) {
-          throw new Error(buildToolUnavailableMessage(toolName));
+          throw new Error(toolExposure.unavailableMessage(toolName));
         }
 
         if (toolName === "help") {
@@ -814,15 +771,8 @@ function createServer(): McpServer {
         if (toolName === "discover_tools") {
           const category = request.params.arguments?.category?.trim()?.toLowerCase();
           const currentToolNames = new Set(filteredTools.map(t => t.name));
-          const isActivationSkipped = (name: string, hidden: boolean): boolean =>
-            isSkippedByDiscoverActivation({
-              allowedByPermissionMode: isToolAllowedByPermissionMode(name),
-              deniedByRegex: GITLAB_DENIED_TOOLS_REGEX?.test(name) === true,
-              hidden,
-              excludedBySlimProfile: isExcludedFromToolsetListing(name),
-            });
           const isNotActivatable = (name: string): boolean =>
-            isActivationSkipped(name, hiddenToolSet.has(name));
+            toolExposure.isActivationSkipped(name, toolExposure.hiddenToolNames.has(name));
 
           if (!category) {
             // Fully listed only. Partial overlap with `core` must stay inactive so
@@ -884,7 +834,10 @@ function createServer(): McpServer {
           // Hidden tools in this toolset stay unlisted but become callable like the rest of it.
           // Runs before the `active` check because hidden tools never keep a toolset inactive.
           for (const name of toolsetDef.tools) {
-            if (hiddenToolSet.has(name) && !isActivationSkipped(name, false)) {
+            if (
+              toolExposure.hiddenToolNames.has(name) &&
+              !toolExposure.isActivationSkipped(name, false)
+            ) {
               callableHiddenToolNames.add(name);
             }
           }
@@ -957,7 +910,7 @@ function createServer(): McpServer {
         }
 
         // Check approve policy: tool is exposed but requires explicit confirmation
-        if (approveToolSet.has(toolName)) {
+        if (toolExposure.approveToolNames.has(toolName)) {
           const confirmed = request.params.arguments?._confirmed === true;
           if (!confirmed) {
             logger.info(
@@ -1092,70 +1045,11 @@ export function hasStatelessSessionId(req: {
   return Boolean(OAUTH_STATELESS_MODE && STATELESS_MATERIAL && readMcpSessionIdHeader(req));
 }
 
-// Permission mode gate logic lives in tools/permission.ts; this binds it to the configured mode.
-const permissionModeConfig: PermissionModeConfig = {
-  mode: GITLAB_PERMISSION_MODE,
-  readOnlyTools,
-  deleteTools,
-};
-const isToolAllowedByPermissionMode = createPermissionModeGate(permissionModeConfig);
-
-const GITLAB_DENIED_TOOLS_REGEX = (() => {
-  const compiled = compileDeniedToolsRegex(
-    getConfig("denied-tools-regex", "GITLAB_DENIED_TOOLS_REGEX")
-  );
-  if (compiled.error) {
-    logger.error(compiled.error);
-  }
-  return compiled.regex;
-})();
-
-// ---------------------------------------------------------------------------
-// Tool policy: approve / hidden sets
-// ---------------------------------------------------------------------------
-const approveToolSet = new Set(
-  (GITLAB_TOOL_POLICY_APPROVE_RAW || "")
-    .split(",")
-    .map(s => s.trim())
-    .filter(Boolean)
-);
-const hiddenToolSet = new Set(
-  (GITLAB_TOOL_POLICY_HIDDEN_RAW || "")
-    .split(",")
-    .map(s => s.trim())
-    .filter(Boolean)
-);
-
-// Validate approve/hidden tool names against known tools at startup
-{
-  const knownToolNames = new Set(allTools.map(t => t.name));
-  for (const name of approveToolSet) {
-    if (!knownToolNames.has(name)) {
-      logger.warn(
-        { event: "unknown_approve_tool", name },
-        `GITLAB_TOOL_POLICY_APPROVE contains unknown tool: "${name}"`
-      );
-    }
-  }
-  if (GITLAB_MCP_COMPACT_TOOL_NAMES.size > 0) {
-    const unknownCompactTools = [...GITLAB_MCP_COMPACT_TOOL_NAMES].filter(
-      name => !knownToolNames.has(name)
-    );
-    if (unknownCompactTools.length > 0) {
-      logger.warn(
-        `Unknown tool names in GITLAB_MCP_COMPACT_TOOLS (will be ignored): ${unknownCompactTools.join(", ")}`
-      );
-    }
-  }
-  for (const name of hiddenToolSet) {
-    if (!knownToolNames.has(name)) {
-      logger.warn(
-        { event: "unknown_hidden_tool", name },
-        `GITLAB_TOOL_POLICY_HIDDEN contains unknown tool: "${name}"`
-      );
-    }
-  }
-}
+const toolExposure = createToolExposurePolicy({
+  settings: configuredToolExposureSettings(),
+  knownToolNames: allToolNames,
+  startupReport: { logger, compactResultToolNames: GITLAB_MCP_COMPACT_TOOL_NAMES },
+});
 
 const clientPool = new GitLabClientPool({
   apiUrls: CONFIGURED_GITLAB_API_URLS.urls,
@@ -1324,35 +1218,6 @@ const downloadRedirectOptions = () => ({
   unauthenticatedFetchImpl: undiciFetch,
   isTrustedRedirectHost: isTrustedGitLabRedirectHost,
 });
-
-// Compute at startup
-const enabledToolsets = parseEnabledToolsets(GITLAB_TOOLSETS_RAW);
-const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW, allToolNames);
-const applySlimProfile = shouldApplySlimToolProfile(GITLAB_TOOL_PROFILE, GITLAB_TOOLSETS_RAW);
-if (GITLAB_TOOL_PROFILE === "slim" && !applySlimProfile) {
-  logger.warn("GITLAB_TOOL_PROFILE=slim is ignored because GITLAB_TOOLSETS is set");
-}
-
-function isExcludedFromToolsetListing(toolName: string): boolean {
-  return isExcludedBySlimProfile(toolName, applySlimProfile, individuallyEnabledTools);
-}
-
-if (enabledToolsets.has("api")) {
-  logger.warn(
-    "gitlab_api_request is enabled because GITLAB_TOOLSETS lists api. " +
-      "This tool can bypass tool allowlists (GITLAB_TOOLS, GITLAB_TOOLSETS selection, GITLAB_DENIED_TOOLS_REGEX for other tools), " +
-      "group and project restrictions, and per-tool safety checks. It exposes the full token scope."
-  );
-}
-
-const ignoredExplicitTools = [...individuallyEnabledTools].filter(
-  name => isExplicitToolsetOnlyTool(name) && !isToolInEnabledToolset(name, enabledToolsets)
-);
-if (ignoredExplicitTools.length > 0) {
-  logger.warn(
-    `GITLAB_TOOLS names ${ignoredExplicitTools.join(", ")}, but that tool is enabled only when its toolset is listed in GITLAB_TOOLSETS. The GITLAB_TOOLS entry is ignored.`
-  );
-}
 
 function parseAllowedGitLabApiUrls(value: string): Array<{ host: string; apiUrl: string }> {
   return value
@@ -4075,7 +3940,7 @@ async function handleToolCall(params: any, context: ToolCallContext) {
     }
 
     // Centralized permission guard: reject disallowed tools even if client bypasses list_tools filtering
-    assertToolAllowedByPermissionMode(permissionModeConfig, params.name);
+    toolExposure.assertAllowedByPermissionMode(params.name);
 
     logger.info({ tool: params.name, event: "tool_call_start" }, `tool_call_start: ${params.name}`);
     switch (params.name) {
