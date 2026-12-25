@@ -1,0 +1,344 @@
+/**
+ * One tools/call request: audit and log lines, the session credential, the masking policy,
+ * the exposure and approval checks, and the shaping of the result (summary, JMESPath,
+ * masking, compaction) around the dispatcher in dispatch.ts.
+ */
+import { handleToolCall } from "./dispatch.js";
+import {
+  GitLabApiError,
+  ProjectAccessDeniedError,
+  getEffectiveProjectId,
+  gitLabApiErrorMetadata,
+} from "./gitlab-request.js";
+import {
+  ENABLE_STRICT_PROJECT_SCOPE,
+  GITLAB_MCP_OAUTH,
+  IS_REMOTE,
+  REMOTE_AUTHORIZATION,
+  GITLAB_MCP_COMPACT_RESULTS,
+  GITLAB_MCP_COMPACT_RESULT_CHARS,
+  GITLAB_MCP_COMPACT_TOOL_NAMES,
+  GITLAB_MCP_LIST_SUMMARY_DEFAULT,
+  GITLAB_PROJECT_ID,
+} from "../config.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import { finalizeToolCallResult, readOwnRecord } from "./compact-mcp-result.js";
+import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./mcp-help.js";
+import {
+  readSessionAuthContext,
+  getEffectiveAllowedProjectIds,
+  getEffectiveApiUrl,
+  sessionAuthStore,
+} from "../auth/request-context.js";
+import { redactUrlSecretsInError, redactUrlSecretsInText } from "../utils/redact-url.js";
+import {
+  isMaskedByHandler,
+  isPlainTextToolResult,
+  selectToolMaskingPolicy,
+  toolCallContextFor,
+  type MaskingEngine,
+} from "../masking/index.js";
+import {
+  applyJmespathToToolResult,
+  getJmespathSyntaxError,
+  omitJmespathArgument,
+  readJmespathExpression,
+} from "../utils/jmespath-tool-result.js";
+import { appendRecoveryHint } from "../utils/error-hints.js";
+import {
+  applyListSummaryToToolResult,
+  omitListSummaryArgument,
+  readListSummaryRequested,
+  toolAcceptsDecoratedSummary,
+  toolUsesListSummaryDefault,
+} from "../utils/list-summary.js";
+import { allTools } from "./registry.js";
+import { ToolInputError } from "../utils/tool-input-error.js";
+import { shouldCompactToolResult } from "../utils/compact-tool-allowlist.js";
+import {
+  createToolCallAuditor,
+  readKnownGitLabUserId,
+  readKnownGitLabUsername,
+} from "../utils/audit-log.js";
+import { flushBufferedLogs } from "../utils/logger.js";
+import type { ToolExposurePolicy } from "./exposure-policy.js";
+import type { SessionToolList } from "./session-tool-list.js";
+import type { MaskingPolicyResolver } from "../masking/index.js";
+import type { Logger } from "pino";
+
+export interface ToolCallHandlerDeps {
+  readonly logger: Logger;
+  readonly exposure: ToolExposurePolicy;
+  readonly maskingPolicyResolver: MaskingPolicyResolver | undefined;
+  readonly toolList: SessionToolList;
+}
+
+/** The parts of the SDK request context a tool call reads. */
+export interface ToolCallRequestContext {
+  readonly sessionId?: string;
+  readonly http?: { readonly authInfo?: { readonly extra?: Record<string, unknown> } };
+}
+
+export function createToolCallHandler({
+  logger,
+  exposure,
+  maskingPolicyResolver,
+  toolList,
+}: ToolCallHandlerDeps): (request: any, ctx: ToolCallRequestContext) => Promise<CallToolResult> {
+  return async (request, ctx) => {
+    // Manually retrieve the session context using the session ID passed in the request.
+    // This is a robust workaround for AsyncLocalStorage context loss.
+    const sessionId = request.params.sessionId;
+    const toolName = request.params.name;
+    const start = Date.now();
+    let maskingEngine: MaskingEngine | undefined;
+    const requestArguments = readOwnRecord(request.params.arguments);
+    const auditor = createToolCallAuditor({
+      toolName,
+      sessionId: ctx.sessionId ?? sessionId,
+      args: requestArguments,
+      startedAtMs: start,
+      gitlabUserId: readKnownGitLabUserId(ctx.http?.authInfo?.extra),
+      gitlabUsername: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
+    });
+    const jmespathExpression = readJmespathExpression(
+      requestArguments === undefined ? undefined : { ...requestArguments }
+    );
+    const listSummaryRequested =
+      toolAcceptsDecoratedSummary(toolName) &&
+      readListSummaryRequested(
+        requestArguments === undefined ? undefined : { ...requestArguments },
+        GITLAB_MCP_LIST_SUMMARY_DEFAULT && toolUsesListSummaryDefault(toolName, requestArguments)
+      );
+
+    const logCompletion = (
+      result: any,
+      completionOptions?: { skipJmespath?: boolean }
+    ): CallToolResult => {
+      const durationMs = Date.now() - start;
+      logger.info(
+        { tool: toolName, event: "tool_call_done", durationMs },
+        `tool_call_done: ${toolName} (${durationMs}ms)`
+      );
+      const isPlainTextResult = isPlainTextToolResult(toolName, IS_REMOTE);
+      const summarized = applyListSummaryToToolResult(
+        redactErrorResultUrls(result),
+        listSummaryRequested,
+        toolName
+      );
+      // A result its handler masked is not masked again; only what a JMESPath
+      // expression derives from it is.
+      const policy = maskingEngine;
+      const handlerMasked = policy !== undefined && isMaskedByHandler(result);
+      const engine = handlerMasked ? undefined : policy;
+      const filtered = applyJmespathToToolResult(summarized, jmespathExpression, {
+        ...completionOptions,
+        maskValue: engine ? (value: unknown) => engine.maskValue(value) : undefined,
+        maskDerivedValue: handlerMasked
+          ? (value: unknown, maskedStrings: ReadonlySet<string>) =>
+              policy.maskValue(value, { masked: maskedStrings })
+          : undefined,
+      });
+      const masked = engine
+        ? engine.maskToolResult(filtered, {
+            textFormat: isPlainTextResult ? "plain" : "json",
+          })
+        : filtered;
+      // Last exit for successful results: structuredContent is object-or-absent (#675).
+      const finalized = finalizeToolCallResult({
+        result: masked,
+        enabled: shouldCompactToolResult(
+          toolName,
+          GITLAB_MCP_COMPACT_RESULTS,
+          GITLAB_MCP_COMPACT_TOOL_NAMES
+        ),
+        maxChars: GITLAB_MCP_COMPACT_RESULT_CHARS,
+        toolName,
+        args: readOwnRecord(request.params.arguments),
+        inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+      });
+      auditor.recordResult(result);
+      // Every handler result carries `content`; finalizeToolCallResult keeps
+      // the generic record type it shares with the CLI.
+      return finalized as CallToolResult;
+    };
+
+    const logError = (error: unknown): unknown => {
+      const durationMs = Date.now() - start;
+      // fetch() and new URL() quote the URL they rejected, userinfo included. The
+      // redacted error is what gets logged, returned, or rethrown to the client.
+      const redactedError = redactUrlSecretsInError(error);
+      const safeError = maskingEngine ? maskingEngine.maskError(redactedError) : redactedError;
+      logger.error(
+        {
+          tool: toolName,
+          event: "tool_call_error",
+          durationMs,
+          error: safeError instanceof Error ? safeError.message : String(safeError),
+        },
+        `tool_call_error: ${toolName} (${durationMs}ms)`
+      );
+      flushBufferedLogs(logger);
+      auditor.recordError(safeError);
+      return safeError;
+    };
+
+    try {
+      const sessionContext =
+        (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId
+          ? readSessionAuthContext(sessionId)
+          : undefined;
+      auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
+      const selectMaskingPolicy = () =>
+        selectToolMaskingPolicy(maskingPolicyResolver, {
+          toolName,
+          inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+          args: request.params.arguments,
+          defaultProject: {
+            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+          },
+          getDefaultProjectId: () => getEffectiveProjectId(""),
+          getGitLabInstance: getEffectiveApiUrl,
+        });
+      maskingEngine = sessionContext
+        ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
+        : selectMaskingPolicy();
+
+      const jmespathSyntaxError = jmespathExpression
+        ? getJmespathSyntaxError(jmespathExpression)
+        : undefined;
+      if (jmespathSyntaxError) {
+        return logCompletion(
+          { content: [{ type: "text", text: jmespathSyntaxError }], isError: true },
+          { skipJmespath: true }
+        );
+      }
+
+      // Enforce list-time filtering on direct calls: clients can call names that tools/list omits.
+      // Permission-mode denials fall through so handleToolCall reports its mode-specific error.
+      if (exposure.isAllowedByPermissionMode(toolName) && !toolList.isCallable(toolName)) {
+        throw new Error(exposure.unavailableMessage(toolName));
+      }
+
+      if (toolName === "help") {
+        const topic = readHelpTopic(request.params.arguments?.topic);
+        if (topic === "invalid") {
+          return logCompletion({
+            content: [
+              {
+                type: "text",
+                text: formatUnknownHelpTopic(request.params.arguments?.topic),
+              },
+            ],
+            isError: true,
+          });
+        }
+        return logCompletion({
+          content: [{ type: "text", text: getWorkflowGuide(topic) }],
+        });
+      }
+
+      if (toolName === "discover_tools") {
+        return logCompletion(
+          await toolList.discover(request.params.arguments?.category?.trim()?.toLowerCase())
+        );
+      }
+
+      // Check approve policy: tool is exposed but requires explicit confirmation
+      if (exposure.approveToolNames.has(toolName)) {
+        const confirmed = request.params.arguments?._confirmed === true;
+        if (!confirmed) {
+          logger.info(
+            { tool: toolName, event: "tool_call_approval_required" },
+            `Approval required: ${toolName}`
+          );
+          return logCompletion(
+            {
+              content: [
+                {
+                  type: "text",
+                  text: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
+                },
+              ],
+            },
+            { skipJmespath: true }
+          );
+        }
+        // Strip _confirmed from args before forwarding to handler
+        const { _confirmed, ...cleanArgs } = request.params.arguments || {};
+        request.params.arguments = cleanArgs;
+      }
+
+      const ownedArguments = readOwnRecord(request.params.arguments);
+      if (ownedArguments) {
+        let cleanedArguments = omitJmespathArgument({ ...ownedArguments });
+        if (toolAcceptsDecoratedSummary(toolName)) {
+          cleanedArguments = omitListSummaryArgument(cleanedArguments);
+        }
+        request.params.arguments = cleanedArguments;
+      }
+
+      const toolCallContext = toolCallContextFor(maskingEngine);
+      if (sessionContext) {
+        // Policy selection and the tool handler must use the same request-local
+        // API URL and project allowlist.
+        const result = await sessionAuthStore.run(sessionContext, () =>
+          handleToolCall(request.params, toolCallContext)
+        );
+        return logCompletion(result);
+      }
+      // Fallback for non-remote-auth mode or if session is not found
+      const result = await handleToolCall(request.params, toolCallContext);
+      return logCompletion(result);
+    } catch (error) {
+      const isRecoverableToolError =
+        error instanceof GitLabApiError ||
+        error instanceof ToolInputError ||
+        error instanceof ProjectAccessDeniedError;
+      const safeError = logError(error);
+      if (isRecoverableToolError) {
+        const meta =
+          safeError instanceof GitLabApiError ? gitLabApiErrorMetadata(safeError) : undefined;
+        return {
+          content: [
+            {
+              type: "text",
+              text: appendRecoveryHint(
+                safeError instanceof Error ? safeError.message : String(safeError)
+              ),
+            },
+          ],
+          isError: true,
+          ...(meta ? { _meta: { "io.github.zereight.gitlab-mcp/http-error": meta } } : {}),
+        };
+      }
+      throw safeError;
+    }
+  };
+}
+
+/**
+ * An isError tool result can quote fetch/URL error text too; see redactUrlSecretsInError.
+ * Other results carry GitLab data, which is returned as is; a handler that puts
+ * a caught error into its data redacts it there (redactUrlSecretsInErrorMessage).
+ */
+export function redactErrorResultUrls<T>(result: T): T {
+  if (!isRecord(result) || result.isError !== true || !Array.isArray(result.content)) {
+    return result;
+  }
+  // Same shape as the input; only text values change.
+  return {
+    ...result,
+    content: result.content.map((item: unknown) =>
+      isRecord(item) && typeof item.text === "string"
+        ? { ...item, text: redactUrlSecretsInText(item.text) }
+        : item
+    ),
+  } as T;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

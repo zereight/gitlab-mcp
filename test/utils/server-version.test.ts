@@ -3,7 +3,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import path, { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SERVER_VERSION } from "../../server/version.js";
+import { SERVER_VERSION } from "../../utils/server-version.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

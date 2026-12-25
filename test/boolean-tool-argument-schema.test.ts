@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { HelpInputSchema } from "../server/mcp-help.js";
+import { HelpInputSchema } from "../tools/mcp-help.js";
 import * as schemas from "../schemas.js";
 import { GitLabApiRequestSchema } from "../tools/gitlab-api-request.js";
 
