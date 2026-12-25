@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { allTools, TOOLSET_DEFINITIONS } from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { TOOLSET_DEFINITIONS } from "../tools/tool-policy.js";
 
 function getExposedTool(name: string) {
   const tool = allTools.find(candidate => candidate.name === name);
