@@ -718,9 +718,19 @@ export class GitLabOAuth {
             // awaiting authorization URL generation cannot trigger unhandledRejection.
             authPromise.catch(() => undefined);
 
+            const onDisconnect = () => {
+              if (!res.writableEnded && pendingAuthRequests.get(newRequestId)?.state === newState) {
+                const pending = cleanupPendingAuth(newRequestId, newState);
+                pending?.reject(
+                  new Error(`OAuth auth request disconnected for request ${newRequestId}`)
+                );
+              }
+            };
+            res.once("close", onDisconnect);
+
             try {
               const authUrl = await this.getAuthorizationUrl(newState);
-              if (pendingAuthRequests.has(newRequestId)) {
+              if (pendingAuthRequests.get(newRequestId)?.state === newState) {
                 logger.info("Opening browser for new authentication request...");
                 logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
                 (this.config.openBrowser ?? open)(authUrl).catch(err => {
@@ -736,11 +746,17 @@ export class GitLabOAuth {
 
             try {
               const tokenData = await authPromise;
-              res.writeHead(200, { "Content-Type": "application/json" });
-              res.end(JSON.stringify(tokenData));
+              res.off("close", onDisconnect);
+              if (!res.destroyed && !res.writableEnded) {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(JSON.stringify(tokenData));
+              }
             } catch (error) {
-              res.writeHead(500, { "Content-Type": "text/plain" });
-              res.end(`Authentication failed: ${error}`);
+              res.off("close", onDisconnect);
+              if (!res.destroyed && !res.writableEnded) {
+                res.writeHead(500, { "Content-Type": "text/plain" });
+                res.end(`Authentication failed: ${error}`);
+              }
             }
 
             return;
@@ -893,7 +909,7 @@ export class GitLabOAuth {
         logger.info(`Shared OAuth callback server listening on port ${callbackPort}`);
         try {
           const authUrl = await this.getAuthorizationUrl(state);
-          if (pendingAuthRequests.has(initialRequestId)) {
+          if (pendingAuthRequests.get(initialRequestId)?.state === state) {
             logger.info("Opening browser for authentication...");
             logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
             (this.config.openBrowser ?? open)(authUrl).catch(err => {

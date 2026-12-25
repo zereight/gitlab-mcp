@@ -376,7 +376,6 @@ describe("shared OAuth callback helper", () => {
     const opened = openedUrls.length;
     const flow = makeClient("timeout-test", { flowTimeoutMs: 120 }).getAccessToken();
     try {
-      await waitForOpenedCountAsync(opened + 1);
       await assert.rejects(flow, (error: unknown) => {
         assert(error instanceof Error);
         assert.match(
@@ -391,7 +390,9 @@ describe("shared OAuth callback helper", () => {
         requestIdToOAuthInstance: 0,
       });
     } finally {
-      settledStates.add(stateOf(openedUrls[opened]));
+      for (const url of openedUrls.slice(opened)) {
+        settledStates.add(stateOf(url));
+      }
       await closeSharedOAuthServersAsync();
     }
   });
@@ -548,7 +549,11 @@ describe("shared OAuth callback helper", () => {
     const primary = client.getAccessToken();
     primary.catch(() => undefined);
     try {
-      await waitForOpenedCountAsync(opened + 1);
+      const keyDeadline = Date.now() + SHORT_TIMEOUT_MS;
+      while (!fs.existsSync(keyPath()) && Date.now() < keyDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert(fs.existsSync(keyPath()), "expected shared OAuth helper key file to exist");
       const key = fs.readFileSync(keyPath(), "utf8").trim();
       const openedBeforeSecond = openedUrls.length;
       const { response } = requestHelper({
@@ -571,7 +576,9 @@ describe("shared OAuth callback helper", () => {
       });
     } finally {
       process.off("unhandledRejection", onUnhandled);
-      settledStates.add(stateOf(openedUrls[opened]));
+      for (const url of openedUrls.slice(opened)) {
+        settledStates.add(stateOf(url));
+      }
       await closeSharedOAuthServersAsync();
     }
   });
@@ -590,6 +597,58 @@ describe("shared OAuth callback helper", () => {
         headers: { [KEY_HEADER]: key },
       });
       assert.strictEqual((await response).status, 400);
+    } finally {
+      await denyOpenFlowsAsync();
+      await closeSharedOAuthServersAsync();
+    }
+  });
+
+  test("releases pending maps when a joining /auth-request client disconnects early", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const primary = makeClient("disconnect-primary", {
+      maxPendingAuthRequests: 2,
+    }).getAccessToken();
+    primary.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      const key = fs.readFileSync(keyPath(), "utf8").trim();
+
+      const { response: req2, abort: abort2 } = requestHelper({
+        path: "/auth-request?requestId=disconnect-slot-2",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+        timeoutMs: 5000,
+      });
+      req2.catch(() => undefined);
+      await waitForOpenedCountAsync(opened + 2);
+      settledStates.add(stateOf(openedUrls[opened + 1]));
+      assert.strictEqual(getSharedOAuthStateCounts().pendingAuthRequests, 2);
+
+      // Joining client times out locally and closes its socket.
+      abort2();
+      const deadline = Date.now() + 2000;
+      while (getSharedOAuthStateCounts().pendingAuthRequests > 1 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 1,
+        stateToRequestId: 1,
+        requestIdToOAuthInstance: 1,
+      });
+
+      // Slot 2 is free again, so a retry must not get 429.
+      const { response: req3 } = requestHelper({
+        path: "/auth-request?requestId=disconnect-slot-retry",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+        timeoutMs: 5000,
+      });
+      req3.catch(() => undefined);
+      await waitForOpenedCountAsync(opened + 3);
+      const cb = await completeFlowAsync(openedUrls[opened + 2]);
+      assert.strictEqual(cb.status, 200);
+      assert.strictEqual((await req3).status, 200);
     } finally {
       await denyOpenFlowsAsync();
       await closeSharedOAuthServersAsync();

@@ -89,6 +89,7 @@ function main(): void {
   const raw = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
+    shell: process.platform === "win32",
   });
 
   const parsed: unknown = JSON.parse(raw);
