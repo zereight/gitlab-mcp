@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { HelpInputSchema } from "../tools/mcp-help.js";
 import * as schemas from "../schemas.js";
-import { GitLabApiRequestSchema } from "../tools/gitlab-api-request.js";
+import { GitLabApiRequestSchema } from "../tools/gitlab-api-request-schema.js";
 
 const {
   CreateMergeRequestSchema,

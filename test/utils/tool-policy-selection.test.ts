@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  isPlainTextToolResult,
   selectToolMaskingPolicy,
   type MaskingEngine,
   type MaskingPolicyResolver,
   type ToolMaskingRequest,
 } from "../../masking/index.js";
+import { isPlainTextToolResult } from "../../tools/plain-text-results.js";
 
 const ENGINE = {} as MaskingEngine;
 
@@ -24,14 +24,10 @@ function recordingResolver(managed: boolean) {
 
 function request(overrides: Partial<ToolMaskingRequest> = {}): ToolMaskingRequest {
   return {
-    toolName: "get_file_contents",
     inputSchema: { properties: { project_id: {} } },
     args: {},
-    defaultProject: {
-      hasDefaultProject: true,
-      hasAllowedProjectIds: () => false,
-      strictProjectScope: false,
-    },
+    usesDefaultProject: () => true,
+    readsGitLabData: true,
     getDefaultProjectId: () => "7",
     getGitLabInstance: () => "https://gitlab.example.com/api/v4",
     ...overrides,
@@ -87,7 +83,11 @@ describe("When the masking policy of a tool call is selected", () => {
 
     selectToolMaskingPolicy(
       resolver,
-      request({ toolName: "discover_tools", inputSchema: { properties: {} } })
+      request({
+        readsGitLabData: false,
+        usesDefaultProject: () => false,
+        inputSchema: { properties: {} },
+      })
     );
 
     assert.deepEqual(selections, [

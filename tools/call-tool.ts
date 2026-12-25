@@ -33,7 +33,6 @@ import {
 import { redactUrlSecretsInError, redactUrlSecretsInText } from "../utils/redact-url.js";
 import {
   isMaskedByHandler,
-  isPlainTextToolResult,
   selectToolMaskingPolicy,
   toolCallContextFor,
   type MaskingEngine,
@@ -61,6 +60,8 @@ import {
   readKnownGitLabUsername,
 } from "../utils/audit-log.js";
 import { flushBufferedLogs } from "../utils/logger.js";
+import { toolUsesDefaultProject } from "./default-project-usage.js";
+import { isPlainTextToolResult } from "./plain-text-results.js";
 import type { ToolExposurePolicy } from "./exposure-policy.js";
 import type { SessionToolList } from "./session-tool-list.js";
 import type { MaskingPolicyResolver } from "../masking/index.js";
@@ -189,16 +190,18 @@ export function createToolCallHandler({
           ? readSessionAuthContext(sessionId)
           : undefined;
       auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
+      const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
       const selectMaskingPolicy = () =>
         selectToolMaskingPolicy(maskingPolicyResolver, {
-          toolName,
-          inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+          inputSchema,
           args: request.params.arguments,
-          defaultProject: {
-            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-          },
+          usesDefaultProject: () =>
+            toolUsesDefaultProject(toolName, inputSchema, {
+              hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+              hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+              strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+            }),
+          readsGitLabData: toolName !== "discover_tools",
           getDefaultProjectId: () => getEffectiveProjectId(""),
           getGitLabInstance: getEffectiveApiUrl,
         });

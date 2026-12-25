@@ -1,6 +1,5 @@
 import { isJsonObject } from "../utils/structured-content.js";
 import type { MaskingEngine } from "./engine.js";
-import { isPlainTextToolResult } from "./tool-policy-selection.js";
 
 /** What index.ts passes to a tool handler besides the arguments. */
 export interface ToolCallContext {
@@ -34,13 +33,11 @@ export function isMaskedByHandler(result: unknown): boolean {
 /** Masks the result of one CLI run. The engine is undefined when masking is off. */
 export function maskCliToolResult(
   engine: MaskingEngine | undefined,
-  toolName: string,
-  isRemote: boolean,
+  isPlainText: boolean,
   result: unknown
 ): unknown {
   if (!engine || !isJsonObject(result)) {
     return result;
   }
-  const isPlainText = isPlainTextToolResult(toolName, isRemote);
   return engine.maskToolResult(result, { textFormat: isPlainText ? "plain" : "json" });
 }
