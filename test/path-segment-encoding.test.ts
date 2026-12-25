@@ -31,10 +31,12 @@ const pathBuildingSources = [
   readSource("../tools/users.ts"),
   readSource("../tools/emoji-reactions.ts"),
   readSource("../tools/projects.ts"),
+  readSource("../tools/repository-files.ts"),
   readSource("../tools/namespaces.ts"),
   readSource("../tools/iterations.ts"),
   readSource("../tools/pipeline-schedules.ts"),
   readSource("../tools/draft-notes.ts"),
+  readSource("../tools/work-items.ts"),
   readSource("../tools/pipelines.ts"),
 ];
 
@@ -69,6 +71,8 @@ const rawPathSegmentPatterns = [
   "/award_emoji/${opts.awardId}",
   "/projects/${effectiveProjectId}",
   "/groups/${options.group_id}",
+  "/repository/files/${filePath}",
+  "/repository/blobs/${blobSha}",
 ];
 
 test("GitLab URL path IDs are encoded before interpolation", () => {
@@ -117,10 +121,12 @@ const serverSources = [
   ["tools/users.ts", "../tools/users.ts"],
   ["tools/emoji-reactions.ts", "../tools/emoji-reactions.ts"],
   ["tools/projects.ts", "../tools/projects.ts"],
+  ["tools/repository-files.ts", "../tools/repository-files.ts"],
   ["tools/namespaces.ts", "../tools/namespaces.ts"],
   ["tools/iterations.ts", "../tools/iterations.ts"],
   ["tools/pipeline-schedules.ts", "../tools/pipeline-schedules.ts"],
   ["tools/draft-notes.ts", "../tools/draft-notes.ts"],
+  ["tools/work-items.ts", "../tools/work-items.ts"],
   ["tools/pipelines.ts", "../tools/pipelines.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
