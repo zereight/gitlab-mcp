@@ -36,7 +36,7 @@ import { allTools } from "../../tools/registry.js";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const TARGET = "getEffectiveProjectId";
 const DISPATCH_FUNCTION = "handleToolCall";
-const DISPATCH_FILE = path.join(REPO_ROOT, "index.ts");
+const DISPATCH_FILE = path.join(REPO_ROOT, "tools/dispatch.ts");
 const SKIP_DIRS = new Set(["node_modules", "test", "scripts", "build", "dist", "docs", "coverage"]);
 
 function listSourceFiles(dir: string, out: string[] = []): string[] {
@@ -121,8 +121,8 @@ function analyzeDispatch(): DispatchAnalysis {
   }
 
   // The dispatch switch is the one inside handleToolCall with the most string-literal cases.
-  const indexFile = sourceFiles.find(sf => sf.fileName === DISPATCH_FILE);
-  assert.ok(indexFile, `${DISPATCH_FILE} was not parsed`);
+  const dispatchFile = sourceFiles.find(sf => sf.fileName === DISPATCH_FILE);
+  assert.ok(dispatchFile, `${DISPATCH_FILE} was not parsed`);
   // A holder object, not a let: TypeScript would narrow a let assigned only in a closure to undefined.
   const best: { node?: ts.SwitchStatement; labelCount: number } = { labelCount: 0 };
   const findSwitches = (node: ts.Node, inDispatch: boolean): void => {
@@ -141,9 +141,9 @@ function analyzeDispatch(): DispatchAnalysis {
     }
     ts.forEachChild(node, child => findSwitches(child, inDispatch));
   };
-  findSwitches(indexFile, false);
+  findSwitches(dispatchFile, false);
   const dispatch = best.node;
-  assert.ok(dispatch, `no switch found inside ${DISPATCH_FUNCTION} in index.ts`);
+  assert.ok(dispatch, `no switch found inside ${DISPATCH_FUNCTION} in tools/dispatch.ts`);
 
   const dispatchLabels = new Set<string>();
   const reachingLabels = new Set<string>();

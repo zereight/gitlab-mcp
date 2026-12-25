@@ -43,6 +43,11 @@ const pathBuildingSources = [
   readSource("../tools/merge-requests.ts"),
   readSource("../tools/merge-request-diffs.ts"),
   readSource("../tools/discussions.ts"),
+  readSource("../tools/attachments.ts"),
+  readSource("../tools/health-check.ts"),
+  readSource("../tools/raw-api.ts"),
+  readSource("../tools/configure-tools.ts"),
+  readSource("../tools/dispatch.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -138,6 +143,11 @@ const serverSources = [
   ["tools/merge-requests.ts", "../tools/merge-requests.ts"],
   ["tools/merge-request-diffs.ts", "../tools/merge-request-diffs.ts"],
   ["tools/discussions.ts", "../tools/discussions.ts"],
+  ["tools/attachments.ts", "../tools/attachments.ts"],
+  ["tools/health-check.ts", "../tools/health-check.ts"],
+  ["tools/raw-api.ts", "../tools/raw-api.ts"],
+  ["tools/configure-tools.ts", "../tools/configure-tools.ts"],
+  ["tools/dispatch.ts", "../tools/dispatch.ts"],
   ["tools/download-url.ts", "../tools/download-url.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
