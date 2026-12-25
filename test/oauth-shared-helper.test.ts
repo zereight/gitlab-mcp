@@ -16,7 +16,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as http from "node:http";
-import { GitLabOAuth, closeSharedOAuthServersAsync } from "../oauth.js";
+import { GitLabOAuth, closeSharedOAuthServersAsync, getSharedOAuthStateCounts } from "../oauth.js";
 
 const SHORT_TIMEOUT_MS = 1500;
 const KEY_HEADER = "x-gitlab-mcp-oauth-key";
@@ -131,7 +131,10 @@ async function denyOpenFlowsAsync(): Promise<void> {
   }
 }
 
-function makeClient(name: string): GitLabOAuth {
+function makeClient(
+  name: string,
+  overrides: { flowTimeoutMs?: number; maxPendingAuthRequests?: number } = {}
+): GitLabOAuth {
   return new GitLabOAuth({
     clientId: "test-client",
     redirectUri: `http://127.0.0.1:${callbackPort}/callback`,
@@ -141,6 +144,7 @@ function makeClient(name: string): GitLabOAuth {
     openBrowser: async url => {
       openedUrls.push(url);
     },
+    ...overrides,
   });
 }
 
@@ -366,4 +370,134 @@ describe("shared OAuth callback helper", () => {
       }
     }
   );
+
+  test("cleans up all three maps and includes diagnostics when an OAuth flow times out", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const flow = makeClient("timeout-test", { flowTimeoutMs: 120 }).getAccessToken();
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      await assert.rejects(flow, (error: unknown) => {
+        assert(error instanceof Error);
+        assert.match(
+          error.message,
+          /OAuth flow timed out for request [0-9a-f-]+ after \d+ms \(timeout: 120ms\)/
+        );
+        return true;
+      });
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 0,
+        stateToRequestId: 0,
+        requestIdToOAuthInstance: 0,
+      });
+    } finally {
+      settledStates.add(stateOf(openedUrls[opened]));
+      await closeSharedOAuthServersAsync();
+    }
+  });
+
+  test("cleans up all three maps on callback error and missing code", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const flow1 = makeClient("error-cleanup").getAccessToken();
+    flow1.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      const state1 = stateOf(openedUrls[opened]);
+      settledStates.add(state1);
+      const errRes = await callbackAsync(`error=access_denied&state=${encodeURIComponent(state1)}`);
+      assert.strictEqual(errRes.status, 400);
+      await assert.rejects(flow1, /OAuth error: access_denied/);
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 0,
+        stateToRequestId: 0,
+        requestIdToOAuthInstance: 0,
+      });
+
+      const key = fs.readFileSync(keyPath(), "utf8").trim();
+      const opened2 = openedUrls.length;
+      const { response: req2 } = requestHelper({
+        path: "/auth-request?requestId=missing-code-req",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+        timeoutMs: 5000,
+      });
+      req2.catch(() => undefined);
+      await waitForOpenedCountAsync(opened2 + 1);
+      const state2 = stateOf(openedUrls[opened2]);
+      settledStates.add(state2);
+      const missingCodeRes = await callbackAsync(`state=${encodeURIComponent(state2)}`);
+      assert.strictEqual(missingCodeRes.status, 400);
+      const res2 = await req2;
+      assert.strictEqual(res2.status, 500);
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 0,
+        stateToRequestId: 0,
+        requestIdToOAuthInstance: 0,
+      });
+    } finally {
+      await denyOpenFlowsAsync();
+      await closeSharedOAuthServersAsync();
+    }
+  });
+
+  test("enforces maxPendingAuthRequests fail-closed and rejects duplicate requestIds", async () => {
+    callbackPort = await freePortAsync();
+    const opened = openedUrls.length;
+    const primary = makeClient("cap-primary", { maxPendingAuthRequests: 2 }).getAccessToken();
+    primary.catch(() => undefined);
+    try {
+      await waitForOpenedCountAsync(opened + 1);
+      const key = fs.readFileSync(keyPath(), "utf8").trim();
+
+      // Occupy slot 2 with /auth-request
+      const { response: req2, abort: abort2 } = requestHelper({
+        path: "/auth-request?requestId=cap-slot-2",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+        timeoutMs: 10000,
+      });
+      req2.catch(() => undefined);
+      await waitForOpenedCountAsync(opened + 2);
+
+      // Duplicate requestId should be rejected with 409
+      const { response: dupRes } = requestHelper({
+        path: "/auth-request?requestId=cap-slot-2",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+      });
+      assert.strictEqual((await dupRes).status, 409);
+
+      // Slot 3 exceeds maxPendingAuthRequests=2 -> fail-closed 429
+      const { response: capRes } = requestHelper({
+        path: "/auth-request?requestId=cap-slot-3",
+        host: loopbackHost(),
+        headers: { [KEY_HEADER]: key },
+      });
+      const overCap = await capRes;
+      assert.strictEqual(overCap.status, 429);
+      assert.match(overCap.body, /Too many pending OAuth requests \(limit: 2\)/);
+
+      // Map sizes stay bounded at 2
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 2,
+        stateToRequestId: 2,
+        requestIdToOAuthInstance: 2,
+      });
+
+      // Closing the server cleans up all pending entries across all 3 maps
+      abort2();
+      await closeSharedOAuthServersAsync();
+      settledStates.add(stateOf(openedUrls[opened]));
+      settledStates.add(stateOf(openedUrls[opened + 1]));
+      assert.deepStrictEqual(getSharedOAuthStateCounts(), {
+        pendingAuthRequests: 0,
+        stateToRequestId: 0,
+        requestIdToOAuthInstance: 0,
+      });
+    } finally {
+      await denyOpenFlowsAsync();
+      await closeSharedOAuthServersAsync();
+    }
+  });
 });

@@ -44,6 +44,7 @@ jobs:
       run: npm run test:consumer-smoke
 
     - name: Run mock tests
+      timeout-minutes: 15
       run: npm run test:mock
 
     - name: Type check
@@ -53,9 +54,7 @@ jobs:
       run: npm run lint
 
     - name: Check package size
-      run: |
-        npm pack --dry-run --ignore-scripts
-        echo "Package created successfully"
+      run: npm run check:package-size
 
     - name: Security audit
       run: npm audit --production

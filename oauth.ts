@@ -33,15 +33,19 @@ function escapeHtml(str: string): string {
   return String(str).replace(/[&<>"']/g, c => map[c] || c);
 }
 
+export const DEFAULT_OAUTH_FLOW_TIMEOUT_MS = 5 * 60 * 1000;
+export const DEFAULT_MAX_PENDING_OAUTH_REQUESTS = 100;
+
+interface PendingAuthRequest {
+  resolve: (tokenData: TokenData) => void;
+  reject: (error: Error) => void;
+  timeout: NodeJS.Timeout;
+  state: string;
+  startedAt: number;
+}
+
 // Track pending auth requests across multiple MCP instances
-const pendingAuthRequests = new Map<
-  string,
-  {
-    resolve: (tokenData: TokenData) => void;
-    reject: (error: Error) => void;
-    timeout: NodeJS.Timeout;
-  }
->();
+const pendingAuthRequests = new Map<string, PendingAuthRequest>();
 
 const OAUTH_REFRESH_TIMEOUT_MS = 10000;
 
@@ -86,17 +90,46 @@ interface OAuthConfig {
   tokenScript?: string;
   /** Opens the authorization URL. Defaults to the system browser. */
   openBrowser?: (url: string) => Promise<unknown>;
+  /** Timeout for an interactive OAuth flow in milliseconds. Defaults to 5 minutes. */
+  flowTimeoutMs?: number;
+  /** Maximum concurrent pending OAuth requests allowed by the shared server. Defaults to 100. */
+  maxPendingAuthRequests?: number;
 }
 
-// Shared OAuth callback servers started by this process
-const sharedOAuthServers = new Set<http.Server>();
+interface SharedOAuthServerState {
+  stateToRequestId: Map<string, string>;
+  requestIdToOAuthInstance: Map<string, GitLabOAuth>;
+}
+
+// Shared OAuth callback servers started by this process and their per-server maps
+const sharedOAuthServerStates = new Map<http.Server, SharedOAuthServerState>();
+
+/**
+ * Inspect current pending OAuth map sizes across shared servers (for diagnostics/tests).
+ */
+export function getSharedOAuthStateCounts(): {
+  pendingAuthRequests: number;
+  stateToRequestId: number;
+  requestIdToOAuthInstance: number;
+} {
+  let stateToRequestId = 0;
+  let requestIdToOAuthInstance = 0;
+  for (const state of sharedOAuthServerStates.values()) {
+    stateToRequestId += state.stateToRequestId.size;
+    requestIdToOAuthInstance += state.requestIdToOAuthInstance.size;
+  }
+  return {
+    pendingAuthRequests: pendingAuthRequests.size,
+    stateToRequestId,
+    requestIdToOAuthInstance,
+  };
+}
 
 /**
  * Stop the shared OAuth callback servers started by this process.
  */
 export async function closeSharedOAuthServersAsync(): Promise<void> {
-  const servers = [...sharedOAuthServers];
-  sharedOAuthServers.clear();
+  const servers = [...sharedOAuthServerStates.keys()];
   await Promise.all(
     servers.map(
       server =>
@@ -240,13 +273,18 @@ async function isPortInUse(port: number): Promise<boolean> {
 /**
  * Request authentication from an existing OAuth server
  */
-async function requestAuthFromExistingServer(port: number, requestId: string): Promise<TokenData> {
+async function requestAuthFromExistingServer(
+  port: number,
+  requestId: string,
+  timeoutMs: number = DEFAULT_OAUTH_FLOW_TIMEOUT_MS
+): Promise<TokenData> {
   const key = await readSharedOAuthKeyAsync(port);
+  const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const options = {
       hostname: "127.0.0.1",
       port: port,
-      path: `/auth-request?requestId=${requestId}`,
+      path: `/auth-request?requestId=${encodeURIComponent(requestId)}`,
       method: "GET",
       headers: { [SHARED_OAUTH_KEY_HEADER]: key },
     };
@@ -282,9 +320,14 @@ async function requestAuthFromExistingServer(port: number, requestId: string): P
       reject(new Error(`Failed to connect to existing OAuth server: ${error.message}`));
     });
 
-    req.setTimeout(5 * 60 * 1000, () => {
+    req.setTimeout(timeoutMs, () => {
+      const elapsedMs = Date.now() - startedAt;
       req.destroy();
-      reject(new Error("Auth request timed out"));
+      reject(
+        new Error(
+          `Auth request timed out for request ${requestId} after ${elapsedMs}ms (timeout: ${timeoutMs}ms)`
+        )
+      );
     });
 
     req.end();
@@ -483,6 +526,20 @@ export class GitLabOAuth {
     return Date.now() >= expiryTime - 5 * 60 * 1000;
   }
 
+  private getFlowTimeoutMs(): number {
+    const configured = this.config.flowTimeoutMs;
+    return configured !== undefined && Number.isFinite(configured) && configured > 0
+      ? configured
+      : DEFAULT_OAUTH_FLOW_TIMEOUT_MS;
+  }
+
+  private getMaxPendingAuthRequests(): number {
+    const configured = this.config.maxPendingAuthRequests;
+    return configured !== undefined && Number.isInteger(configured) && configured > 0
+      ? configured
+      : DEFAULT_MAX_PENDING_OAUTH_REQUESTS;
+  }
+
   /**
    * Start OAuth flow and wait for callback
    * Uses a shared server if port is already in use
@@ -503,7 +560,11 @@ export class GitLabOAuth {
       // Port is in use, try to connect to existing server
       logger.info(`Port ${callbackPort} is already in use. Connecting to existing OAuth server...`);
       try {
-        return await requestAuthFromExistingServer(callbackPort, requestId);
+        return await requestAuthFromExistingServer(
+          callbackPort,
+          requestId,
+          this.getFlowTimeoutMs()
+        );
       } catch (error) {
         logger.error({ err: error }, "Failed to connect to existing OAuth server");
         const reason = error instanceof Error ? error.message : String(error);
@@ -524,27 +585,61 @@ export class GitLabOAuth {
     callbackPort: number,
     initialRequestId: string
   ): Promise<TokenData> {
+    const flowTimeoutMs = this.getFlowTimeoutMs();
+    const maxPendingRequests = this.getMaxPendingAuthRequests();
     const stateToRequestId = new Map<string, string>();
     const requestIdToOAuthInstance = new Map<string, GitLabOAuth>();
     const allowedHosts = sharedOAuthAllowedHosts(callbackPort, this.config.redirectUri);
     const keyPath = sharedOAuthKeyPath(callbackPort);
     const key = crypto.randomBytes(32).toString("hex");
 
+    const isAtPendingCapacity = (): boolean =>
+      pendingAuthRequests.size >= maxPendingRequests ||
+      stateToRequestId.size >= maxPendingRequests ||
+      requestIdToOAuthInstance.size >= maxPendingRequests;
+
+    const cleanupPendingAuth = (reqId: string, state?: string): PendingAuthRequest | undefined => {
+      const pending = pendingAuthRequests.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        pendingAuthRequests.delete(reqId);
+      }
+      const stateToDelete = state ?? pending?.state;
+      if (stateToDelete) {
+        stateToRequestId.delete(stateToDelete);
+      }
+      requestIdToOAuthInstance.delete(reqId);
+      return pending;
+    };
+
+    if (isAtPendingCapacity()) {
+      throw new Error(`Too many pending OAuth requests (limit: ${maxPendingRequests})`);
+    }
+
     return new Promise((resolve, reject) => {
       // Create initial request
       const state = crypto.randomUUID();
+      const initialStartedAt = Date.now();
       stateToRequestId.set(state, initialRequestId);
       requestIdToOAuthInstance.set(initialRequestId, this);
 
-      const timeout = setTimeout(
-        () => {
-          pendingAuthRequests.get(initialRequestId)?.reject(new Error("OAuth flow timed out"));
-          pendingAuthRequests.delete(initialRequestId);
-        },
-        5 * 60 * 1000
-      );
+      const timeout = setTimeout(() => {
+        const elapsedMs = Date.now() - initialStartedAt;
+        const pending = cleanupPendingAuth(initialRequestId, state);
+        pending?.reject(
+          new Error(
+            `OAuth flow timed out for request ${initialRequestId} after ${elapsedMs}ms (timeout: ${flowTimeoutMs}ms)`
+          )
+        );
+      }, flowTimeoutMs);
 
-      pendingAuthRequests.set(initialRequestId, { resolve, reject, timeout });
+      pendingAuthRequests.set(initialRequestId, {
+        resolve,
+        reject,
+        timeout,
+        state,
+        startedAt: initialStartedAt,
+      });
 
       const server = http.createServer(async (req, res) => {
         try {
@@ -572,40 +667,62 @@ export class GitLabOAuth {
               return;
             }
 
+            if (
+              pendingAuthRequests.has(newRequestId) ||
+              requestIdToOAuthInstance.has(newRequestId)
+            ) {
+              res.writeHead(409, { "Content-Type": "text/plain" });
+              res.end(`Duplicate OAuth requestId: ${newRequestId}`);
+              return;
+            }
+
+            if (isAtPendingCapacity()) {
+              res.writeHead(429, { "Content-Type": "text/plain" });
+              res.end(`Too many pending OAuth requests (limit: ${maxPendingRequests})`);
+              return;
+            }
+
             logger.info(`Received auth request from another instance: ${newRequestId}`);
 
-            // Create a new OAuth flow for this request
+            // Reserve slot synchronously before awaiting authorization URL generation
             const newState = crypto.randomUUID();
+            const requestStartedAt = Date.now();
             stateToRequestId.set(newState, newRequestId);
-
-            // Store a reference to use the same OAuth config
             requestIdToOAuthInstance.set(newRequestId, this);
 
-            // Open browser for this new request
-            const authUrl = await this.getAuthorizationUrl(newState);
-            logger.info("Opening browser for new authentication request...");
-            logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
-            (this.config.openBrowser ?? open)(authUrl).catch(err => {
-              logger.error({ err }, "Failed to open browser");
-              logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
-            });
-
-            // Wait for the auth to complete
             const authPromise = new Promise<TokenData>((authResolve, authReject) => {
-              const authTimeout = setTimeout(
-                () => {
-                  authReject(new Error("OAuth flow timed out"));
-                  pendingAuthRequests.delete(newRequestId);
-                },
-                5 * 60 * 1000
-              );
+              const authTimeout = setTimeout(() => {
+                const elapsedMs = Date.now() - requestStartedAt;
+                const pending = cleanupPendingAuth(newRequestId, newState);
+                pending?.reject(
+                  new Error(
+                    `OAuth flow timed out for request ${newRequestId} after ${elapsedMs}ms (timeout: ${flowTimeoutMs}ms)`
+                  )
+                );
+              }, flowTimeoutMs);
 
               pendingAuthRequests.set(newRequestId, {
                 resolve: authResolve,
                 reject: authReject,
                 timeout: authTimeout,
+                state: newState,
+                startedAt: requestStartedAt,
               });
             });
+
+            try {
+              const authUrl = await this.getAuthorizationUrl(newState);
+              logger.info("Opening browser for new authentication request...");
+              logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
+              (this.config.openBrowser ?? open)(authUrl).catch(err => {
+                logger.error({ err }, "Failed to open browser");
+                logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
+              });
+            } catch (error) {
+              const err = error instanceof Error ? error : new Error(String(error));
+              const pending = cleanupPendingAuth(newRequestId, newState);
+              pending?.reject(err);
+            }
 
             try {
               const tokenData = await authPromise;
@@ -635,14 +752,12 @@ export class GitLabOAuth {
                 </html>
               `);
               // Find and reject the corresponding request
-              const reqId = stateToRequestId.get(returnedState as string);
+              const returnedStateStr =
+                typeof returnedState === "string" ? returnedState : undefined;
+              const reqId = returnedStateStr ? stateToRequestId.get(returnedStateStr) : undefined;
               if (reqId) {
-                const pending = pendingAuthRequests.get(reqId);
-                if (pending) {
-                  clearTimeout(pending.timeout);
-                  pending.reject(new Error(`OAuth error: ${error}`));
-                  pendingAuthRequests.delete(reqId);
-                }
+                const pending = cleanupPendingAuth(reqId, returnedStateStr);
+                pending?.reject(new Error(`OAuth error: ${error}`));
               }
               return;
             }
@@ -687,12 +802,8 @@ export class GitLabOAuth {
                   </body>
                 </html>
               `);
-              const pending = pendingAuthRequests.get(reqId);
-              if (pending) {
-                clearTimeout(pending.timeout);
-                pending.reject(new Error("No authorization code received"));
-                pendingAuthRequests.delete(reqId);
-              }
+              const pending = cleanupPendingAuth(reqId, returnedState);
+              pending?.reject(new Error("No authorization code received"));
               return;
             }
 
@@ -711,14 +822,8 @@ export class GitLabOAuth {
                 </html>
               `);
 
-              const pending = pendingAuthRequests.get(reqId);
-              if (pending) {
-                clearTimeout(pending.timeout);
-                pending.resolve(tokenData);
-                pendingAuthRequests.delete(reqId);
-              }
-              stateToRequestId.delete(returnedState);
-              requestIdToOAuthInstance.delete(reqId);
+              const pending = cleanupPendingAuth(reqId, returnedState);
+              pending?.resolve(tokenData);
             } catch (error) {
               res.writeHead(500, { "Content-Type": "text/html" });
               res.end(`
@@ -730,12 +835,8 @@ export class GitLabOAuth {
                   </body>
                 </html>
               `);
-              const pending = pendingAuthRequests.get(reqId);
-              if (pending) {
-                clearTimeout(pending.timeout);
-                pending.reject(error as Error);
-                pendingAuthRequests.delete(reqId);
-              }
+              const pending = cleanupPendingAuth(reqId, returnedState);
+              pending?.reject(error as Error);
             }
           } else {
             res.writeHead(404, { "Content-Type": "text/plain" });
@@ -749,39 +850,56 @@ export class GitLabOAuth {
       });
 
       server.listen(callbackPort, "127.0.0.1", async () => {
-        sharedOAuthServers.add(server);
+        sharedOAuthServerStates.set(server, {
+          stateToRequestId,
+          requestIdToOAuthInstance,
+        });
+        let removeKey: (() => void) | undefined;
         try {
           writeSharedOAuthKey(keyPath, key);
-          const removeKey = () => removeSharedOAuthKey(keyPath, key);
+          removeKey = () => removeSharedOAuthKey(keyPath, key);
           process.once("exit", removeKey);
-          server.once("close", () => {
-            process.removeListener("exit", removeKey);
-            removeKey();
-          });
         } catch (error) {
           logger.warn(
             { err: error },
             `Failed to write ${keyPath}; other MCP instances cannot use this OAuth callback server`
           );
         }
-        logger.info(`Shared OAuth callback server listening on port ${callbackPort}`);
-        const authUrl = await this.getAuthorizationUrl(state);
-        logger.info("Opening browser for authentication...");
-        logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
-        (this.config.openBrowser ?? open)(authUrl).catch(err => {
-          logger.error({ err }, "Failed to open browser");
-          logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
+        server.once("close", () => {
+          if (removeKey) {
+            process.removeListener("exit", removeKey);
+            removeKey();
+          }
+          for (const [remainingState, remainingReqId] of [...stateToRequestId.entries()]) {
+            const pending = cleanupPendingAuth(remainingReqId, remainingState);
+            pending?.reject(new Error(`OAuth callback server closed for request ${remainingReqId}`));
+          }
+          for (const remainingReqId of [...requestIdToOAuthInstance.keys()]) {
+            const pending = cleanupPendingAuth(remainingReqId);
+            pending?.reject(new Error(`OAuth callback server closed for request ${remainingReqId}`));
+          }
+          sharedOAuthServerStates.delete(server);
         });
+        logger.info(`Shared OAuth callback server listening on port ${callbackPort}`);
+        try {
+          const authUrl = await this.getAuthorizationUrl(state);
+          logger.info("Opening browser for authentication...");
+          logger.info(`If browser doesn't open, visit: ${redactUrlSecretsInText(authUrl)}`);
+          (this.config.openBrowser ?? open)(authUrl).catch(err => {
+            logger.error({ err }, "Failed to open browser");
+            logger.info(`Please manually open: ${redactUrlSecretsInText(authUrl)}`);
+          });
+        } catch (error) {
+          const err = error instanceof Error ? error : new Error(String(error));
+          const pending = cleanupPendingAuth(initialRequestId, state);
+          pending?.reject(err);
+        }
       });
 
       server.on("error", error => {
         logger.error({ err: error }, "OAuth server error");
-        const pending = pendingAuthRequests.get(initialRequestId);
-        if (pending) {
-          clearTimeout(pending.timeout);
-          pending.reject(error);
-          pendingAuthRequests.delete(initialRequestId);
-        }
+        const pending = cleanupPendingAuth(initialRequestId, state);
+        pending?.reject(error);
       });
     });
   }
