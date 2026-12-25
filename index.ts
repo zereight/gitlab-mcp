@@ -197,8 +197,7 @@ import { MCP_INSTRUCTIONS } from "./server/mcp-instructions.js";
 import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./server/mcp-help.js";
 export { readMcpSessionIdHeader } from "./auth/session-id.js";
 import {
-  type SessionAuth,
-  authBySession,
+  readSessionAuthContext,
   BASE_HEADERS,
   buildAuthHeaders,
   configureGitLabRequestContext,
@@ -694,21 +693,10 @@ function createServer(): McpServer {
       };
 
       try {
-        const authData =
+        const sessionContext =
           (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId
-            ? authBySession[sessionId]
+            ? readSessionAuthContext(sessionId)
             : undefined;
-        const sessionContext: SessionAuth | undefined = authData
-          ? {
-              sessionId,
-              header: authData.header,
-              token: authData.token,
-              lastUsed: authData.lastUsed,
-              apiUrl: authData.apiUrl,
-              publicBaseUrl: authData.publicBaseUrl,
-              allowedProjectIds: authData.allowedProjectIds,
-            }
-          : undefined;
         auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
         const selectMaskingPolicy = () =>
           selectToolMaskingPolicy(maskingPolicyResolver, {
@@ -5054,7 +5042,6 @@ async function initializeServerByTransportMode(mode: TransportMode): Promise<voi
     hasStatelessSessionId,
     getFetch: () => fetch,
     registerDownloadProxyRoutes: app => registerDownloadProxy(app, buildDownloadProxyDeps()),
-    resolveTrustedGitLabApiUrl,
   };
   switch (mode) {
     case TransportMode.STDIO:

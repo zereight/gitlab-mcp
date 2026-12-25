@@ -25,7 +25,6 @@ export interface TransportDeps {
   }) => boolean;
   getFetch: () => FetchFn;
   registerDownloadProxyRoutes: (app: Express) => void;
-  resolveTrustedGitLabApiUrl: (value: string) => string;
 }
 
 /**
