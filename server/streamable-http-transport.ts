@@ -30,6 +30,7 @@ import {
   getMaxRequestsPerMinute,
   getMaxSessions,
   getOauthRegisterRateLimitPerHour,
+  getRemoteAuthTimeoutMs,
   HOST,
   MCP_SERVER_URL,
   MCP_TRUST_PROXY,
@@ -266,7 +267,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     try {
       for (const path of paths) {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
+        const timeout = setTimeout(() => controller.abort(), getRemoteAuthTimeoutMs());
         try {
           const response = await getFetch()(`${apiUrl}/${path}`, {
             ...getFetchConfig(),
