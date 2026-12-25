@@ -32,7 +32,7 @@ import {
   PushFilesSchema,
   UpdateFilePatchSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { withRecoveryHint } from "../utils/error-hints.js";
 import { sliceFileLines } from "../utils/file-line-range.js";
 import {

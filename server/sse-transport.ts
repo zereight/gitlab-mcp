@@ -17,7 +17,7 @@ import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js"
 import { isConstantTimeSecretMatch } from "../utils/secret-match.js";
 import { createHttpErrorHandler } from "./http-error-handler.js";
 import { loadRemoteHttpStack } from "./remote-http-stack.js";
-import { redactSessionIdForLog } from "./request-helpers.js";
+import { redactSessionIdForLog } from "../auth/session-id.js";
 import { TransportMode } from "./transport-mode.js";
 import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
 import { SERVER_VERSION } from "./version.js";

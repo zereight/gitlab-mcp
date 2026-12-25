@@ -22,7 +22,7 @@ import {
   TriggerPipelineSchema,
   UpdatePipelineTriggerSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { redactSensitiveGitLabFields } from "../utils/redact-sensitive.js";
 import { appendFilterParams } from "../utils/tool-args.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";

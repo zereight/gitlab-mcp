@@ -43,7 +43,7 @@ import {
   getEffectiveApiUrl,
   getFetchConfig,
   usesJobTokenHeader,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { withRecoveryHint } from "../utils/error-hints.js";
 import {
   applySearchReplace,

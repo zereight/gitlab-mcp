@@ -24,7 +24,7 @@ import {
   UpdateGroupVariableSchema,
   UpdateProjectVariableSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { appendFilterParam } from "../utils/tool-args.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 

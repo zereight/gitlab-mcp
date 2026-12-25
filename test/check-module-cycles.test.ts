@@ -90,6 +90,7 @@ describe("check-module-cycles", () => {
   it("maps files to groups as documented", () => {
     assert.equal(groupOf("oauth-proxy.ts"), "auth");
     assert.equal(groupOf("auth-retry.ts"), "auth");
+    assert.equal(groupOf("auth/session-store.ts"), "auth");
     assert.equal(groupOf("stateless/codec.ts"), "auth");
     assert.equal(groupOf("config-tool-profile.ts"), "config");
     assert.equal(groupOf("config-personal-access-token.ts"), "config");

@@ -18,7 +18,7 @@ for (const key of [
 }
 process.env.GITLAB_PERSONAL_ACCESS_TOKEN = "test-token-pipeline-triggers-0000";
 
-const context = await import("../../server/gitlab-request-context.js");
+const context = await import("../../auth/request-context.js");
 const triggers = await import("../../tools/pipeline-triggers.js");
 const { allTools } = await import("../../tools/registry.js");
 

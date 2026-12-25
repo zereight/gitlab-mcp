@@ -29,7 +29,6 @@ import {
   MCP_SERVER_URL,
   NODE_TLS_REJECT_UNAUTHORIZED,
   NO_PROXY,
-  OAUTH_STATELESS_MODE,
   PORT,
   REMOTE_AUTHORIZATION,
   USE_OAUTH,
@@ -144,8 +143,12 @@ function buildSignedDownloadUrl(type: string, resourceParams: Record<string, str
   return url.toString();
 }
 
-import { loadKeyMaterialFromEnv } from "./stateless/index.js";
-import type { StatelessKeyMaterial } from "./stateless/index.js";
+import { isTrustedGitLabRedirectHost, resolveTrustedGitLabApiUrl } from "./auth/gitlab-hosts.js";
+import {
+  isStatelessSessionRequest,
+  loadStatelessMaterialOrExit,
+  type SessionIdRequest,
+} from "./auth/stateless-material.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import type {
   CallToolResult,
@@ -192,8 +195,7 @@ import {
 import { getMcpPrompt, listMcpPrompts } from "./server/mcp-prompts.js";
 import { MCP_INSTRUCTIONS } from "./server/mcp-instructions.js";
 import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./server/mcp-help.js";
-import { readMcpSessionIdHeader } from "./server/request-helpers.js";
-export { readMcpSessionIdHeader } from "./server/request-helpers.js";
+export { readMcpSessionIdHeader } from "./auth/session-id.js";
 import {
   type SessionAuth,
   authBySession,
@@ -205,7 +207,7 @@ import {
   getFetchConfig,
   sessionAuthStore,
   usesJobTokenHeader,
-} from "./server/gitlab-request-context.js";
+} from "./auth/request-context.js";
 import {
   configureSessionStore,
   ensureSessionForRequest,
@@ -218,8 +220,6 @@ import {
   encodeGitLabPath,
   encodeGitLabPathSegment,
   isCleartextRemoteUrl,
-  normalizeGitLabApiUrl,
-  toAllowedGitLabApiUrl,
   uploadFilenameForms,
 } from "./utils/url.js";
 import {
@@ -1005,44 +1005,10 @@ function redactErrorResultUrls<T>(result: T): T {
   } as T;
 }
 
-/**
- * Loaded once at startup. Null when OAUTH_STATELESS_MODE is disabled.
- * When set, the OAuth provider and (later phases) the Mcp-Session-Id path
- * switch to signed/sealed opaque values instead of per-pod in-memory caches.
- */
-let STATELESS_MATERIAL: StatelessKeyMaterial | null = null;
+const STATELESS_MATERIAL = loadStatelessMaterialOrExit(() => emitStartupConfigWarnings(logger));
 
-try {
-  // Drive enablement from the already-resolved config flag so the CLI flag
-  // (--oauth-stateless-mode) is honored. Re-reading env.OAUTH_STATELESS_MODE
-  // inside the loader would silently ignore the CLI flag and leave
-  // STATELESS_MATERIAL null, falling back to per-pod state.
-  STATELESS_MATERIAL = loadKeyMaterialFromEnv(OAUTH_STATELESS_MODE);
-  if (OAUTH_STATELESS_MODE && STATELESS_MATERIAL) {
-    // Avoid logging anything that could leak key length / entropy details.
-    // Keep the message aligned with similar startup banners.
-    // eslint-disable-next-line no-console -- startup banner parity
-    console.error("[gitlab-mcp] stateless OAuth mode enabled");
-  }
-} catch (err) {
-  emitStartupConfigWarnings(logger);
-  // eslint-disable-next-line no-console -- startup failure must be visible
-  console.error(`[gitlab-mcp] failed to load stateless secret: ${(err as Error).message}`);
-  process.exit(1);
-}
-
-/**
- * True when this request is a candidate for the stateless sid-auth path:
- * stateless mode is enabled, key material loaded, and the client sent an
- * Mcp-Session-Id header. We deliberately key off *presence* (not validity)
- * so malformed / expired / legacy sids still reach handleStatelessMcpRequest
- * and get the intended 404 Session not found — rather than being masked by
- * a 401 from the OAuth bearer middleware.
- */
-export function hasStatelessSessionId(req: {
-  headers: Record<string, string | string[] | undefined>;
-}): boolean {
-  return Boolean(OAUTH_STATELESS_MODE && STATELESS_MATERIAL && readMcpSessionIdHeader(req));
+export function hasStatelessSessionId(req: SessionIdRequest): boolean {
+  return isStatelessSessionRequest(STATELESS_MATERIAL, req);
 }
 
 const toolExposure = createToolExposurePolicy({
@@ -1177,7 +1143,6 @@ import {
   configuredGitLabApiUrlErrors,
   CONFIGURED_GITLAB_API_URLS,
   GITLAB_API_URL,
-  GITLAB_API_URLS,
 } from "./config-api-url.js";
 import { validateConfiguration } from "./config-validate.js";
 
@@ -1188,9 +1153,7 @@ import { validateConfiguration } from "./config-validate.js";
 setRedirectWarningLogger(logger);
 configureSessionStore({
   logger,
-  // A function, not the const itself: isTrustedGitLabRedirectHost is declared further down
-  // this file, and the store calls this only on a redirect hop, after startup.
-  isTrustedRedirectHost: host => isTrustedGitLabRedirectHost(host),
+  isTrustedRedirectHost: isTrustedGitLabRedirectHost,
 });
 
 /**
@@ -1218,56 +1181,6 @@ const downloadRedirectOptions = () => ({
   unauthenticatedFetchImpl: undiciFetch,
   isTrustedRedirectHost: isTrustedGitLabRedirectHost,
 });
-
-function parseAllowedGitLabApiUrls(value: string): Array<{ host: string; apiUrl: string }> {
-  return value
-    .split(",")
-    .map(toAllowedGitLabApiUrl)
-    .filter((entry): entry is { host: string; apiUrl: string } => Boolean(entry));
-}
-
-function resolveTrustedGitLabApiUrl(value: string): string {
-  const parsed = new URL(normalizeGitLabApiUrl(value));
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("GitLab API URL must use HTTP or HTTPS");
-  }
-
-  const allowedApiUrl = GITLAB_ALLOWED_API_URLS_BY_HOST.get(parsed.host);
-  if (!allowedApiUrl) {
-    throw new Error(
-      `GitLab API URL host is not allowed: ${parsed.host}. ` +
-        "Add the host to GITLAB_ALLOWED_HOSTS or GITLAB_API_URL."
-    );
-  }
-
-  return allowedApiUrl;
-}
-
-const GITLAB_ALLOWED_API_URLS_BY_HOST = new Map<string, string>();
-for (const { host, apiUrl } of [
-  ...GITLAB_API_URLS.map(toAllowedGitLabApiUrl).filter(
-    (entry): entry is { host: string; apiUrl: string } => Boolean(entry)
-  ),
-  ...parseAllowedGitLabApiUrls(getConfig("allowed-hosts", "GITLAB_ALLOWED_HOSTS") || ""),
-]) {
-  if (!GITLAB_ALLOWED_API_URLS_BY_HOST.has(host)) {
-    GITLAB_ALLOWED_API_URLS_BY_HOST.set(host, apiUrl);
-  }
-}
-
-/**
- * Redirects from the GitLab API to operator-declared GitLab hosts are followed even
- * when the host resolves to a private address (self-hosted instances and their
- * storage may live on an internal network), and those hosts keep receiving the
- * request credentials. Every other redirect target must resolve to a public
- * address and is fetched without credentials.
- *
- * The lookup key is `URL.host`, which keeps a non-default port, matching how this
- * map is built from GITLAB_API_URL / GITLAB_ALLOWED_HOSTS.
- */
-const isTrustedGitLabRedirectHost = (host: string): boolean =>
-  GITLAB_ALLOWED_API_URLS_BY_HOST.has(host);
 
 const GITLAB_REPO_FILE_ENCODING =
   getConfig("repo-file-encoding", "GITLAB_REPO_FILE_ENCODING", "text") === "base64"

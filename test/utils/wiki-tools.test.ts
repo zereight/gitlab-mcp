@@ -18,7 +18,7 @@ for (const key of [
 }
 process.env.GITLAB_PERSONAL_ACCESS_TOKEN = "test-token-wiki-tools-0000";
 
-const context = await import("../../server/gitlab-request-context.js");
+const context = await import("../../auth/request-context.js");
 const wiki = await import("../../tools/wiki.js");
 
 const API_URL = "https://gitlab.example.com/api/v4";
