@@ -38,6 +38,7 @@ const pathBuildingSources = [
   readSource("../tools/pipeline-schedules.ts"),
   readSource("../tools/draft-notes.ts"),
   readSource("../tools/work-items.ts"),
+  readSource("../tools/pipelines.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -128,6 +129,7 @@ const serverSources = [
   ["tools/pipeline-schedules.ts", "../tools/pipeline-schedules.ts"],
   ["tools/draft-notes.ts", "../tools/draft-notes.ts"],
   ["tools/work-items.ts", "../tools/work-items.ts"],
+  ["tools/pipelines.ts", "../tools/pipelines.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
 ] as const;
@@ -198,9 +200,15 @@ test("the artifact path goes through the shared multi-segment validator", () => 
   // getJobArtifactFile() was the last call site that split the path itself. The
   // hand-rolled version kept empty segments, so "a//b" reached the URL as an extra
   // separator instead of being rejected like every other call site.
+  const pipelinesSource = readSource("../tools/pipelines.ts");
   assert.ok(
-    indexSource.includes("const encodedArtifactPath = encodeGitLabPath(artifactPath);"),
+    pipelinesSource.includes("const encodedArtifactPath = encodeGitLabPath(artifactPath);"),
     "artifact paths must go through encodeGitLabPath"
+  );
+  assert.equal(
+    pipelinesSource.includes(".map(segment => encodeGitLabPathSegment(segment))"),
+    false,
+    "artifact paths must not be split into segments by hand"
   );
   assert.equal(
     indexSource.includes(".map(segment => encodeGitLabPathSegment(segment))"),
