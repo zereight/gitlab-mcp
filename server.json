@@ -17,12 +17,12 @@
     "url": "https://github.com/zereight/gitlab-mcp",
     "source": "github"
   },
-  "version": "3.5.1",
+  "version": "3.5.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@zereight/mcp-gitlab",
-      "version": "3.5.1",
+      "version": "3.5.2",
       "transport": {
         "type": "stdio"
       },
@@ -185,7 +185,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/zereight050/gitlab-mcp:3.5.1",
+      "identifier": "docker.io/zereight050/gitlab-mcp:3.5.2",
       "transport": {
         "type": "stdio"
       },
