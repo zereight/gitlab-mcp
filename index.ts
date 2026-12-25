@@ -1,13 +1,9 @@
 #!/usr/bin/env node
 
-import { configureToolDispatch, handleToolCall } from "./tools/dispatch.js";
+import { configureToolDispatch } from "./tools/dispatch.js";
 import { configureTools } from "./tools/configure-tools.js";
-import { configureGitLabRequest, getEffectiveProjectId } from "./tools/gitlab-request.js";
+import { configureGitLabRequest } from "./tools/gitlab-request.js";
 import {
-  getConfig,
-  ENABLE_DYNAMIC_API_URL,
-  ENABLE_DYNAMIC_PROJECT_SCOPE,
-  ENABLE_STRICT_PROJECT_SCOPE,
   GITLAB_AUTH_COOKIE_PATH,
   GITLAB_CA_CERT_PATH,
   GITLAB_JOB_TOKEN,
@@ -20,13 +16,10 @@ import {
   GITLAB_MASKING_CONFIG,
   GITLAB_MASKING_POLICY_FILE,
   GITLAB_MASKING_WORKSPACE_DIR,
-  GITLAB_PERMISSION_MODE,
-  GITLAB_TOOLSETS_RAW,
   HTTP_PROXY,
   HTTPS_PROXY,
   GITLAB_AUDIT_LOG,
   GITLAB_AUDIT_LOG_FILE,
-  IS_REMOTE,
   NODE_TLS_REJECT_UNAUTHORIZED,
   NO_PROXY,
   REMOTE_AUTHORIZATION,
@@ -34,8 +27,6 @@ import {
   GITLAB_OAUTH_ALLOWED_GROUPS,
   GITLAB_MCP_COMPACT_TOOL_NAMES,
   GITLAB_ALLOWED_PROJECT_IDS,
-  GITLAB_PROJECT_ID,
-  getMaxRequestsPerMinute,
 } from "./config.js";
 
 configureAuditLog({
@@ -51,55 +42,24 @@ configureAuditLog({
     hasCookie: Boolean(GITLAB_AUTH_COOKIE_PATH),
   },
 });
-const STREAMABLE_HTTP_AUTH_TOKEN = getConfig(
-  "streamable-http-auth-token",
-  "STREAMABLE_HTTP_AUTH_TOKEN"
-);
-
-import { isTrustedGitLabRedirectHost, resolveTrustedGitLabApiUrl } from "./auth/gitlab-hosts.js";
+import { isTrustedGitLabRedirectHost } from "./auth/gitlab-hosts.js";
 import {
   isStatelessSessionRequest,
   loadStatelessMaterialOrExit,
   type SessionIdRequest,
 } from "./auth/stateless-material.js";
-import { fetch as undiciFetch } from "undici";
 
-import { createGitLabOAuthClient } from "./oauth.js";
-import { getPositionalCliCommand } from "./cli-command.js";
-import { runAuthCommandAsync } from "./auth-cli.js";
 import { isCliInvocation, resolveCli } from "./cli/router.js";
-import {
-  runDoctorWithOptionalProbe,
-  packageVersion,
-  type DoctorProbeResult,
-} from "./cli/doctor.js";
-import { runSetup } from "./cli/setup.js";
-import { formatCliError, formatToolOutput } from "./cli/output.js";
 import {
   configuredToolExposureSettings,
   createToolExposurePolicy,
 } from "./tools/exposure-policy.js";
-import { registerDownloadProxy } from "./downloads/proxy.js";
-import type { DownloadProxyDependencies } from "./downloads/proxy.js";
-import { determineTransportMode, TransportMode } from "./server/transport-mode.js";
+import { determineTransportMode } from "./server/transport-mode.js";
 import { SERVER_VERSION } from "./utils/server-version.js";
 export { readMcpSessionIdHeader } from "./auth/session-id.js";
 import { configureGitLabRequestContext } from "./auth/request-context.js";
-import {
-  configureSessionStore,
-  fetch,
-  getOAuthAccessToken,
-  setOAuthClient,
-} from "./auth/session-store.js";
-import { encodeGitLabPath, encodeGitLabPathSegment, isCleartextRemoteUrl } from "./utils/url.js";
-import { redactUrlSecretsInErrorMessage } from "./utils/redact-url.js";
-import {
-  createMaskingPolicyResolver,
-  isMaskedByHandler,
-  maskCliToolResult,
-  selectCliMaskingPolicy,
-  toolCallContextFor,
-} from "./masking/index.js";
+import { configureSessionStore, getOAuthAccessToken } from "./auth/session-store.js";
+import { createMaskingPolicyResolver } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
 import { setRedirectWarningLogger } from "./utils/safe-redirect-fetch.js";
 import { GitLabClientPool } from "./gitlab-client-pool.js";
@@ -107,13 +67,11 @@ import { allToolNames } from "./tools/registry.js";
 
 import { configureAuditLog } from "./utils/audit-log.js";
 import { createLogger, flushBufferedLogs } from "./utils/logger.js";
-import { startStdioServer } from "./server/stdio-transport.js";
-import { startSSEServer } from "./server/sse-transport.js";
 import { checkStartupAuthSettings, emitStartupConfigWarnings } from "./config-startup.js";
-import { startStreamableHTTPServer } from "./server/streamable-http-transport.js";
+import { initializeServerByTransportMode } from "./server/start-transport.js";
+import { initOAuthClient } from "./auth/init-oauth-client.js";
+import { runCliCommand } from "./cli/run.js";
 import { createMcpServer, SERVER_WEBSITE_URL } from "./server/mcp-server.js";
-import { redactErrorResultUrls } from "./tools/call-tool.js";
-import type { TransportDeps } from "./server/transport-shared.js";
 
 const logger = createLogger();
 
@@ -122,8 +80,8 @@ function exitAfterFlush(code: number): never {
   process.exit(code);
 }
 
-// Construct once at startup. When disabled this is undefined and the result
-// path below returns the original objects without reading a config file.
+// Construct once at startup. When disabled this is undefined and tool results
+// are returned as they are, without reading a config file.
 const maskingPolicyResolver = createMaskingPolicyResolver({
   enabled: GITLAB_MASKING_ENABLED,
   configPath: GITLAB_MASKING_CONFIG,
@@ -176,7 +134,6 @@ export {
   type AuthRetryConfig,
 } from "./auth-retry.js";
 import {
-  API_URL_SOURCE,
   configuredGitLabApiUrlErrors,
   CONFIGURED_GITLAB_API_URLS,
   GITLAB_API_URL,
@@ -199,88 +156,6 @@ checkStartupAuthSettings({
   isCli: isCliInvocation(process.argv),
   websiteUrl: SERVER_WEBSITE_URL,
 });
-
-function buildDownloadProxyDeps(): DownloadProxyDependencies {
-  return {
-    defaultApiUrl: GITLAB_API_URL,
-    enableDynamicApiUrl: ENABLE_DYNAMIC_API_URL,
-    maxRequestsPerMinute: getMaxRequestsPerMinute(),
-    resolveTrustedGitLabApiUrl,
-    encodeGitLabPathSegment,
-    encodeGitLabPath,
-    getEffectiveProjectId,
-    enableDynamicProjectScope: ENABLE_DYNAMIC_PROJECT_SCOPE,
-    defaultAllowedProjectIds: GITLAB_ALLOWED_PROJECT_IDS,
-    enableStrictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-    defaultProjectId: GITLAB_PROJECT_ID,
-    getDispatcherForUrl: clientPool.getDispatcherForUrl.bind(clientPool),
-    fetch: undiciFetch,
-    logger,
-    isTrustedRedirectHost: isTrustedGitLabRedirectHost,
-  };
-}
-
-/**
- * Initialize server with specific transport mode
- * Handle transport-specific initialization logic
- */
-async function initializeServerByTransportMode(mode: TransportMode): Promise<void> {
-  logger.info({ mode }, "Initializing server with transport mode");
-  const transportDeps: TransportDeps = {
-    createServer: () => createMcpServer({ logger, exposure: toolExposure, maskingPolicyResolver }),
-    logger,
-    clientPool,
-    GITLAB_API_URL,
-    STREAMABLE_HTTP_AUTH_TOKEN,
-    STATELESS_MATERIAL,
-    hasStatelessSessionId,
-    getFetch: () => fetch,
-    registerDownloadProxyRoutes: app => registerDownloadProxy(app, buildDownloadProxyDeps()),
-  };
-  switch (mode) {
-    case TransportMode.STDIO:
-      logger.warn("Starting GitLab MCP Server with stdio transport");
-      await startStdioServer(transportDeps);
-      break;
-
-    case TransportMode.SSE:
-      logger.warn("Starting GitLab MCP Server with SSE transport");
-      await startSSEServer(transportDeps);
-      break;
-
-    case TransportMode.STREAMABLE_HTTP:
-      logger.warn("Starting GitLab MCP Server with Streamable HTTP transport");
-      await startStreamableHTTPServer(transportDeps);
-      break;
-
-    default: {
-      // This should never happen with proper enum usage, but TypeScript requires it
-      const exhaustiveCheck: never = mode;
-      throw new Error(`Unknown transport mode: ${exhaustiveCheck}`);
-    }
-  }
-}
-
-/**
- * Construct the OAuth client when OAuth is enabled. No network: the token is
- * acquired lazily on the first tool call via ensureValidOAuthToken, which
- * avoids blocking startup and opening a browser on transient boot-time errors.
- * Shared by the MCP server and the human CLI.
- */
-function initOAuthClient(): void {
-  if (!USE_OAUTH) {
-    return;
-  }
-  if (isCleartextRemoteUrl(GITLAB_API_URL)) {
-    throw new Error(
-      // The host name only, from the list GITLAB_API_URL is the first of: a port, or a
-      // whole URL split off by a comma, can be part of a password (see parseConfiguredGitLabApiUrls).
-      `Refusing to send OAuth tokens over cleartext HTTP to http://${CONFIGURED_GITLAB_API_URLS.hostnamesForLog[0]}. ` +
-        "Use an https:// GITLAB_API_URL (http:// is only allowed for localhost)."
-    );
-  }
-  setOAuthClient(createGitLabOAuthClient(GITLAB_API_URL.replace(/\/api\/v4$/, "")));
-}
 
 /**
  * Initialize and run the server
@@ -308,7 +183,13 @@ async function runServer() {
     }
 
     const transportMode = determineTransportMode();
-    await initializeServerByTransportMode(transportMode);
+    await initializeServerByTransportMode(transportMode, {
+      logger,
+      clientPool,
+      createServer: () =>
+        createMcpServer({ logger, exposure: toolExposure, maskingPolicyResolver }),
+      statelessMaterial: STATELESS_MATERIAL,
+    });
 
     if (!GITLAB_DISABLE_VERSION_CHECK) {
       // Fire-and-forget: logs to stderr only, never blocks or fails startup.
@@ -342,140 +223,8 @@ async function runServer() {
 
 async function main(): Promise<void> {
   const cli = resolveCli(process.argv);
-  if (cli.kind === "help") {
-    emitStartupConfigWarnings(logger);
-    process.stdout.write(cli.text);
-    process.exit(0);
-  }
-  if (cli.kind === "usage" || cli.kind === "refused") {
-    emitStartupConfigWarnings(logger);
-    process.stderr.write(`${cli.message}\n`);
-    process.exit(2);
-  }
-  if (cli.kind === "setup") {
-    try {
-      const result = runSetup({
-        ...cli.options,
-        apiUrl: getConfig("api-url", "GITLAB_API_URL", cli.options.apiUrl),
-        // --api-url is a global flag, so parseArgv does not put it in setup's
-        // toolFlags. Use the same source the server and doctor already resolved.
-        apiUrlSource: API_URL_SOURCE,
-      });
-      process.stdout.write(result.text);
-      process.exit(0);
-    } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      process.exit(2);
-    }
-  }
-  if (cli.kind === "doctor") {
-    try {
-      const report = await runDoctorWithOptionalProbe({
-        credentials: {
-          hasPersonalAccessToken: Boolean(GITLAB_PERSONAL_ACCESS_TOKEN),
-          hasJobToken: Boolean(GITLAB_JOB_TOKEN),
-          hasCookie: Boolean(GITLAB_AUTH_COOKIE_PATH),
-          useOAuth: USE_OAUTH,
-        },
-        apiUrl: GITLAB_API_URL,
-        apiUrlErrors: configuredGitLabApiUrlErrors(),
-        permissionMode: GITLAB_PERMISSION_MODE,
-        toolsetsRaw: GITLAB_TOOLSETS_RAW,
-        version: packageVersion(),
-        probe: cli.probe ? probeGitLabUser : undefined,
-      });
-      process.stdout.write(report.text);
-      process.exit(report.ok ? 0 : 1);
-    } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      process.exit(1);
-    }
-  }
-  if (cli.kind === "auth" || getPositionalCliCommand(process.argv) === "auth") {
-    try {
-      await runAuthCommandAsync();
-      process.exit(0);
-    } catch (error) {
-      process.stderr.write(`${redactUrlSecretsInErrorMessage(error)}\n`);
-      logger.error({ err: error }, "auth command failed");
-      exitAfterFlush(1);
-    }
-  }
-  if (cli.kind === "run") {
-    emitStartupConfigWarnings(logger);
-    if (!hasCliCredentials()) {
-      process.stderr.write(
-        "Missing GitLab credentials. Set --token or GITLAB_PERSONAL_ACCESS_TOKEN, or run `auth` with GITLAB_USE_OAUTH=true.\n"
-      );
-      process.exit(2);
-    }
-    const apiUrlErrors = configuredGitLabApiUrlErrors();
-    if (apiUrlErrors.length > 0) {
-      process.stderr.write(apiUrlErrors.map(error => `${error}\n`).join(""));
-      process.exit(2);
-    }
-    try {
-      initOAuthClient();
-      const maskingEngine = selectCliMaskingPolicy(maskingPolicyResolver, GITLAB_API_URL);
-      const result = await handleToolCall(
-        { name: cli.toolName, arguments: cli.args },
-        toolCallContextFor(maskingEngine)
-      );
-      const masked = maskCliToolResult(
-        isMaskedByHandler(result) ? undefined : maskingEngine,
-        cli.toolName,
-        IS_REMOTE,
-        redactErrorResultUrls(result)
-      );
-      const formatted = formatToolOutput({
-        result: masked,
-        mode: cli.output,
-        tableSpec: cli.tableSpec,
-      });
-      if (formatted.stderr) {
-        process.stderr.write(formatted.stderr);
-      }
-      process.stdout.write(formatted.stdout);
-      process.exit(formatted.isError ? 1 : 0);
-    } catch (error) {
-      process.stderr.write(formatCliError(error));
-      logger.error({ err: error }, "cli command failed");
-      exitAfterFlush(1);
-    }
-  }
-
+  await runCliCommand(cli, { logger, exitAfterFlush, maskingPolicyResolver });
   await runServer();
-}
-
-function hasCliCredentials(): boolean {
-  return Boolean(
-    GITLAB_PERSONAL_ACCESS_TOKEN || GITLAB_JOB_TOKEN || GITLAB_AUTH_COOKIE_PATH || USE_OAUTH
-  );
-}
-
-async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (GITLAB_PERSONAL_ACCESS_TOKEN) {
-    headers["PRIVATE-TOKEN"] = GITLAB_PERSONAL_ACCESS_TOKEN;
-  } else if (GITLAB_JOB_TOKEN) {
-    headers["JOB-TOKEN"] = GITLAB_JOB_TOKEN;
-  }
-  try {
-    const response = await fetch(`${apiUrl.replace(/\/$/, "")}/user`, { headers });
-    if (response.ok) {
-      return { ok: true, status: response.status, detail: `GET /user ${response.status}` };
-    }
-    return {
-      ok: false,
-      status: response.status,
-      detail: `GET /user ${response.status} ${response.statusText}`,
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      detail: error instanceof Error ? error.message : String(error),
-    };
-  }
 }
 
 main().catch(error => {
