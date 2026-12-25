@@ -22,6 +22,7 @@ const TEST_MR_IID_LIST = "45";
 const TEST_MR_IID_NO_PUSH_ACCESS = "46";
 const TEST_MR_IID_LOST_PAGE = "47";
 const TEST_MR_IID_REPEATED_CURSOR = "48";
+const TEST_MR_IID_NO_CURSOR = "50";
 const TEST_MR_IID_TOO_MANY_PAGES = "49";
 
 const conflictFile = (path: string) => ({
@@ -132,7 +133,9 @@ describe("get_merge_request_conflicts", () => {
       }
 
       // GraphQL validates the selection against the type of conflictFiles.
-      const selectsConnection = /conflictFiles(\(after: \$after\))? \{ nodes \{/.test(query);
+      const selectsConnection = query.includes(
+        variables.after ? "conflictFiles(after: $after) { nodes {" : "conflictFiles { nodes {"
+      );
       const isList = variables.iid === TEST_MR_IID_LIST;
       if (isList === selectsConnection) {
         const type = isList ? "MergeRequestConflict" : "MergeRequestConflictConnection";
@@ -154,6 +157,13 @@ describe("get_merge_request_conflicts", () => {
         res.json(mergeRequest(null, "NO_PUSH_ACCESS"));
       } else if (variables.iid === TEST_MR_IID_LOST_PAGE && variables.after === "page-2") {
         res.json(mergeRequest(null));
+      } else if (variables.iid === TEST_MR_IID_NO_CURSOR) {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: null },
+          })
+        );
       } else if (variables.iid === TEST_MR_IID_REPEATED_CURSOR) {
         repeatedCursorHits += 1;
         if (repeatedCursorHits > 5) {
@@ -263,6 +273,17 @@ describe("get_merge_request_conflicts", () => {
       /page limit/i
     );
     assert.strictEqual(tooManyPagesHits, 50);
+  });
+
+  test("errors when GitLab gives no cursor for the next page of conflict files", async () => {
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_NO_CURSOR },
+        baseEnv()
+      ),
+      /no cursor/
+    );
   });
 
   test("errors when a later page of conflict files is missing", async () => {

@@ -3881,6 +3881,11 @@ async function getMergeRequestConflicts(
       files.push(...(page.nodes ?? []));
       pageInfo = page.pageInfo;
     }
+    if (pageInfo?.hasNextPage) {
+      throw new Error(
+        `GitLab returned no cursor for the conflict files after the first ${files.length}. The list is incomplete.`
+      );
+    }
     result.conflict_files = files;
   } else if (conflictFiles !== undefined) {
     result.conflict_files = conflictFiles;
