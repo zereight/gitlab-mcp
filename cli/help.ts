@@ -1,8 +1,8 @@
 import { allTools } from "../tools/registry.js";
-import { readObjectSchema, snakeToKebab } from "./args.js";
+import { CLI_BINARY, readObjectSchema, snakeToKebab } from "../tools/tool-command-line.js";
 import { CURATED_COMMANDS, listGroupActions, listGroups } from "./curated.js";
 
-const BINARY = "zereight-mcp-gitlab";
+const BINARY = CLI_BINARY;
 
 export function globalHelpText(): string {
   const groups = listGroups().map(group => `  ${group}`).join("\n");

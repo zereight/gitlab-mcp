@@ -182,8 +182,7 @@ import {
 } from "./cli/doctor.js";
 import { runSetup } from "./cli/setup.js";
 import { formatCliError, formatToolOutput } from "./cli/output.js";
-import { finalizeToolCallResult, readOwnRecord } from "./cli/compact-mcp-result.js";
-import { toolUsesDefaultProject } from "./tools/default-project-usage.js";
+import { finalizeToolCallResult, readOwnRecord } from "./tools/compact-mcp-result.js";
 import { compileDeniedToolsRegex } from "./tools/denied-regex.js";
 import { registerDownloadProxy } from "./downloads/proxy.js";
 import type { DownloadProxyDependencies } from "./downloads/proxy.js";
@@ -262,8 +261,15 @@ import {
 } from "./utils/redact-url.js";
 import {
   createMaskingPolicyResolver,
-  getManagedMaskingProjectIds,
+  isMaskedByHandler,
+  isPlainTextToolResult,
+  maskCliToolResult,
+  maskedByHandler,
+  selectCliMaskingPolicy,
+  selectToolMaskingPolicy,
+  toolCallContextFor,
   type MaskingEngine,
+  type ToolCallContext,
 } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
 import {
@@ -677,10 +683,7 @@ function createServer(): McpServer {
           { tool: toolName, event: "tool_call_done", durationMs },
           `tool_call_done: ${toolName} (${durationMs}ms)`
         );
-        const isPlainTextResult =
-          toolName === "get_pipeline_job_output" ||
-          toolName === "get_job_artifact_file" ||
-          (toolName === "download_release_asset" && !IS_REMOTE);
+        const isPlainTextResult = isPlainTextToolResult(toolName, IS_REMOTE);
         const summarized = applyListSummaryToToolResult(
           redactErrorResultUrls(result),
           listSummaryRequested,
@@ -760,34 +763,19 @@ function createServer(): McpServer {
             }
           : undefined;
         auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
-        const selectMaskingPolicy = () => {
-          const isToolDiscovery = toolName === "discover_tools";
-          const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
-          // Optional project fields can be filters on global queries. Only supply
-          // the default when the corresponding handler actually uses it. The per-tool
-          // declaration is in tools/default-project-usage.ts.
-          const usesDefaultProject = toolUsesDefaultProject(toolName, inputSchema, {
-            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+        const selectMaskingPolicy = () =>
+          selectToolMaskingPolicy(maskingPolicyResolver, {
+            toolName,
+            inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+            args: request.params.arguments,
+            defaultProject: {
+              hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+              hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+              strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+            },
+            getDefaultProjectId: () => getEffectiveProjectId(""),
+            getGitLabInstance: getEffectiveApiUrl,
           });
-          const maskingScope = maskingPolicyResolver
-            ? getManagedMaskingProjectIds(
-                inputSchema,
-                request.params.arguments,
-                maskingPolicyResolver.managed && usesDefaultProject
-                  ? () => getEffectiveProjectId("")
-                  : undefined
-              )
-            : undefined;
-          return maskingPolicyResolver?.select({
-            gitlabInstance: getEffectiveApiUrl(),
-            ...maskingScope,
-            // Tool discovery does not access GitLab data and must remain available
-            // under the default managed-policy setting.
-            allowBuiltinForUnscoped: isToolDiscovery,
-          });
-        };
         maskingEngine = sessionContext
           ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
           : selectMaskingPolicy();
@@ -4246,34 +4234,6 @@ async function executeGitLabGraphQL(query: string, variables: Record<string, unk
 // Request handlers are now registered inside createServer() factory function
 // to ensure each transport connection gets its own Server instance (GHSA-345p-7cg4-v4c7).
 
-interface ToolCallContext {
-  /**
-   * Masks every string in a value with the request's masking policy; undefined
-   * when masking is off. Results are masked as a whole after the handler returns.
-   * A handler that returns only part of a text masks the whole value first, so a
-   * cut cannot split a secret the rules would match, and returns the result
-   * through maskedByHandler so the cut is not masked a second time (only what a
-   * JMESPath expression derives from it is).
-   */
-  readonly maskValue: (<T>(value: T) => T) | undefined;
-}
-
-function toolCallContextFor(engine: MaskingEngine | undefined): ToolCallContext {
-  return { maskValue: engine ? value => engine.maskValue(value) : undefined };
-}
-
-// Tool results that their handler already masked with ToolCallContext.maskValue.
-const handlerMaskedResults = new WeakSet<object>();
-
-function maskedByHandler<T extends object>(result: T): T {
-  handlerMaskedResults.add(result);
-  return result;
-}
-
-function isMaskedByHandler(result: unknown): boolean {
-  return isRecord(result) && handlerMaskedResults.has(result);
-}
-
 async function handleToolCall(params: any, context: ToolCallContext) {
   try {
     if (!params.arguments) {
@@ -5686,7 +5646,7 @@ async function main(): Promise<void> {
     }
     try {
       initOAuthClient();
-      const maskingEngine = selectCliMaskingEngine();
+      const maskingEngine = selectCliMaskingPolicy(maskingPolicyResolver, GITLAB_API_URL);
       const result = await handleToolCall(
         { name: cli.toolName, arguments: cli.args },
         toolCallContextFor(maskingEngine)
@@ -5694,6 +5654,7 @@ async function main(): Promise<void> {
       const masked = maskCliToolResult(
         isMaskedByHandler(result) ? undefined : maskingEngine,
         cli.toolName,
+        IS_REMOTE,
         redactErrorResultUrls(result)
       );
       const formatted = formatToolOutput({
@@ -5749,28 +5710,6 @@ async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function selectCliMaskingEngine(): MaskingEngine | undefined {
-  return maskingPolicyResolver?.select({
-    gitlabInstance: GITLAB_API_URL,
-    allowBuiltinForUnscoped: true,
-  });
-}
-
-function maskCliToolResult(
-  engine: MaskingEngine | undefined,
-  toolName: string,
-  result: unknown
-): unknown {
-  if (!engine || !isRecord(result)) {
-    return result;
-  }
-  const isPlainText =
-    toolName === "get_pipeline_job_output" ||
-    toolName === "get_job_artifact_file" ||
-    (toolName === "download_release_asset" && !IS_REMOTE);
-  return engine.maskToolResult(result, { textFormat: isPlainText ? "plain" : "json" });
 }
 
 main().catch(error => {

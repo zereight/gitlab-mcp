@@ -1,4 +1,11 @@
 import { BOOLEAN_CLI_FLAG_NAMES, isBooleanFlagLiteral } from "../cli-boolean-flags.js";
+import {
+  ARGS_JSON_FLAG,
+  kebabToSnake,
+  readObjectSchema,
+  snakeToKebab,
+  type JsonSchemaProperty,
+} from "../tools/tool-command-line.js";
 
 export class CliUsageError extends Error {
   readonly exitCode = 2;
@@ -37,7 +44,7 @@ const GLOBAL_FLAG_NAMES = new Set([
   "help",
   "yes",
   "output",
-  "args-json",
+  ARGS_JSON_FLAG,
   "client-id",
   "token-path",
   "token",
@@ -96,29 +103,9 @@ const GLOBAL_FLAG_NAMES = new Set([
   "enable-mcp-apps",
 ]);
 
-interface JsonSchemaProperty {
-  readonly type?: unknown;
-  readonly description?: unknown;
-}
-
-export interface JsonObjectSchema {
-  readonly type?: unknown;
-  readonly properties?: Readonly<Record<string, JsonSchemaProperty>>;
-  readonly required?: readonly string[];
-  readonly description?: unknown;
-}
-
 interface FlagToken {
   readonly name: string;
   readonly inline: string | undefined;
-}
-
-export function kebabToSnake(value: string): string {
-  return value.replace(/-/g, "_");
-}
-
-export function snakeToKebab(value: string): string {
-  return value.replace(/_/g, "-");
 }
 
 export function argvHasHelp(argv: readonly string[]): boolean {
@@ -172,7 +159,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgv {
       output = parseOutputMode(value);
       continue;
     }
-    if (flag.name === "args-json") {
+    if (flag.name === ARGS_JSON_FLAG) {
       argsJson = parseArgsJson(value);
       continue;
     }
@@ -275,30 +262,6 @@ function coerceFlagValue(name: string, value: string, property: JsonSchemaProper
     throw new CliUsageError(`${flag} must be an integer`);
   }
   return parsed;
-}
-
-export function readObjectSchema(schema: unknown): JsonObjectSchema {
-  if (!isObject(schema)) {
-    return {};
-  }
-  const propertiesValue = schema.properties;
-  const requiredValue = schema.required;
-  const properties = isObject(propertiesValue)
-    ? Object.fromEntries(
-        Object.entries(propertiesValue).flatMap(([key, value]) =>
-          isObject(value) ? [[key, value]] : []
-        )
-      )
-    : undefined;
-  const required = Array.isArray(requiredValue)
-    ? requiredValue.filter((item): item is string => typeof item === "string")
-    : undefined;
-  return {
-    type: schema.type,
-    properties,
-    required,
-    description: schema.description,
-  };
 }
 
 export function isCliOutputMode(value: string): value is OutputMode {
