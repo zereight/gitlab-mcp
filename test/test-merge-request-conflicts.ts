@@ -21,6 +21,8 @@ const TEST_MR_IID_MISSING = "44";
 const TEST_MR_IID_LIST = "45";
 const TEST_MR_IID_NO_PUSH_ACCESS = "46";
 const TEST_MR_IID_LOST_PAGE = "47";
+const TEST_MR_IID_REPEATED_CURSOR = "48";
+const TEST_MR_IID_TOO_MANY_PAGES = "49";
 
 const conflictFile = (path: string) => ({
   ourPath: path,
@@ -93,6 +95,9 @@ describe("get_merge_request_conflicts", () => {
     GITLAB_TOOLSETS: "merge_requests",
   });
 
+  let repeatedCursorHits = 0;
+  let tooManyPagesHits = 0;
+
   before(async () => {
     const mockPort = await findMockServerPort();
     mockGitLab = new MockGitLabServer({
@@ -149,6 +154,30 @@ describe("get_merge_request_conflicts", () => {
         res.json(mergeRequest(null, "NO_PUSH_ACCESS"));
       } else if (variables.iid === TEST_MR_IID_LOST_PAGE && variables.after === "page-2") {
         res.json(mergeRequest(null));
+      } else if (variables.iid === TEST_MR_IID_REPEATED_CURSOR) {
+        repeatedCursorHits += 1;
+        if (repeatedCursorHits > 5) {
+          res.status(500).json({ message: "repeated cursor loop did not stop" });
+          return;
+        }
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: "same-cursor" },
+          })
+        );
+      } else if (variables.iid === TEST_MR_IID_TOO_MANY_PAGES) {
+        tooManyPagesHits += 1;
+        if (tooManyPagesHits > 55) {
+          res.status(500).json({ message: "page limit loop did not stop" });
+          return;
+        }
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile(`src/file-${tooManyPagesHits}.ts`)],
+            pageInfo: { hasNextPage: true, endCursor: `page-${tooManyPagesHits + 1}` },
+          })
+        );
       } else if (variables.after === "page-2") {
         res.json(
           mergeRequest({
@@ -208,6 +237,32 @@ describe("get_merge_request_conflicts", () => {
       conflictFile("src/app.ts"),
       conflictFile("src/other.ts"),
     ]);
+  });
+
+  test("errors when conflictFiles pagination repeats a cursor", async () => {
+    repeatedCursorHits = 0;
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_REPEATED_CURSOR },
+        baseEnv()
+      ),
+      /repeated cursor/i
+    );
+    assert.strictEqual(repeatedCursorHits, 2);
+  });
+
+  test("errors when conflictFiles pagination exceeds the page limit", async () => {
+    tooManyPagesHits = 0;
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_TOO_MANY_PAGES },
+        baseEnv()
+      ),
+      /page limit/i
+    );
+    assert.strictEqual(tooManyPagesHits, 50);
   });
 
   test("errors when a later page of conflict files is missing", async () => {

@@ -3762,6 +3762,7 @@ function isConflictFilesListError(message: string): boolean {
 
 const CONFLICT_FILE_FIELDS = "ourPath theirPath content";
 const CONFLICT_FILES_PAGE_FIELDS = `nodes { ${CONFLICT_FILE_FIELDS} } pageInfo { hasNextPage endCursor }`;
+const MAX_CONFLICT_FILE_PAGES = 50;
 
 type MergeRequestConflictFile = {
   ourPath: string | null;
@@ -3852,7 +3853,21 @@ async function getMergeRequestConflicts(
   if (conflictFiles && !Array.isArray(conflictFiles)) {
     const files = [...(conflictFiles.nodes ?? [])];
     let pageInfo = conflictFiles.pageInfo;
-    while (pageInfo.hasNextPage && pageInfo.endCursor) {
+    const seenCursors = new Set<string>();
+    let pagesRead = 1;
+    while (pageInfo?.hasNextPage && pageInfo.endCursor) {
+      if (seenCursors.has(pageInfo.endCursor)) {
+        throw new Error(
+          `GitLab repeated cursor while paging conflict files after the first ${files.length}. The list is incomplete.`
+        );
+      }
+      if (pagesRead >= MAX_CONFLICT_FILE_PAGES) {
+        throw new Error(
+          `Conflict files exceeded the ${MAX_CONFLICT_FILE_PAGES}-page limit after ${files.length} files. The list is incomplete.`
+        );
+      }
+      seenCursors.add(pageInfo.endCursor);
+      pagesRead += 1;
       const next = await query(
         `conflicts conflictFiles(after: $after) { ${CONFLICT_FILES_PAGE_FIELDS} }`,
         pageInfo.endCursor
