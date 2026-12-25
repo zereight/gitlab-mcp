@@ -9,7 +9,7 @@
 
 import { getConfig, GITLAB_PERSONAL_ACCESS_TOKEN } from "./config.js";
 import { unexpandedPlaceholderError } from "./config-personal-access-token.js";
-import { RedirectUriPolicy, parseAllowedRedirectUris } from "./oauth-consent.js";
+import { RedirectUriPolicy, parseAllowedRedirectUris } from "./config-redirect-uris.js";
 import type { createLogger } from "./utils/logger.js";
 import {
   commaSplitHint,
