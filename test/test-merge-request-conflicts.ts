@@ -3,6 +3,8 @@
  * (GET /projects/:id/merge_requests/:iid/conflicts) that does not exist on
  * GitLab's REST API v4, so every call failed with 404. Conflict data is only
  * available over GraphQL (MergeRequest.conflicts/conflictStatus/conflictFiles).
+ *
+ * conflictFiles is a list on GitLab 19.4 to 19.7 and a connection after that.
  */
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert";
@@ -16,6 +18,18 @@ const TEST_PROJECT_FULL_PATH = "test-group/test-project";
 const TEST_MR_IID = "42";
 const TEST_MR_IID_LEGACY = "43";
 const TEST_MR_IID_MISSING = "44";
+const TEST_MR_IID_LIST = "45";
+const TEST_MR_IID_NO_PUSH_ACCESS = "46";
+const TEST_MR_IID_LOST_PAGE = "47";
+const TEST_MR_IID_REPEATED_CURSOR = "48";
+const TEST_MR_IID_NO_CURSOR = "50";
+const TEST_MR_IID_TOO_MANY_PAGES = "49";
+
+const conflictFile = (path: string) => ({
+  ourPath: path,
+  theirPath: path,
+  content: "<<<<<<< ours\n=======\n>>>>>>> theirs",
+});
 
 async function callTool(
   toolName: string,
@@ -82,6 +96,9 @@ describe("get_merge_request_conflicts", () => {
     GITLAB_TOOLSETS: "merge_requests",
   });
 
+  let repeatedCursorHits = 0;
+  let tooManyPagesHits = 0;
+
   before(async () => {
     const mockPort = await findMockServerPort();
     mockGitLab = new MockGitLabServer({
@@ -115,23 +132,77 @@ describe("get_merge_request_conflicts", () => {
         return;
       }
 
-      res.json({
-        data: {
-          project: {
-            mergeRequest: {
-              conflicts: true,
-              conflictStatus: "HAS_CONFLICTS",
-              conflictFiles: [
-                {
-                  ourPath: "src/app.ts",
-                  theirPath: "src/app.ts",
-                  content: "<<<<<<< ours\n=======\n>>>>>>> theirs",
-                },
-              ],
-            },
-          },
-        },
+      // GraphQL validates the selection against the type of conflictFiles.
+      const selectsConnection = query.includes(
+        variables.after ? "conflictFiles(after: $after) { nodes {" : "conflictFiles { nodes {"
+      );
+      const isList = variables.iid === TEST_MR_IID_LIST;
+      if (isList === selectsConnection) {
+        const type = isList ? "MergeRequestConflict" : "MergeRequestConflictConnection";
+        const fields = isList ? ["nodes", "pageInfo"] : ["ourPath", "theirPath", "content"];
+        res.json({
+          errors: fields.map(field => ({
+            message: `Field '${field}' doesn't exist on type '${type}'`,
+          })),
+        });
+        return;
+      }
+
+      const mergeRequest = (conflictFiles: unknown, conflictStatus = "HAS_CONFLICTS") => ({
+        data: { project: { mergeRequest: { conflicts: true, conflictStatus, conflictFiles } } },
       });
+      if (isList) {
+        res.json(mergeRequest([conflictFile("src/app.ts")]));
+      } else if (variables.iid === TEST_MR_IID_NO_PUSH_ACCESS) {
+        res.json(mergeRequest(null, "NO_PUSH_ACCESS"));
+      } else if (variables.iid === TEST_MR_IID_LOST_PAGE && variables.after === "page-2") {
+        res.json(mergeRequest(null));
+      } else if (variables.iid === TEST_MR_IID_NO_CURSOR) {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: null },
+          })
+        );
+      } else if (variables.iid === TEST_MR_IID_REPEATED_CURSOR) {
+        repeatedCursorHits += 1;
+        if (repeatedCursorHits > 5) {
+          res.status(500).json({ message: "repeated cursor loop did not stop" });
+          return;
+        }
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: "same-cursor" },
+          })
+        );
+      } else if (variables.iid === TEST_MR_IID_TOO_MANY_PAGES) {
+        tooManyPagesHits += 1;
+        if (tooManyPagesHits > 55) {
+          res.status(500).json({ message: "page limit loop did not stop" });
+          return;
+        }
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile(`src/file-${tooManyPagesHits}.ts`)],
+            pageInfo: { hasNextPage: true, endCursor: `page-${tooManyPagesHits + 1}` },
+          })
+        );
+      } else if (variables.after === "page-2") {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/other.ts")],
+            pageInfo: { hasNextPage: false, endCursor: "end" },
+          })
+        );
+      } else {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: "page-2" },
+          })
+        );
+      }
     });
 
     mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}`, (_req, res) => {
@@ -172,8 +243,82 @@ describe("get_merge_request_conflicts", () => {
 
     assert.strictEqual(result.has_conflicts, true);
     assert.strictEqual(result.conflict_status, "HAS_CONFLICTS");
-    assert.strictEqual(result.conflict_files.length, 1);
-    assert.strictEqual(result.conflict_files[0].ourPath, "src/app.ts");
+    assert.deepStrictEqual(result.conflict_files, [
+      conflictFile("src/app.ts"),
+      conflictFile("src/other.ts"),
+    ]);
+  });
+
+  test("errors when conflictFiles pagination repeats a cursor", async () => {
+    repeatedCursorHits = 0;
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_REPEATED_CURSOR },
+        baseEnv()
+      ),
+      /repeated cursor/i
+    );
+    assert.strictEqual(repeatedCursorHits, 2);
+  });
+
+  test("errors when conflictFiles pagination exceeds the page limit", async () => {
+    tooManyPagesHits = 0;
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_TOO_MANY_PAGES },
+        baseEnv()
+      ),
+      /page limit/i
+    );
+    assert.strictEqual(tooManyPagesHits, 50);
+  });
+
+  test("errors when GitLab gives no cursor for the next page of conflict files", async () => {
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_NO_CURSOR },
+        baseEnv()
+      ),
+      /no cursor/
+    );
+  });
+
+  test("errors when a later page of conflict files is missing", async () => {
+    await assert.rejects(
+      callTool(
+        "get_merge_request_conflicts",
+        { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_LOST_PAGE },
+        baseEnv()
+      ),
+      /The list is incomplete/
+    );
+  });
+
+  test("returns conflict files when conflictFiles is a list (GitLab 19.4 to 19.7)", async () => {
+    const result = await callTool(
+      "get_merge_request_conflicts",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_LIST },
+      baseEnv()
+    );
+
+    assert.strictEqual(result.has_conflicts, true);
+    assert.strictEqual(result.conflict_status, "HAS_CONFLICTS");
+    assert.deepStrictEqual(result.conflict_files, [conflictFile("src/app.ts")]);
+  });
+
+  test("keeps null conflict files together with the status that explains them", async () => {
+    const result = await callTool(
+      "get_merge_request_conflicts",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_NO_PUSH_ACCESS },
+      baseEnv()
+    );
+
+    assert.strictEqual(result.has_conflicts, true);
+    assert.strictEqual(result.conflict_status, "NO_PUSH_ACCESS");
+    assert.strictEqual(result.conflict_files, null);
   });
 
   test("falls back to the conflicts boolean when the instance lacks conflictStatus/conflictFiles", async () => {
