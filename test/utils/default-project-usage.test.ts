@@ -4,7 +4,7 @@ import { getManagedMaskingProjectIds } from "../../masking/project-scope.js";
 import {
   DEFAULT_PROJECT_USAGE_BY_TOOL,
   toolUsesDefaultProject,
-} from "../../tools/default-project-usage.js";
+} from "../../masking/default-project-usage.js";
 import { allTools } from "../../tools/registry.js";
 
 type OracleSchema = { required?: string[] } | undefined;
@@ -17,7 +17,7 @@ interface OracleEnv {
 
 /**
  * Oracle: the expression verbatim from main (27d976f7 plus #1122 snippet tools),
- * index.ts selectMaskingPolicy.
+ * masking/tool-policy-selection.ts selectToolMaskingPolicy.
  * Only the module-level reads are parameters (GITLAB_PROJECT_ID,
  * ENABLE_STRICT_PROJECT_SCOPE, getEffectiveAllowedProjectIds). Do not simplify it. It
  * is the reference the new decision is checked against.
