@@ -3782,13 +3782,32 @@ function isUnsupportedConflictFieldsError(message: string): boolean {
   return fields.length > 0 && fields.every(field => EXPERIMENTAL_CONFLICT_FIELDS.has(field));
 }
 
+// `conflictFiles` is a plain list up to GitLab 19.7 and a connection after that. An
+// instance with the list rejects the connection's fields on the file type.
+function isConflictFilesListError(message: string): boolean {
+  return /Field '(?:nodes|pageInfo)' doesn't exist on type 'MergeRequestConflict'/.test(message);
+}
+
+const CONFLICT_FILE_FIELDS = "ourPath theirPath content";
+const CONFLICT_FILES_PAGE_FIELDS = `nodes { ${CONFLICT_FILE_FIELDS} } pageInfo { hasNextPage endCursor }`;
+
+type MergeRequestConflictFile = {
+  ourPath: string | null;
+  theirPath: string | null;
+  content: string | null;
+};
+
+type MergeRequestConflictFilesPage = {
+  nodes: MergeRequestConflictFile[] | null;
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
+};
+
 type MergeRequestConflictsQueryResult = {
   project: {
     mergeRequest: {
       conflicts: boolean;
       conflictStatus?: string | null;
-      conflictFiles?:
-        { ourPath: string | null; theirPath: string | null; content: string | null }[] | null;
+      conflictFiles?: MergeRequestConflictFile[] | MergeRequestConflictFilesPage | null;
     } | null;
   } | null;
 };
@@ -3799,7 +3818,8 @@ type MergeRequestConflictsQueryResult = {
  * There is no REST endpoint for this; GitLab only exposes conflict data over
  * GraphQL. `conflicts` (a boolean) is stable, while `conflictStatus` and
  * `conflictFiles` are experimental (GitLab 19.4+), so instances that lack them
- * are retried with just `conflicts`.
+ * are retried with just `conflicts`. Instances where `conflictFiles` is still a
+ * list are retried with the list form.
  *
  * @param {string} projectId - The ID or URL-encoded path of the project
  * @param {string | number} mergeRequestIid - The internal ID of the merge request
@@ -3812,38 +3832,30 @@ async function getMergeRequestConflicts(
   const fullPath = await resolveProjectFullPath(projectId);
   const variables = { fullPath, iid: String(mergeRequestIid) };
 
+  const query = (selection: string, after?: string) =>
+    executeGraphQL<MergeRequestConflictsQueryResult>(
+      `query getMergeRequestConflicts($fullPath: ID!, $iid: String!${after ? ", $after: String" : ""}) {
+        project(fullPath: $fullPath) {
+          mergeRequest(iid: $iid) {
+            ${selection}
+          }
+        }
+      }`,
+      after ? { ...variables, after } : variables
+    );
+
   let data: MergeRequestConflictsQueryResult;
   try {
-    data = await executeGraphQL<MergeRequestConflictsQueryResult>(
-      `query getMergeRequestConflicts($fullPath: ID!, $iid: String!) {
-        project(fullPath: $fullPath) {
-          mergeRequest(iid: $iid) {
-            conflicts
-            conflictStatus
-            conflictFiles {
-              ourPath
-              theirPath
-              content
-            }
-          }
-        }
-      }`,
-      variables
-    );
+    data = await query(`conflicts conflictStatus conflictFiles { ${CONFLICT_FILES_PAGE_FIELDS} }`);
   } catch (error) {
-    if (!(error instanceof Error) || !isUnsupportedConflictFieldsError(error.message)) {
+    const message = error instanceof Error ? error.message : "";
+    if (isConflictFilesListError(message)) {
+      data = await query(`conflicts conflictStatus conflictFiles { ${CONFLICT_FILE_FIELDS} }`);
+    } else if (isUnsupportedConflictFieldsError(message)) {
+      data = await query("conflicts");
+    } else {
       throw error;
     }
-    data = await executeGraphQL<MergeRequestConflictsQueryResult>(
-      `query getMergeRequestConflicts($fullPath: ID!, $iid: String!) {
-        project(fullPath: $fullPath) {
-          mergeRequest(iid: $iid) {
-            conflicts
-          }
-        }
-      }`,
-      variables
-    );
   }
 
   if (!data.project) {
@@ -3865,7 +3877,21 @@ async function getMergeRequestConflicts(
   if (conflictStatus !== undefined) {
     result.conflict_status = conflictStatus;
   }
-  if (conflictFiles !== undefined) {
+  if (conflictFiles && !Array.isArray(conflictFiles)) {
+    const files = [...(conflictFiles.nodes ?? [])];
+    let pageInfo = conflictFiles.pageInfo;
+    while (pageInfo.hasNextPage && pageInfo.endCursor) {
+      const next = await query(
+        `conflicts conflictFiles(after: $after) { ${CONFLICT_FILES_PAGE_FIELDS} }`,
+        pageInfo.endCursor
+      );
+      const page = next.project?.mergeRequest?.conflictFiles;
+      if (!page || Array.isArray(page)) break;
+      files.push(...(page.nodes ?? []));
+      pageInfo = page.pageInfo;
+    }
+    result.conflict_files = files;
+  } else if (conflictFiles !== undefined) {
     result.conflict_files = conflictFiles;
   }
   return result;

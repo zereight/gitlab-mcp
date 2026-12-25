@@ -3,6 +3,8 @@
  * (GET /projects/:id/merge_requests/:iid/conflicts) that does not exist on
  * GitLab's REST API v4, so every call failed with 404. Conflict data is only
  * available over GraphQL (MergeRequest.conflicts/conflictStatus/conflictFiles).
+ *
+ * conflictFiles is a list on GitLab 19.4 to 19.7 and a connection after that.
  */
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert";
@@ -16,6 +18,14 @@ const TEST_PROJECT_FULL_PATH = "test-group/test-project";
 const TEST_MR_IID = "42";
 const TEST_MR_IID_LEGACY = "43";
 const TEST_MR_IID_MISSING = "44";
+const TEST_MR_IID_LIST = "45";
+const TEST_MR_IID_NO_PUSH_ACCESS = "46";
+
+const conflictFile = (path: string) => ({
+  ourPath: path,
+  theirPath: path,
+  content: "<<<<<<< ours\n=======\n>>>>>>> theirs",
+});
 
 async function callTool(
   toolName: string,
@@ -115,23 +125,42 @@ describe("get_merge_request_conflicts", () => {
         return;
       }
 
-      res.json({
-        data: {
-          project: {
-            mergeRequest: {
-              conflicts: true,
-              conflictStatus: "HAS_CONFLICTS",
-              conflictFiles: [
-                {
-                  ourPath: "src/app.ts",
-                  theirPath: "src/app.ts",
-                  content: "<<<<<<< ours\n=======\n>>>>>>> theirs",
-                },
-              ],
-            },
-          },
-        },
+      // GraphQL validates the selection against the type of conflictFiles.
+      const selectsConnection = /conflictFiles(\(after: \$after\))? \{ nodes \{/.test(query);
+      const isList = variables.iid === TEST_MR_IID_LIST;
+      if (isList === selectsConnection) {
+        const type = isList ? "MergeRequestConflict" : "MergeRequestConflictConnection";
+        const fields = isList ? ["nodes", "pageInfo"] : ["ourPath", "theirPath", "content"];
+        res.json({
+          errors: fields.map(field => ({
+            message: `Field '${field}' doesn't exist on type '${type}'`,
+          })),
+        });
+        return;
+      }
+
+      const mergeRequest = (conflictFiles: unknown, conflictStatus = "HAS_CONFLICTS") => ({
+        data: { project: { mergeRequest: { conflicts: true, conflictStatus, conflictFiles } } },
       });
+      if (isList) {
+        res.json(mergeRequest([conflictFile("src/app.ts")]));
+      } else if (variables.iid === TEST_MR_IID_NO_PUSH_ACCESS) {
+        res.json(mergeRequest(null, "NO_PUSH_ACCESS"));
+      } else if (variables.after === "page-2") {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/other.ts")],
+            pageInfo: { hasNextPage: false, endCursor: "end" },
+          })
+        );
+      } else {
+        res.json(
+          mergeRequest({
+            nodes: [conflictFile("src/app.ts")],
+            pageInfo: { hasNextPage: true, endCursor: "page-2" },
+          })
+        );
+      }
     });
 
     mockGitLab.addMockHandler("get", `/projects/${TEST_PROJECT_ID}`, (_req, res) => {
@@ -172,8 +201,34 @@ describe("get_merge_request_conflicts", () => {
 
     assert.strictEqual(result.has_conflicts, true);
     assert.strictEqual(result.conflict_status, "HAS_CONFLICTS");
-    assert.strictEqual(result.conflict_files.length, 1);
-    assert.strictEqual(result.conflict_files[0].ourPath, "src/app.ts");
+    assert.deepStrictEqual(result.conflict_files, [
+      conflictFile("src/app.ts"),
+      conflictFile("src/other.ts"),
+    ]);
+  });
+
+  test("returns conflict files when conflictFiles is a list (GitLab 19.4 to 19.7)", async () => {
+    const result = await callTool(
+      "get_merge_request_conflicts",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_LIST },
+      baseEnv()
+    );
+
+    assert.strictEqual(result.has_conflicts, true);
+    assert.strictEqual(result.conflict_status, "HAS_CONFLICTS");
+    assert.deepStrictEqual(result.conflict_files, [conflictFile("src/app.ts")]);
+  });
+
+  test("keeps null conflict files together with the status that explains them", async () => {
+    const result = await callTool(
+      "get_merge_request_conflicts",
+      { project_id: TEST_PROJECT_ID, merge_request_iid: TEST_MR_IID_NO_PUSH_ACCESS },
+      baseEnv()
+    );
+
+    assert.strictEqual(result.has_conflicts, true);
+    assert.strictEqual(result.conflict_status, "NO_PUSH_ACCESS");
+    assert.strictEqual(result.conflict_files, null);
   });
 
   test("falls back to the conflicts boolean when the instance lacks conflictStatus/conflictFiles", async () => {
