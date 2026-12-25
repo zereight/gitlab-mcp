@@ -40,6 +40,9 @@ const pathBuildingSources = [
   readSource("../tools/work-items.ts"),
   readSource("../tools/pipelines.ts"),
   readSource("../tools/gitlab-request.ts"),
+  readSource("../tools/merge-requests.ts"),
+  readSource("../tools/merge-request-diffs.ts"),
+  readSource("../tools/discussions.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -132,6 +135,9 @@ const serverSources = [
   ["tools/work-items.ts", "../tools/work-items.ts"],
   ["tools/pipelines.ts", "../tools/pipelines.ts"],
   ["tools/gitlab-request.ts", "../tools/gitlab-request.ts"],
+  ["tools/merge-requests.ts", "../tools/merge-requests.ts"],
+  ["tools/merge-request-diffs.ts", "../tools/merge-request-diffs.ts"],
+  ["tools/discussions.ts", "../tools/discussions.ts"],
   ["tools/download-url.ts", "../tools/download-url.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
