@@ -602,15 +602,25 @@ export class GitLabOAuth {
       stateToRequestId.size >= maxPendingRequests ||
       requestIdToOAuthInstance.size >= maxPendingRequests;
 
-    const cleanupPendingAuth = (reqId: string, state?: string): PendingAuthRequest | undefined => {
+    const cleanupPendingAuth = (
+      reqId: string,
+      expectedState?: string
+    ): PendingAuthRequest | undefined => {
       const pending = pendingAuthRequests.get(reqId);
+      if (expectedState !== undefined) {
+        if (stateToRequestId.get(expectedState) === reqId) {
+          stateToRequestId.delete(expectedState);
+        }
+        if (!pending || pending.state !== expectedState) {
+          return undefined;
+        }
+      }
       if (pending) {
         clearTimeout(pending.timeout);
         pendingAuthRequests.delete(reqId);
-      }
-      const stateToDelete = state ?? pending?.state;
-      if (stateToDelete) {
-        stateToRequestId.delete(stateToDelete);
+        if (stateToRequestId.get(pending.state) === reqId) {
+          stateToRequestId.delete(pending.state);
+        }
       }
       requestIdToOAuthInstance.delete(reqId);
       return pending;

@@ -534,9 +534,10 @@ describe("shared OAuth callback helper", () => {
     let urlCalls = 0;
     clientWithPrivate.getAuthorizationUrl = async (st: string) => {
       urlCalls += 1;
-      if (urlCalls >= 2) {
-        await new Promise(resolve => setTimeout(resolve, 120));
+      if (urlCalls === 1) {
+        return `http://127.0.0.1:${callbackPort}/mock-primary?state=${encodeURIComponent(st)}`;
       }
+      await new Promise(resolve => setTimeout(resolve, 120));
       return origGetAuthUrl(st);
     };
 
@@ -555,6 +556,7 @@ describe("shared OAuth callback helper", () => {
       }
       assert(fs.existsSync(keyPath()), "expected shared OAuth helper key file to exist");
       const key = fs.readFileSync(keyPath(), "utf8").trim();
+      await waitForOpenedCountAsync(opened + 1);
       const openedBeforeSecond = openedUrls.length;
       const { response } = requestHelper({
         path: "/auth-request?requestId=slow-url-race",

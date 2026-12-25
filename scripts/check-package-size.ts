@@ -86,6 +86,7 @@ function main(): void {
     DEFAULT_MAX_UNPACKED_SIZE_BYTES
   );
 
+  // Uses --ignore-scripts so CI does not double-build; run `npm run build` first locally.
   const raw = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
