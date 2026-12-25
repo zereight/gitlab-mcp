@@ -1,5 +1,6 @@
 import { GITLAB_PERMISSION_MODE, type GitLabPermissionMode } from "../config.js";
 import { allTools } from "../tools/registry.js";
+import { isToolAllowedByPermissionMode } from "../tools/permission.js";
 import { deleteTools, destructiveTools, readOnlyTools } from "../tools/tool-policy.js";
 import { getPositionalCliCommand } from "../cli-command.js";
 import {
@@ -252,11 +253,14 @@ function buildRun(input: {
 }
 
 function permissionRefusal(toolName: string, permissionMode: GitLabPermissionMode): string | undefined {
-  if (permissionMode === "readonly" && !readOnlyTools.has(toolName)) {
-    return `${toolName} is not allowed in read-only mode`;
+  const allowed = isToolAllowedByPermissionMode(
+    { mode: permissionMode, readOnlyTools, deleteTools },
+    toolName
+  );
+  if (allowed) {
+    return undefined;
   }
-  if (permissionMode === "modify" && deleteTools.has(toolName)) {
-    return `${toolName} is not allowed in modify mode (delete operations are disabled)`;
-  }
-  return undefined;
+  return permissionMode === "readonly"
+    ? `${toolName} is not allowed in read-only mode`
+    : `${toolName} is not allowed in modify mode (delete operations are disabled)`;
 }
