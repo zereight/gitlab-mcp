@@ -6,8 +6,9 @@
  *
  * Module groups (first matching rule wins):
  *   auth    = oauth*.ts, auth-*.ts, stateless/
- *   config  = config.ts, deprecated-env.ts, cli-boolean-flags.ts, removed-config.ts,
- *             config-tool-profile.ts, config-personal-access-token.ts
+ *   config  = config-api-url.ts, config-startup.ts, config-sse-deprecation.ts,
+ *             config.ts, deprecated-env.ts, cli-boolean-flags.ts, removed-config.ts,
+ *             config-tool-profile.ts, config-personal-access-token.ts, config-redirect-uris.ts
  *   tools   = tools/
  *   schemas = schemas.ts, customSchemas.ts
  *   utils   = utils/
@@ -57,12 +58,16 @@ export interface GroupCycle {
 }
 
 const CONFIG_ROOT_FILES: ReadonlySet<string> = new Set([
+  "config-api-url.ts",
+  "config-startup.ts",
+  "config-sse-deprecation.ts",
   "config.ts",
   "deprecated-env.ts",
   "cli-boolean-flags.ts",
   "removed-config.ts",
   "config-tool-profile.ts",
   "config-personal-access-token.ts",
+  "config-redirect-uris.ts",
 ]);
 const SCHEMA_ROOT_FILES: ReadonlySet<string> = new Set(["schemas.ts", "customSchemas.ts"]);
 const DIRECTORY_GROUPS: ReadonlySet<string> = new Set([

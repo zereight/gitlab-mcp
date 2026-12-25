@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import {
-  cliArgs,
   getConfig,
   ENABLE_DYNAMIC_API_URL,
   ENABLE_DYNAMIC_PROJECT_SCOPE,
@@ -34,8 +33,6 @@ import {
   OAUTH_STATELESS_MODE,
   PORT,
   REMOTE_AUTHORIZATION,
-  SSE,
-  STREAMABLE_HTTP,
   USE_OAUTH,
   GITLAB_TOOL_POLICY_APPROVE_RAW,
   GITLAB_TOOL_POLICY_HIDDEN_RAW,
@@ -163,7 +160,6 @@ import type {
   ListToolsResult,
   ReadResourceResult,
 } from "@modelcontextprotocol/server";
-import type { NextFunction, Request, Response } from "express";
 import fs from "node:fs";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { fetch as undiciFetch, File, FormData, type Response as UndiciResponse } from "undici";
@@ -220,17 +216,11 @@ import {
   setOAuthClient,
 } from "./auth/session-store.js";
 import {
-  apiUrlUserinfoWarning,
-  configuredApiUrlErrors,
   encodeGitLabPath,
   encodeGitLabPathSegment,
   isCleartextRemoteUrl,
   normalizeGitLabApiUrl,
-  parseConfiguredGitLabApiUrls,
   toAllowedGitLabApiUrl,
-  toAllowedMcpHost,
-  toAllowedMcpOrigin,
-  type ApiUrlSource,
   uploadFilenameForms,
 } from "./utils/url.js";
 import {
@@ -507,10 +497,10 @@ import {
   readKnownGitLabUserId,
   readKnownGitLabUsername,
 } from "./utils/audit-log.js";
-import { createLogger, flushBufferedLogs, flushStartupLogs } from "./utils/logger.js";
+import { createLogger, flushBufferedLogs } from "./utils/logger.js";
 import { startStdioServer } from "./server/stdio-transport.js";
 import { startSSEServer } from "./server/sse-transport.js";
-import { sseDeprecationWarning } from "./server/sse-deprecation.js";
+import { checkStartupAuthSettings, emitStartupConfigWarnings } from "./config-startup.js";
 import { startStreamableHTTPServer } from "./server/streamable-http-transport.js";
 import type { TransportDeps } from "./server/transport-shared.js";
 
@@ -1062,143 +1052,12 @@ function redactErrorResultUrls<T>(result: T): T {
   } as T;
 }
 
-function formatHostWithPort(host: string, port: number): string | null {
-  const normalized = host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (!normalized || normalized === "0.0.0.0" || normalized === "::") return null;
-  if (normalized.includes(":")) return `[${normalized}]:${port}`;
-  return `${normalized}:${port}`;
-}
-
-// Loopback hosts are allowed on any port: DNS rebinding requires the browser
-// to send the attacker's hostname, and Docker port mapping (-p 3333:3002)
-// makes the external port unknowable to the server.
-function isLoopbackMcpHost(host: string): boolean {
-  try {
-    const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
-    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
-  } catch {
-    return false;
-  }
-}
-
-function isLoopbackMcpOrigin(origin: string): boolean {
-  try {
-    return isLoopbackMcpHost(new URL(origin).host);
-  } catch {
-    return false;
-  }
-}
-
-function getMcpDnsRebindingProtection() {
-  const allowedHosts = new Set<string>();
-  const allowedOrigins = new Set<string>();
-  const addHost = (value: string | null | undefined) => {
-    const host = value ? toAllowedMcpHost(value) : null;
-    if (host) allowedHosts.add(host);
-  };
-  const addOrigin = (value: string | null | undefined) => {
-    const origin = value ? toAllowedMcpOrigin(value) : null;
-    if (origin) allowedOrigins.add(origin);
-  };
-
-  const bindHostWithPort = formatHostWithPort(HOST, PORT);
-  addHost(bindHostWithPort);
-  if (bindHostWithPort) addOrigin(`http://${bindHostWithPort}`);
-
-  if (MCP_SERVER_URL) {
-    addHost(MCP_SERVER_URL);
-    addOrigin(MCP_SERVER_URL);
-  }
-
-  for (const host of (getConfig("mcp-allowed-hosts", "MCP_ALLOWED_HOSTS") || "").split(",")) {
-    addHost(host);
-  }
-  for (const origin of (getConfig("mcp-allowed-origins", "MCP_ALLOWED_ORIGINS") || "").split(",")) {
-    addOrigin(origin);
-  }
-
-  return {
-    allowedHosts: [...allowedHosts],
-    allowedOrigins: [...allowedOrigins],
-  };
-}
-
-const MCP_DNS_REBINDING_PROTECTION = getMcpDnsRebindingProtection();
-
-function requireMcpHostAndOrigin(req: Request, res: Response, next: NextFunction) {
-  const host = toAllowedMcpHost(req.headers.host || "");
-  if (
-    !host ||
-    (!isLoopbackMcpHost(host) && !MCP_DNS_REBINDING_PROTECTION.allowedHosts.includes(host))
-  ) {
-    res.status(403).json({
-      error: "Host header is not allowed",
-      hint: "Set MCP_SERVER_URL or MCP_ALLOWED_HOSTS for non-loopback /mcp hosts.",
-    });
-    return;
-  }
-
-  const originHeader = req.headers.origin;
-  if (originHeader) {
-    const origin = toAllowedMcpOrigin(Array.isArray(originHeader) ? originHeader[0] : originHeader);
-    if (
-      !origin ||
-      (!isLoopbackMcpOrigin(origin) &&
-        !MCP_DNS_REBINDING_PROTECTION.allowedOrigins.includes(origin))
-    ) {
-      res.status(403).json({
-        error: "Origin header is not allowed",
-        hint: "Set MCP_SERVER_URL or MCP_ALLOWED_ORIGINS for non-loopback browser origins.",
-      });
-      return;
-    }
-  }
-
-  next();
-}
-
 /**
  * Loaded once at startup. Null when OAUTH_STATELESS_MODE is disabled.
  * When set, the OAuth provider and (later phases) the Mcp-Session-Id path
  * switch to signed/sealed opaque values instead of per-pod in-memory caches.
  */
 let STATELESS_MATERIAL: StatelessKeyMaterial | null = null;
-
-// Userinfo is dropped here, before the client pool or any request URL is built.
-// Defined before the first emitStartupConfigWarnings() call, which reports it.
-const CONFIGURED_GITLAB_API_URLS = parseConfiguredGitLabApiUrls(
-  getConfig("api-url", "GITLAB_API_URL") || "https://gitlab.com"
-);
-const API_URL_SOURCE: ApiUrlSource = cliArgs["api-url"] ? "--api-url" : "GITLAB_API_URL";
-
-// Checked before the first request: a fetch error would print an entry that
-// does not parse, and that entry can be the start of a password. A value with
-// a comma that may be inside a password is refused as a whole (#876). The
-// server, the human CLI (`run`, `doctor`), and `auth` all apply this check.
-function configuredGitLabApiUrlErrors(): string[] {
-  const configured = getConfig("api-url", "GITLAB_API_URL");
-  return configured === undefined ? [] : configuredApiUrlErrors(API_URL_SOURCE, configured);
-}
-
-let hasEmittedStartupConfigWarnings = false;
-
-function emitStartupConfigWarnings(): void {
-  if (hasEmittedStartupConfigWarnings) {
-    return;
-  }
-  hasEmittedStartupConfigWarnings = true;
-  const warnings = [
-    ...(CONFIGURED_GITLAB_API_URLS.hadUserinfo ? [apiUrlUserinfoWarning(API_URL_SOURCE)] : []),
-    ...(SSE ? [sseDeprecationWarning()] : []),
-  ];
-  for (const warning of warnings) {
-    logger.warn(warning);
-  }
-  flushStartupLogs(logger);
-}
 
 try {
   // Drive enablement from the already-resolved config flag so the CLI flag
@@ -1213,7 +1072,7 @@ try {
     console.error("[gitlab-mcp] stateless OAuth mode enabled");
   }
 } catch (err) {
-  emitStartupConfigWarnings();
+  emitStartupConfigWarnings(logger);
   // eslint-disable-next-line no-console -- startup failure must be visible
   console.error(`[gitlab-mcp] failed to load stateless secret: ${(err as Error).message}`);
   process.exit(1);
@@ -1308,8 +1167,6 @@ const clientPool = new GitLabClientPool({
   poolMaxSize: GITLAB_POOL_MAX_SIZE,
 });
 
-// GITLAB_API_URL is defined further down; the getters
-// read them at call time, after module evaluation.
 configureGitLabRequestContext({
   logger,
   getDefaultApiUrl: () => GITLAB_API_URL,
@@ -1421,6 +1278,13 @@ export {
   wrapWithAuthRetry,
   type AuthRetryConfig,
 } from "./auth-retry.js";
+import {
+  API_URL_SOURCE,
+  configuredGitLabApiUrlErrors,
+  CONFIGURED_GITLAB_API_URLS,
+  GITLAB_API_URL,
+  GITLAB_API_URLS,
+} from "./config-api-url.js";
 import { validateConfiguration } from "./config-validate.js";
 
 // Session and token state lives in auth/session-store.ts. The cookie jar still loads
@@ -1515,8 +1379,6 @@ function resolveTrustedGitLabApiUrl(value: string): string {
   return allowedApiUrl;
 }
 
-const GITLAB_API_URLS = CONFIGURED_GITLAB_API_URLS.urls;
-const GITLAB_API_URL = GITLAB_API_URLS[0];
 const GITLAB_ALLOWED_API_URLS_BY_HOST = new Map<string, string>();
 for (const { host, apiUrl } of [
   ...GITLAB_API_URLS.map(toAllowedGitLabApiUrl).filter(
@@ -1547,62 +1409,12 @@ const GITLAB_REPO_FILE_ENCODING =
     ? "base64"
     : "text";
 
-// Validate authentication configuration
-if (REMOTE_AUTHORIZATION) {
-  // Remote authorization mode: token comes from HTTP headers
-  if (SSE) {
-    emitStartupConfigWarnings();
-    logger.error("REMOTE_AUTHORIZATION=true is not compatible with SSE transport mode");
-    logger.error("Please use STREAMABLE_HTTP=true instead");
-    exitAfterFlush(1);
-  }
-  if (!STREAMABLE_HTTP) {
-    emitStartupConfigWarnings();
-    logger.error("REMOTE_AUTHORIZATION=true requires STREAMABLE_HTTP=true");
-    logger.error("Set STREAMABLE_HTTP=true to enable remote authorization");
-    exitAfterFlush(1);
-  }
-  logger.info("Remote authorization enabled: tokens will be read from HTTP headers");
-}
-
-if (GITLAB_MCP_OAUTH) {
-  if (SSE) {
-    emitStartupConfigWarnings();
-    logger.error("GITLAB_MCP_OAUTH=true is not compatible with SSE transport mode");
-    logger.error("Please use STREAMABLE_HTTP=true instead");
-    exitAfterFlush(1);
-  }
-  if (!STREAMABLE_HTTP) {
-    emitStartupConfigWarnings();
-    logger.error("GITLAB_MCP_OAUTH=true requires STREAMABLE_HTTP=true");
-    logger.error("Set STREAMABLE_HTTP=true to enable MCP OAuth");
-    exitAfterFlush(1);
-  }
-  logger.info(
-    "MCP OAuth enabled: GitLab OAuth proxy active (Private-Token/JOB-TOKEN headers bypass OAuth)"
-  );
-}
-
-if (
-  !isCliInvocation(process.argv) &&
-  !REMOTE_AUTHORIZATION &&
-  !GITLAB_MCP_OAUTH &&
-  !USE_OAUTH &&
-  !GITLAB_PERSONAL_ACCESS_TOKEN &&
-  !GITLAB_JOB_TOKEN &&
-  !GITLAB_AUTH_COOKIE_PATH
-) {
-  // Standard mode: token must be in environment (unless using OAuth).
-  // This exit runs before runServer(), so warnings have to be printed here too.
-  emitStartupConfigWarnings();
-  logger.error("GITLAB_PERSONAL_ACCESS_TOKEN environment variable is not set");
-  logger.info(
-    "Either set GITLAB_PERSONAL_ACCESS_TOKEN (or --token, or GITLAB_PERSONAL_ACCESS_TOKEN_FILE), " +
-      "GITLAB_JOB_TOKEN, or GITLAB_AUTH_COOKIE_PATH, or enable OAuth with GITLAB_USE_OAUTH=true. " +
-      `Setup guide: ${SERVER_WEBSITE_URL}getting-started/`
-  );
-  exitAfterFlush(1);
-}
+checkStartupAuthSettings({
+  logger,
+  exitAfterFlush,
+  isCli: isCliInvocation(process.argv),
+  websiteUrl: SERVER_WEBSITE_URL,
+});
 
 class GitLabApiError extends Error {
   /** HTTP status of the GitLab response this error describes, when there was one. */
@@ -5461,7 +5273,6 @@ async function initializeServerByTransportMode(mode: TransportMode): Promise<voi
     GITLAB_API_URL,
     STREAMABLE_HTTP_AUTH_TOKEN,
     STATELESS_MATERIAL,
-    requireMcpHostAndOrigin,
     hasStatelessSessionId,
     getFetch: () => fetch,
     registerDownloadProxyRoutes: app => registerDownloadProxy(app, buildDownloadProxyDeps()),
@@ -5520,7 +5331,7 @@ async function runServer() {
   try {
     // Print before validateConfiguration(), which process.exit()s on failure.
     // logger.warn goes to stderr; stdio transport owns stdout for JSON-RPC.
-    emitStartupConfigWarnings();
+    emitStartupConfigWarnings(logger);
 
     // Validate configuration before starting server
     validateConfiguration({ logger, exitAfterFlush, configuredGitLabApiUrlErrors });
@@ -5573,12 +5384,12 @@ async function runServer() {
 async function main(): Promise<void> {
   const cli = resolveCli(process.argv);
   if (cli.kind === "help") {
-    emitStartupConfigWarnings();
+    emitStartupConfigWarnings(logger);
     process.stdout.write(cli.text);
     process.exit(0);
   }
   if (cli.kind === "usage" || cli.kind === "refused") {
-    emitStartupConfigWarnings();
+    emitStartupConfigWarnings(logger);
     process.stderr.write(`${cli.message}\n`);
     process.exit(2);
   }
@@ -5632,7 +5443,7 @@ async function main(): Promise<void> {
     }
   }
   if (cli.kind === "run") {
-    emitStartupConfigWarnings();
+    emitStartupConfigWarnings(logger);
     if (!hasCliCredentials()) {
       process.stderr.write(
         "Missing GitLab credentials. Set --token or GITLAB_PERSONAL_ACCESS_TOKEN, or run `auth` with GITLAB_USE_OAUTH=true.\n"
