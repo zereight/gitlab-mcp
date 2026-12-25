@@ -20,7 +20,7 @@ import { loadRemoteHttpStack } from "./remote-http-stack.js";
 import { redactSessionIdForLog } from "../auth/session-id.js";
 import { TransportMode } from "./transport-mode.js";
 import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
-import { SERVER_VERSION } from "./version.js";
+import { SERVER_VERSION } from "../utils/server-version.js";
 
 /**
  * Start server with traditional SSE transport

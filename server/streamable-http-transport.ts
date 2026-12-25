@@ -66,7 +66,7 @@ import {
 } from "./request-helpers.js";
 import { requireMcpHostAndOrigin } from "./mcp-host-guard.js";
 import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
-import { SERVER_VERSION } from "./version.js";
+import { SERVER_VERSION } from "../utils/server-version.js";
 
 /**
  * Start server with Streamable HTTP transport

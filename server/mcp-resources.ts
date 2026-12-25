@@ -4,9 +4,9 @@ import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
   MCP_APP_RESOURCE_MIME_TYPE,
   PIPELINE_VIEWER_RESOURCE,
-  PIPELINE_VIEWER_RESOURCE_URI,
   renderPipelineViewerHtml,
 } from "./mcp-apps/pipeline-viewer.js";
+import { PIPELINE_VIEWER_RESOURCE_URI } from "../tools/mcp-app-links.js";
 
 const TEXT_MARKDOWN = "text/markdown";
 

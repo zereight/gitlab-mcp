@@ -5,7 +5,7 @@ import {
   formatUnknownHelpTopic,
   getWorkflowGuide,
   readHelpTopic,
-} from "../../server/mcp-help.js";
+} from "../../tools/mcp-help.js";
 
 describe("When the help workflow guide is requested", () => {
   describe("with no topic", () => {

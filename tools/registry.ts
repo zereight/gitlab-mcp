@@ -295,7 +295,7 @@ import {
   ConfirmVulnerabilitySchema,
 } from "../schemas.js";
 import { GitLabApiRequestSchema } from "./gitlab-api-request.js";
-import { HelpInputSchema } from "../server/mcp-help.js";
+import { HelpInputSchema } from "./mcp-help.js";
 
 // Define all available tools. Input schemas are built on first read (see withLazyInputSchemas).
 export const allTools = withLazyInputSchemas([

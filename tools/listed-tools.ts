@@ -1,7 +1,4 @@
-import {
-  getMcpAppResourceUriForTool,
-  MCP_APP_RESOURCE_URI_META_KEY,
-} from "../server/mcp-apps/pipeline-viewer.js";
+import { getMcpAppResourceUriForTool, MCP_APP_RESOURCE_URI_META_KEY } from "./mcp-app-links.js";
 import {
   LIST_SUMMARY_ARGUMENT,
   LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION,

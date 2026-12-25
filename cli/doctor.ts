@@ -1,4 +1,4 @@
-import { SERVER_VERSION } from "../server/version.js";
+import { SERVER_VERSION } from "../utils/server-version.js";
 
 export interface DoctorCredentials {
   readonly hasPersonalAccessToken: boolean;

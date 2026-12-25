@@ -19,7 +19,7 @@ fi
 stage_dir=$(mktemp -d)
 trap 'rm -rf "$stage_dir"' EXIT
 
-# Same layout as the npm package: build/server/version.js reads ../../package.json.
+# Same layout as the npm package: build/utils/server-version.js reads ../../package.json.
 cp -R build package.json package-lock.json LICENSE "$stage_dir/"
 
 # Stamp the package version so the bundle always matches the release it ships with.
