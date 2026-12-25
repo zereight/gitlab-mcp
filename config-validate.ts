@@ -22,7 +22,7 @@ import {
 export interface ConfigValidationDeps {
   logger: Pick<ReturnType<typeof createLogger>, "info" | "warn" | "error">;
   exitAfterFlush: (code: number) => never;
-  /** index.ts-owned: GITLAB_API_URL errors, using the API URL source it resolved. */
+  /** GITLAB_API_URL errors (config-api-url.ts), using the API URL source resolved there. */
   configuredGitLabApiUrlErrors: () => string[];
 }
 
