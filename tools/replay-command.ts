@@ -1,6 +1,11 @@
-import { readObjectSchema, snakeToKebab } from "./args.js";
+import {
+  ARGS_JSON_FLAG,
+  CLI_BINARY,
+  readObjectSchema,
+  snakeToKebab,
+  TOOL_COMMAND,
+} from "./tool-command-line.js";
 
-const BINARY = "zereight-mcp-gitlab";
 // The `cli` line must give the same argv in POSIX sh, cmd.exe (including the .cmd
 // shim npm installs on Windows) and PowerShell, and they do not agree on quoting:
 // cmd and PowerShell do not read single quotes as POSIX does, cmd expands `%` and
@@ -66,7 +71,7 @@ function buildReplayWords(
     return undefined;
   }
   const declared = new Set(Object.keys(readObjectSchema(inputSchema).properties ?? {}));
-  const words = [BINARY, "tool", toolName].map(plainWord);
+  const words = [CLI_BINARY, TOOL_COMMAND, toolName].map(plainWord);
   const nested: Record<string, unknown> = {};
   if (args !== undefined) {
     for (const key of Object.keys(args)) {
@@ -93,7 +98,7 @@ function buildReplayWords(
     }
   }
   if (Object.keys(nested).length > 0) {
-    words.push(plainWord("--args-json"), plainWord(JSON.stringify(nested)));
+    words.push(plainWord(`--${ARGS_JSON_FLAG}`), plainWord(JSON.stringify(nested)));
   }
   return words;
 }
