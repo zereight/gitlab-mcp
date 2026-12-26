@@ -360,3 +360,38 @@ export function getOauthRegisterRateLimitPerHour(): number {
     ? parsedRegisterLimit
     : 20;
 }
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const MAX_RETRY_ATTEMPTS = 20;
+
+function parseBoundedIntEnv(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
+}
+
+/** Timeout for remote-auth upstream /user validation (default 15s, range 100ms..2147483647ms). */
+export function getRemoteAuthTimeoutMs(): number {
+  return parseBoundedIntEnv(process.env.GITLAB_REMOTE_AUTH_TIMEOUT_MS, 15_000, 100, MAX_TIMEOUT_MS);
+}
+
+/** Maximum retry attempts for transient upstream errors on idempotent requests (default 3, max 20). */
+export function getRetryMaxAttempts(): number {
+  return parseBoundedIntEnv(process.env.GITLAB_RETRY_MAX_ATTEMPTS, 3, 0, MAX_RETRY_ATTEMPTS);
+}
+
+/** Base backoff delay in ms for transient upstream retries (default 1000ms). */
+export function getRetryBaseDelayMs(): number {
+  return parseBoundedIntEnv(process.env.GITLAB_RETRY_BASE_DELAY_MS, 1_000, 0, MAX_TIMEOUT_MS);
+}
+
+/** Maximum single backoff / Retry-After delay in ms (default 15000ms). */
+export function getRetryMaxDelayMs(): number {
+  return parseBoundedIntEnv(process.env.GITLAB_RETRY_MAX_DELAY_MS, 15_000, 0, MAX_TIMEOUT_MS);
+}

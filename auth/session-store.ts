@@ -14,9 +14,16 @@ import fetchCookie from "fetch-cookie";
 import type { Logger } from "pino";
 import { CookieJar } from "tough-cookie";
 import { fetch as undiciFetch } from "undici";
-import { GITLAB_AUTH_COOKIE_PATH, USE_OAUTH } from "../config.js";
+import {
+  getRetryBaseDelayMs,
+  getRetryMaxAttempts,
+  getRetryMaxDelayMs,
+  GITLAB_AUTH_COOKIE_PATH,
+  USE_OAUTH,
+} from "../config.js";
 import { loadNetscapeCookies } from "../utils/netscape-cookie-jar.js";
 import { wrapWithAuthRetry, type FetchFn } from "../auth-retry.js";
+import { wrapWithTransientRetry } from "../utils/transient-retry.js";
 import { wrapWithValidatedRedirects } from "../utils/safe-redirect-fetch.js";
 import { ensureOAuthToken, type GitLabOAuth } from "../oauth.js";
 import {
@@ -119,11 +126,20 @@ function defaultAuthRetryConfig() {
  * goes through plain undici, without the cookie jar.
  */
 function buildSharedFetch(base: FetchFn): FetchFn {
-  return wrapWithValidatedRedirects(wrapWithAuthRetry(base, defaultAuthRetryConfig()), {
-    unauthenticatedFetch: undiciFetch,
-    // Read on each hop, so a predicate handed over later is still the one used.
-    isTrustedRedirectHost: host => isTrustedRedirectHost(host),
+  const withTransientRetry = wrapWithTransientRetry(base, {
+    getMaxAttempts: getRetryMaxAttempts,
+    getBaseDelayMs: getRetryBaseDelayMs,
+    getMaxDelayMs: getRetryMaxDelayMs,
+    logger,
   });
+  return wrapWithValidatedRedirects(
+    wrapWithAuthRetry(withTransientRetry, defaultAuthRetryConfig()),
+    {
+      unauthenticatedFetch: undiciFetch,
+      // Read on each hop, so a predicate handed over later is still the one used.
+      isTrustedRedirectHost: host => isTrustedRedirectHost(host),
+    }
+  );
 }
 
 /**
