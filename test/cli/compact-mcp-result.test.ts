@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compactMcpToolResult } from "../../cli/compact-mcp-result.js";
+import { compactMcpToolResult } from "../../tools/compact-mcp-result.js";
 import { allTools } from "../../tools/registry.js";
 import { runInEveryShell, withStubWorkspace } from "./shell-replay-harness.js";
 

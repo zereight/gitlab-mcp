@@ -9,7 +9,7 @@ import {
   TOOLSET_DEFINITIONS,
   listDiscoverableCategories,
   type ToolsetId,
-} from "../../tools/registry.js";
+} from "../../tools/tool-policy.js";
 
 function openTool(): DiscoverActivationSkip {
   return {

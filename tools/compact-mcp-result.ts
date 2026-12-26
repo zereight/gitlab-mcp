@@ -85,9 +85,7 @@ function buildPreview(text: string): {
 }
 
 function unwrapToolText(result: ToolResult): string {
-  const textBlock = result.content.find(
-    item => isRecord(item) && typeof item.text === "string"
-  );
+  const textBlock = result.content.find(item => isRecord(item) && typeof item.text === "string");
   if (!isRecord(textBlock) || typeof textBlock.text !== "string") {
     return stringifyUnknown(result);
   }
