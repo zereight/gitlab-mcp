@@ -2,7 +2,7 @@
  * Orbit toolset: the GitLab Orbit graph tool handlers and the REST helpers only they call.
  *
  * index.ts owns the request plumbing these handlers use (the auth-retry fetch, GitLab
- * error handling, the strict project scope guard) and hands it over once with
+ * error handling, the project-scoped deployment guard) and hands it over once with
  * configureOrbitTools(). The fetch is read at call time, since index.ts replaces it when
  * the cookie jar reloads.
  */
@@ -20,7 +20,7 @@ export interface OrbitToolDeps {
   /** The auth-retry fetch from index.ts, re-read on every call because it is reassigned. */
   getFetch: () => FetchFn;
   handleGitLabError: (response: UndiciResponse) => Promise<void>;
-  rejectIfStrictProjectScope: (toolName: string) => void;
+  rejectIfProjectScopedDeployment: (toolName: string) => void;
 }
 
 let deps: OrbitToolDeps | undefined;
@@ -42,8 +42,8 @@ function handleGitLabError(response: UndiciResponse): Promise<void> {
   return requireDeps().handleGitLabError(response);
 }
 
-function rejectIfStrictProjectScope(toolName: string): void {
-  requireDeps().rejectIfStrictProjectScope(toolName);
+function rejectIfProjectScopedDeployment(toolName: string): void {
+  requireDeps().rejectIfProjectScopedDeployment(toolName);
 }
 
 /**
@@ -111,7 +111,7 @@ export interface OrbitToolResult {
 export async function handleOrbitToolCall(params: OrbitToolCallParams): Promise<OrbitToolResult> {
   switch (params.name) {
     case "orbit_query": {
-      rejectIfStrictProjectScope("orbit_query");
+      rejectIfProjectScopedDeployment("orbit_query");
       const args = OrbitQuerySchema.parse(params.arguments);
       const result = await orbitQuery(args.query, args.format);
       const text = typeof result === "string" ? result : JSON.stringify(result);
@@ -119,21 +119,21 @@ export async function handleOrbitToolCall(params: OrbitToolCallParams): Promise<
     }
 
     case "orbit_get_schema": {
-      rejectIfStrictProjectScope("orbit_get_schema");
+      rejectIfProjectScopedDeployment("orbit_get_schema");
       OrbitSchemaSchema.parse(params.arguments);
       const result = await orbitGetSchema();
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     }
 
     case "orbit_get_status": {
-      rejectIfStrictProjectScope("orbit_get_status");
+      rejectIfProjectScopedDeployment("orbit_get_status");
       OrbitStatusSchema.parse(params.arguments);
       const result = await orbitGetStatus();
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     }
 
     case "orbit_list_tools": {
-      rejectIfStrictProjectScope("orbit_list_tools");
+      rejectIfProjectScopedDeployment("orbit_list_tools");
       OrbitToolsSchema.parse(params.arguments);
       const result = await orbitListTools();
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
