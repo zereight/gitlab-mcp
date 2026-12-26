@@ -1393,7 +1393,7 @@ configurePipelineScheduleTools({
 configureOrbitTools({
   getFetch: () => fetch,
   handleGitLabError,
-  rejectIfStrictProjectScope,
+  rejectIfProjectScopedDeployment,
 });
 configureTimeTrackingTools({
   getFetch: () => fetch,

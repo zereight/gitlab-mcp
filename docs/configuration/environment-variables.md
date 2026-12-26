@@ -1062,10 +1062,12 @@ Behavior:
   by `id`. `list_ci_catalog_resources` still lists every catalog resource unless
   `ENABLE_STRICT_PROJECT_SCOPE` is set
 - These tools are refused, not scoped, because they cannot be limited to those
-  projects: `execute_graphql`, `create_repository`, `create_group`,
-  `fork_repository`, and the group variable and dependency proxy tools.
-  `execute_graphql` hard-fails while this allowlist is non-empty; it does not
-  send the query against only the allowed projects.
+  projects: `execute_graphql`, the Orbit tools (`orbit_query`,
+  `orbit_get_schema`, `orbit_get_status`, `orbit_list_tools`),
+  `create_repository`, `create_group`, `fork_repository`, and the group
+  variable and dependency proxy tools. `execute_graphql` and `orbit_query`
+  hard-fail while this allowlist is non-empty; they do not send queries against
+  only the allowed projects.
 - `validate_ci_lint` and `validate_project_ci_lint` lint only an allowed
   project. GitLab expands `include:` entries with the token's permissions, so
   when an include reads from a project outside the allowlist the result keeps
