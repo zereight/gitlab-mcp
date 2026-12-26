@@ -7,7 +7,8 @@ import {
   isToolAllowedByPermissionMode,
   type PermissionModeConfig,
 } from "../../tools/permission.js";
-import { allTools, deleteTools, destructiveTools, readOnlyTools } from "../../tools/registry.js";
+import { allTools } from "../../tools/registry.js";
+import { deleteTools, destructiveTools, readOnlyTools } from "../../tools/tool-policy.js";
 
 const MODES: readonly GitLabPermissionMode[] = ["readonly", "modify", "full"];
 

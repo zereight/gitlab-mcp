@@ -315,9 +315,8 @@ import {
 } from "./utils/list-summary.js";
 import { zodSchemaFor } from "./utils/schema.js";
 import { GitLabClientPool } from "./gitlab-client-pool.js";
+import { advertisesReadOnly, allTools, allToolNames } from "./tools/registry.js";
 import {
-  advertisesReadOnly,
-  allTools,
   readOnlyTools,
   destructiveTools,
   deleteTools,
@@ -331,7 +330,7 @@ import {
   listDiscoverableCategories,
   TOOLSET_DEFINITIONS,
   DISCOVERABLE_TOOLSET_IDS,
-} from "./tools/registry.js";
+} from "./tools/tool-policy.js";
 import {
   executeGitLabApiRequestAsync,
   GitLabApiRequestHttpError,
@@ -1450,7 +1449,7 @@ const downloadRedirectOptions = () => ({
 
 // Compute at startup
 const enabledToolsets = parseEnabledToolsets(GITLAB_TOOLSETS_RAW);
-const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW);
+const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW, allToolNames);
 const applySlimProfile = shouldApplySlimToolProfile(GITLAB_TOOL_PROFILE, GITLAB_TOOLSETS_RAW);
 if (GITLAB_TOOL_PROFILE === "slim" && !applySlimProfile) {
   logger.warn("GITLAB_TOOL_PROFILE=slim is ignored because GITLAB_TOOLSETS is set");

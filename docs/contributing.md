@@ -84,7 +84,8 @@ complete list of flags the server understands.
 ├── index.ts                    # Main MCP server entry point — tool dispatch
 ├── config.ts                   # Env var + CLI argument parsing
 ├── schemas.ts                  # Zod schemas for every tool's input
-├── tools/registry.ts           # allTools[] + TOOLSET_DEFINITIONS (grouping)
+├── tools/registry.ts           # allTools[]
+├── tools/tool-policy.ts        # TOOLSET_DEFINITIONS (grouping), permission sets
 ├── auth-retry.ts               # OAuth token refresh on 401
 ├── oauth.ts                    # Local-browser OAuth2 flow
 ├── oauth-proxy.ts              # MCP OAuth proxy for remote clients
@@ -101,7 +102,7 @@ complete list of flags the server understands.
 When adding a new tool:
 
 1. Define the input schema in `schemas.ts` — use `z.object({…}).describe(...)` on each field; the generated docs depend on those descriptions.
-2. Register it in `tools/registry.ts` — add to `allTools` with a `name`, `description`, and `inputSchema`, then add the name to the appropriate `TOOLSET_DEFINITIONS` entry.
+2. Register it in `tools/registry.ts` — add to `allTools` with a `name`, `description`, and `inputSchema`, then add the name to the appropriate `TOOLSET_DEFINITIONS` entry in `tools/tool-policy.ts`.
 3. Implement the dispatch case in `index.ts` under the relevant `switch` block.
 4. Add a test under `test/` that actually calls the tool (`callTool("name")` or equivalent).
 5. Fork PRs can skip regenerating the [Tools Reference](tools/index.md) and [tool invocation coverage](reference/tool-coverage.md) (`make tools-docs`); a bot syncs them after merge (see below).

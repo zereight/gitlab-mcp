@@ -5,12 +5,12 @@ import {
   selectExposedTools,
   type ExposedToolSelection,
 } from "../../tools/exposed-tools.js";
+import { allTools } from "../../tools/registry.js";
 import {
-  allTools,
   isExplicitToolsetOnlyTool,
   isToolInEnabledToolset,
   parseEnabledToolsets,
-} from "../../tools/registry.js";
+} from "../../tools/tool-policy.js";
 
 interface FixtureTool {
   readonly name: string;
