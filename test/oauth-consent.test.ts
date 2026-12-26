@@ -12,7 +12,7 @@ import {
   DEFAULT_ALLOWED_REDIRECT_URIS,
   RedirectUriPolicy,
   parseAllowedRedirectUris,
-} from "../oauth-consent.js";
+} from "../config-redirect-uris.js";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
 import { loadKeyMaterialFromEnv, mintClientId } from "../stateless/index.js";
 import type { StatelessKeyMaterial } from "../stateless/index.js";

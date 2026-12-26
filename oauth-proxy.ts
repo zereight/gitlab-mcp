@@ -72,7 +72,8 @@ import {
   PROXY_CODE_CACHE_FULL,
 } from "./stateless/index.js";
 import type { StatelessKeyMaterial } from "./stateless/index.js";
-import { ConsentGate, DEFAULT_ALLOWED_REDIRECT_URIS, RedirectUriPolicy } from "./oauth-consent.js";
+import { DEFAULT_ALLOWED_REDIRECT_URIS, RedirectUriPolicy } from "./config-redirect-uris.js";
+import { ConsentGate } from "./oauth-consent.js";
 import { createLogger } from "./utils/logger.js";
 import { redactUrlSecretsInText } from "./utils/redact-url.js";
 import { OAUTH_FORM_REDIRECT, oauthRedirectNote } from "./utils/oauth-form-redirect.js";

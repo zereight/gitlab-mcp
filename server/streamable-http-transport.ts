@@ -44,7 +44,7 @@ import {
   SESSION_TIMEOUT_SECONDS,
 } from "../config.js";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
-import { parseAllowedRedirectUris } from "../oauth-consent.js";
+import { parseAllowedRedirectUris } from "../config-redirect-uris.js";
 import { getForwardedPublicBaseUrl } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
 import { redactUrlSecretsInText } from "../utils/redact-url.js";
