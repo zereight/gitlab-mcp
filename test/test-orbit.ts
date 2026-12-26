@@ -94,6 +94,7 @@ describe("orbit tools", () => {
   let mockGitLab: MockGitLabServer;
   let mockGitLabUrl: string;
   let lastQueryBody: Record<string, unknown> | null = null;
+  let orbitRequestCount = 0;
 
   before(async () => {
     const mockPort = await findMockServerPort();
@@ -103,15 +104,19 @@ describe("orbit tools", () => {
     });
 
     mockGitLab.addMockHandler("get", "/orbit/schema", (_req, res) => {
+      orbitRequestCount += 1;
       res.json(mockSchema);
     });
     mockGitLab.addMockHandler("get", "/orbit/status", (_req, res) => {
+      orbitRequestCount += 1;
       res.json(mockStatus);
     });
     mockGitLab.addMockHandler("get", "/orbit/tools", (_req, res) => {
+      orbitRequestCount += 1;
       res.json(mockTools);
     });
     mockGitLab.addMockHandler("post", "/orbit/query", (req, res) => {
+      orbitRequestCount += 1;
       lastQueryBody = req.body;
       if (req.body?.format === "raw") {
         res.json(mockQueryRaw);
@@ -181,5 +186,100 @@ describe("orbit tools", () => {
       }
       assert.match(message, /not allowed while a project allowlist is in effect/);
     });
+
+    test(`${toolName} is refused under GITLAB_ALLOWED_PROJECT_IDS without ENABLE_STRICT_PROJECT_SCOPE`, async () => {
+      const beforeCount = orbitRequestCount;
+      const env: NodeJS.ProcessEnv = {
+        ...baseEnv(mockGitLabUrl),
+        ENABLE_STRICT_PROJECT_SCOPE: "",
+        GITLAB_ALLOWED_PROJECT_IDS: "1,2",
+      };
+      const args = toolName === "orbit_query" ? { query: { node: "Project" } } : {};
+      let message = "";
+      try {
+        message = await callToolAsync(env, toolName, args);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      assert.match(message, /not allowed while a project allowlist is in effect/);
+      assert.equal(orbitRequestCount, beforeCount);
+    });
+
+    test(`${toolName} is refused under GITLAB_PROJECT_ID without ENABLE_STRICT_PROJECT_SCOPE`, async () => {
+      const beforeCount = orbitRequestCount;
+      const env: NodeJS.ProcessEnv = {
+        ...baseEnv(mockGitLabUrl),
+        ENABLE_STRICT_PROJECT_SCOPE: "",
+        GITLAB_PROJECT_ID: "1",
+      };
+      const args = toolName === "orbit_query" ? { query: { node: "Project" } } : {};
+      let message = "";
+      try {
+        message = await callToolAsync(env, toolName, args);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      assert.match(message, /not allowed when GITLAB_PROJECT_ID is set/);
+      assert.equal(orbitRequestCount, beforeCount);
+    });
   }
+
+  test("orbit_query activated via discover_tools is still refused under GITLAB_ALLOWED_PROJECT_IDS", async () => {
+    const beforeCount = orbitRequestCount;
+    const responses = await new Promise<Array<{ id: number; result?: unknown; error?: unknown }>>(
+      (resolve, reject) => {
+        const proc = spawn("node", ["build/index.js"], {
+          stdio: ["pipe", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            GITLAB_API_URL: `${mockGitLabUrl}/api/v4`,
+            GITLAB_PERSONAL_ACCESS_TOKEN: MOCK_TOKEN,
+            GITLAB_ALLOWED_PROJECT_IDS: "1,2",
+            ENABLE_STRICT_PROJECT_SCOPE: "",
+            GITLAB_TOOLSETS: "",
+          },
+        });
+        let output = "";
+        let errorOutput = "";
+        proc.stdout?.on("data", (chunk: Buffer) => (output += chunk));
+        proc.stderr?.on("data", (chunk: Buffer) => (errorOutput += chunk));
+        proc.on("close", code => {
+          if (code !== 0) {
+            reject(new Error(`Process exited with code ${code}: ${errorOutput}`));
+            return;
+          }
+          const parsed = output
+            .split("\n")
+            .filter(line => line.startsWith("{"))
+            .map(line => JSON.parse(line) as { id: number; result?: unknown; error?: unknown });
+          resolve(parsed);
+        });
+
+        proc.stdin?.end(
+          [
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "discover_tools", arguments: { category: "orbit" } },
+            }),
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: {
+                name: "orbit_query",
+                arguments: { query: { node: "Project" }, format: "raw" },
+              },
+            }),
+          ].join("\n") + "\n"
+        );
+      }
+    );
+
+    const orbitReply = responses.find(entry => entry.id === 2);
+    assert.ok(orbitReply, "expected response for orbit_query call");
+    assert.match(JSON.stringify(orbitReply), /not allowed while a project allowlist is in effect/);
+    assert.equal(orbitRequestCount, beforeCount);
+  });
 });
