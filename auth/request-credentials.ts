@@ -10,6 +10,7 @@ import type { FetchFn } from "../auth-retry.js";
 import {
   ENABLE_DYNAMIC_API_URL,
   ENABLE_DYNAMIC_PROJECT_SCOPE,
+  getRemoteAuthTimeoutMs,
   GITLAB_ALLOWED_PROJECT_IDS,
   GITLAB_MCP_OAUTH,
   GITLAB_OAUTH_ALLOWED_GROUPS,
@@ -17,6 +18,7 @@ import {
 import { GITLAB_API_URL } from "../config-api-url.js";
 import type { SessionAuthHeader } from "../stateless/index.js";
 import { redactUrlSecretsInText } from "../utils/redact-url.js";
+import { runWithoutTransientRetry } from "../utils/transient-retry.js";
 import { resolveTrustedGitLabApiUrl } from "./gitlab-hosts.js";
 import {
   BASE_HEADERS,
@@ -161,12 +163,12 @@ export function createRequestCredentials({
   const resolveAuthOwnerUpstream = async (authData: AuthData): Promise<string | null> => {
     const apiUrl = authData.apiUrl.replace(/\/$/, "");
     const paths = authData.header === "JOB-TOKEN" ? ["user", "job"] : ["user"];
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), getRemoteAuthTimeoutMs());
     try {
       for (const path of paths) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        try {
-          const response = await getFetch()(`${apiUrl}/${path}`, {
+        const response = await runWithoutTransientRetry(() =>
+          getFetch()(`${apiUrl}/${path}`, {
             ...getFetchConfig(),
             headers: {
               ...BASE_HEADERS,
@@ -174,21 +176,21 @@ export function createRequestCredentials({
                 authData.header === "Authorization" ? `Bearer ${authData.token}` : authData.token,
             },
             signal: controller.signal as any,
-          });
-          if (response.ok) {
-            const body = (await response.json().catch(() => undefined)) as
-              { id?: unknown; user?: { id?: unknown } } | undefined;
-            const userId = path === "job" ? body?.user?.id : body?.id;
-            return sessionOwnerKey(apiUrl, userId, authData.token);
-          }
-        } finally {
-          clearTimeout(timeout);
+          })
+        );
+        if (response.ok) {
+          const body = (await response.json().catch(() => undefined)) as
+            { id?: unknown; user?: { id?: unknown } } | undefined;
+          const userId = path === "job" ? body?.user?.id : body?.id;
+          return sessionOwnerKey(apiUrl, userId, authData.token);
         }
       }
       return null;
     } catch (error) {
       logger.warn({ err: error }, "Remote auth token validation failed");
       return null;
+    } finally {
+      clearTimeout(timeout);
     }
   };
 
