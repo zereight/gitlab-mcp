@@ -243,6 +243,19 @@ describe("SSE DNS rebinding guard with MCP_TRUST_PROXY=true", () => {
     });
     assert.equal(bypassA3.status, 403);
 
+    // Bypass A4: userinfo in X-Forwarded-Host must fail closed (never stripped to allowed host)
+    const bypassA4 = await rawHttpRequest(port, {
+      method: "POST",
+      path: "/messages?sessionId=missing",
+      headers: {
+        ...auth,
+        Host: `${LOOPBACK}:${port}`,
+        "X-Forwarded-Host": "user@mcp.example.com",
+        Origin: "https://mcp.example.com",
+      },
+    });
+    assert.equal(bypassA4.status, 403);
+
     // Bypass B: spoofed Host + Forwarded + Origin on GET /sse
     const bypassB = await rawHttpRequest(port, {
       method: "GET",
@@ -346,7 +359,7 @@ describe("SSE DNS rebinding guard with MCP_TRUST_PROXY=true", () => {
           "Content-Type": "application/json",
           Host: `${LOOPBACK}:${port}`,
           "X-Forwarded-Host": "mcp.example.com",
-          Origin: "https://mcp.example.com",
+          Origin: "https://mcp.example.com:443",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",

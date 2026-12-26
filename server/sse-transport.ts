@@ -1,5 +1,6 @@
 import type { SSEServerTransport as SseServerTransport } from "@modelcontextprotocol/server-legacy/sse";
 import type { NextFunction, Request, Response } from "express";
+import { URL } from "node:url";
 import {
   getConfig,
   GITLAB_MCP_REQUEST_BODY_LIMIT,
@@ -104,12 +105,32 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
       sdkAllowedHosts.add(`${host}:443`);
     }
   }
+  const sdkAllowedOrigins = new Set<string>();
+  for (const origin of allowedOrigins) {
+    sdkAllowedOrigins.add(origin);
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.port === "") {
+      if (parsedOrigin.protocol === "http:") {
+        sdkAllowedOrigins.add(`${origin}:80`);
+      } else if (parsedOrigin.protocol === "https:") {
+        sdkAllowedOrigins.add(`${origin}:443`);
+      }
+    }
+  }
   const sdkAllowedHostList = [...sdkAllowedHosts];
-  const sdkAllowedOriginList = [...allowedOrigins];
+  const sdkAllowedOriginList = [...sdkAllowedOrigins];
+
+  const parseRequestHostAuthority = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || /[\s/?#@\\]/.test(trimmed) || trimmed.includes("://")) {
+      return null;
+    }
+    return toAllowedMcpHost(trimmed);
+  };
 
   const rejectDnsRebinding = (req: Request, res: Response, next: NextFunction) => {
     const rawHost = typeof req.headers.host === "string" ? req.headers.host : "";
-    const host = toAllowedMcpHost(rawHost);
+    const host = parseRequestHostAuthority(rawHost);
     if (!host || !allowedHosts.has(host)) {
       res.status(403).json({
         error: "Invalid Host header",
@@ -120,7 +141,7 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
 
     if (MCP_TRUST_PROXY) {
       for (const rawForwardedHost of getForwardedRequestHosts(req, true)) {
-        const forwardedHost = toAllowedMcpHost(rawForwardedHost);
+        const forwardedHost = parseRequestHostAuthority(rawForwardedHost);
         if (!forwardedHost || !allowedHosts.has(forwardedHost)) {
           res.status(403).json({
             error: "Invalid Host header",
