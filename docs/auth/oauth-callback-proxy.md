@@ -167,6 +167,29 @@ If a client fails to register with `invalid_redirect_uri`, the server log lists
 the refused URL; add it to the allowlist. `GITLAB_OAUTH_ALLOWED_REDIRECT_URIS=*`
 turns the allowlist off (not recommended).
 
+## Consent page colors
+
+Mount a trusted stylesheet, set `GITLAB_OAUTH_CONSENT_CSS_FILE` to its path
+inside the container and restart the server. The server inlines it after the
+default styles. Override only the variables you need, for example:
+
+```css
+:root {
+  --accent: #005a9c;
+  --on-accent: white;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #83caff;
+    --on-accent: #111;
+  }
+}
+```
+
+Other variables: `--bg`, `--bg-sub`, `--text`, `--text-muted`, `--border`,
+`--warning`, `--focus` and `--radius`.
+
 ## Configuration
 
 ```bash

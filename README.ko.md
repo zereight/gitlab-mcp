@@ -444,6 +444,7 @@ MCP 서버가 직접 로컬 브라우저 callback을 받을 때만 `GITLAB_OAUTH
 | `STREAMABLE_HTTP`             | 예   | 반드시 `true`                                                                                                                   |
 | `GITLAB_OAUTH_CALLBACK_PROXY` | 선택 | MCP 서버의 고정 `/callback` URL을 사용하려면 `true`                                                                             |
 | `GITLAB_OAUTH_ALLOWED_REDIRECT_URIS` | 선택 | 콜백 프록시 모드가 리다이렉트할 클라이언트 callback URL 목록 (기본값: Claude, ChatGPT, Cursor, 루프백 callback. 추가하려면 `defaults,<url>`) |
+| `GITLAB_OAUTH_CONSENT_CSS_FILE` | 선택 | 동의 페이지의 라이트 및 다크 테마를 재정의하는 신뢰할 수 있는 스타일시트 경로입니다. 변경 사항을 적용하려면 서버를 다시 시작하세요. |
 | `GITLAB_OAUTH_SCOPES`         | 선택 | 쉼표로 구분된 scope 목록(기본값: `api,read_api,read_user`)                                                                      |
 | `GITLAB_OAUTH_ALLOWED_GROUPS` | 선택 | 쉼표로 구분된 GitLab 그룹 전체 경로 — 해당 그룹 및 하위 그룹 멤버만 서버를 사용할 수 있음 (기존 `GITLAB_ALLOWED_GROUPS` 대체) |
 | `OAUTH_DISABLE_REFRESH_TOKEN` | 선택 | `true`면 refresh token을 발급하지 않음: 세션 TTL과 무관하게 GitLab access token이 만료될 때마다(2시간) 브라우저에서 다시 인가 |
@@ -552,6 +553,7 @@ Authorization: Bearer glpat-xxxxxxxxxxxxxxxxxxxx
 - `GITLAB_MCP_OAUTH`
 - `GITLAB_OAUTH_CALLBACK_PROXY`
 - `GITLAB_OAUTH_ALLOWED_REDIRECT_URIS`
+- `GITLAB_OAUTH_CONSENT_CSS_FILE`
 - `OAUTH_REGISTER_RATE_LIMIT_PER_HOUR`
 - `OAUTH_DISABLE_REFRESH_TOKEN`
 - `OAUTH_STATELESS_MODE`
