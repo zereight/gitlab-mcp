@@ -1,6 +1,5 @@
 import type { SSEServerTransport as SseServerTransport } from "@modelcontextprotocol/server-legacy/sse";
 import type { NextFunction, Request, Response } from "express";
-import { URL } from "node:url";
 import {
   getConfig,
   GITLAB_MCP_REQUEST_BODY_LIMIT,
@@ -12,9 +11,10 @@ import {
   PORT,
   SESSION_TIMEOUT_SECONDS,
 } from "../config.js";
-import { getForwardedRequestHost } from "../utils/forwarded-public-base-url.js";
+import { getForwardedRequestHosts } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
 import { isConstantTimeSecretMatch } from "../utils/secret-match.js";
+import { toAllowedMcpHost, toAllowedMcpOrigin } from "../utils/url.js";
 import { createHttpErrorHandler } from "./http-error-handler.js";
 import { loadRemoteHttpStack } from "./remote-http-stack.js";
 import { redactSessionIdForLog } from "./request-helpers.js";
@@ -45,48 +45,102 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
     res.status(401).json({ error: "SSE authentication required" });
   };
 
-  const allowedHosts = new Set([
-    `${HOST}:${PORT}`,
-    `127.0.0.1:${PORT}`,
-    `localhost:${PORT}`,
-    `[::1]:${PORT}`,
-  ]);
-  if (MCP_SERVER_URL) allowedHosts.add(new URL(MCP_SERVER_URL).host);
-
-  const getEffectiveAllowedHosts = (req: Request): Set<string> => {
-    const effectiveHosts = new Set(allowedHosts);
-    if (MCP_TRUST_PROXY) {
-      const forwardedHost = getForwardedRequestHost(req, true);
-      if (forwardedHost) {
-        effectiveHosts.add(forwardedHost);
-      }
-    }
-    return effectiveHosts;
+  const allowedHosts = new Set<string>();
+  const allowedOrigins = new Set<string>();
+  const addAllowedHost = (value: string | null | undefined) => {
+    const host = value ? toAllowedMcpHost(value) : null;
+    if (host) allowedHosts.add(host);
+  };
+  const addAllowedOrigin = (value: string | null | undefined) => {
+    const origin = value ? toAllowedMcpOrigin(value) : null;
+    if (origin) allowedOrigins.add(origin);
+  };
+  const addLocalHostAndOrigins = (hostWithPort: string) => {
+    const normalized = toAllowedMcpHost(hostWithPort);
+    if (!normalized) return;
+    allowedHosts.add(normalized);
+    addAllowedOrigin(`http://${normalized}`);
+    addAllowedOrigin(`https://${normalized}`);
   };
 
-  const rejectDnsRebinding = (req: Request, res: Response, next: NextFunction) => {
-    const effectiveHosts = getEffectiveAllowedHosts(req);
-    const host = req.headers.host;
-    const forwardedHost = MCP_TRUST_PROXY ? getForwardedRequestHost(req, true) : undefined;
-    const requestHosts = [host, forwardedHost].filter((value): value is string => Boolean(value));
+  const normalizedBindHost = HOST.trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (normalizedBindHost && normalizedBindHost !== "0.0.0.0" && normalizedBindHost !== "::") {
+    const bindHostWithPort = normalizedBindHost.includes(":")
+      ? `[${normalizedBindHost}]:${PORT}`
+      : `${normalizedBindHost}:${PORT}`;
+    addLocalHostAndOrigins(bindHostWithPort);
+  }
+  addLocalHostAndOrigins(`127.0.0.1:${PORT}`);
+  addLocalHostAndOrigins(`localhost:${PORT}`);
+  addLocalHostAndOrigins(`[::1]:${PORT}`);
 
-    if (
-      requestHosts.length === 0 ||
-      !requestHosts.some(requestHost => effectiveHosts.has(requestHost))
-    ) {
-      res.status(403).json({ error: "Invalid Host header" });
+  if (MCP_SERVER_URL) {
+    addAllowedHost(MCP_SERVER_URL);
+    addAllowedOrigin(MCP_SERVER_URL);
+  }
+  for (const configuredHost of (getConfig("mcp-allowed-hosts", "MCP_ALLOWED_HOSTS") || "").split(
+    ","
+  )) {
+    addAllowedHost(configuredHost);
+  }
+  for (const configuredOrigin of (
+    getConfig("mcp-allowed-origins", "MCP_ALLOWED_ORIGINS") || ""
+  ).split(",")) {
+    addAllowedOrigin(configuredOrigin);
+  }
+
+  // SSEServerTransport checks exact string membership on req.headers.host/origin.
+  // Keep its allowlists strictly static (never derived from request headers),
+  // and include explicit default ports for bare static hosts so :80/:443 matches
+  // the normalized check in rejectDnsRebinding.
+  const sdkAllowedHosts = new Set<string>();
+  for (const host of allowedHosts) {
+    sdkAllowedHosts.add(host);
+    const hasExplicitPort = host.startsWith("[") ? host.includes("]:") : host.includes(":");
+    if (!hasExplicitPort) {
+      sdkAllowedHosts.add(`${host}:80`);
+      sdkAllowedHosts.add(`${host}:443`);
+    }
+  }
+  const sdkAllowedHostList = [...sdkAllowedHosts];
+  const sdkAllowedOriginList = [...allowedOrigins];
+
+  const rejectDnsRebinding = (req: Request, res: Response, next: NextFunction) => {
+    const rawHost = typeof req.headers.host === "string" ? req.headers.host : "";
+    const host = toAllowedMcpHost(rawHost);
+    if (!host || !allowedHosts.has(host)) {
+      res.status(403).json({
+        error: "Invalid Host header",
+        hint: "Set MCP_SERVER_URL or MCP_ALLOWED_HOSTS for non-loopback SSE hosts.",
+      });
       return;
     }
 
-    const origin = req.headers.origin;
-    if (origin) {
-      try {
-        if (!effectiveHosts.has(new URL(origin).host)) {
-          res.status(403).json({ error: "Invalid Origin header" });
+    if (MCP_TRUST_PROXY) {
+      for (const rawForwardedHost of getForwardedRequestHosts(req, true)) {
+        const forwardedHost = toAllowedMcpHost(rawForwardedHost);
+        if (!forwardedHost || !allowedHosts.has(forwardedHost)) {
+          res.status(403).json({
+            error: "Invalid Host header",
+            hint: "Set MCP_SERVER_URL or MCP_ALLOWED_HOSTS for non-loopback SSE hosts.",
+          });
           return;
         }
-      } catch {
-        res.status(403).json({ error: "Invalid Origin header" });
+      }
+    }
+
+    const originHeader = req.headers.origin;
+    if (originHeader) {
+      const origin = toAllowedMcpOrigin(
+        Array.isArray(originHeader) ? originHeader[0] : originHeader
+      );
+      if (!origin || !allowedOrigins.has(origin)) {
+        res.status(403).json({
+          error: "Invalid Origin header",
+          hint: "Set MCP_SERVER_URL or MCP_ALLOWED_ORIGINS for non-loopback SSE origins.",
+        });
         return;
       }
     }
@@ -162,7 +216,7 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
     rejectDnsRebinding,
     requireSseAuth,
     sseConnectionRateLimit,
-    async (req: Request, res: Response) => {
+    async (_req: Request, res: Response) => {
       if (Object.keys(transports).length >= maxSessions) {
         res.status(503).json({
           error: "Server capacity reached",
@@ -172,11 +226,10 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
       }
 
       const serverInstance = createServer();
-      const effectiveHosts = getEffectiveAllowedHosts(req);
       const transport = new SSEServerTransport("/messages", res, {
         enableDnsRebindingProtection: true,
-        allowedHosts: [...effectiveHosts],
-        allowedOrigins: [...effectiveHosts].flatMap(host => [`http://${host}`, `https://${host}`]),
+        allowedHosts: sdkAllowedHostList,
+        allowedOrigins: sdkAllowedOriginList,
       });
       const sessionId = transport.sessionId;
       transports[sessionId] = transport;

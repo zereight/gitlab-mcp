@@ -891,7 +891,10 @@ Effects when enabled:
 
 Use this only when the proxy is trusted **and** direct client access to the MCP
 server port is blocked. When unset, forwarded headers are ignored for URL
-derivation and Express does not trust `X-Forwarded-For`.
+derivation and Express does not trust `X-Forwarded-For`. `MCP_TRUST_PROXY=true`
+never adds request `Forwarded` or `X-Forwarded-Host` values to the allowed Host
+or Origin list; configure `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS` /
+`MCP_ALLOWED_ORIGINS` for external proxy hostnames on both `/mcp` and legacy SSE.
 
 **Migration note:** OAuth deployments that previously relied on implicit proxy
 trust must set `MCP_TRUST_PROXY=true` explicitly.
@@ -1383,7 +1386,7 @@ credentials without `REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH`.
 
 ### `MCP_ALLOWED_HOSTS`
 
-Comma-separated extra allowed `Host` header values for `/mcp`.
+Comma-separated extra allowed `Host` header values for `/mcp` and legacy SSE (`/sse`, `/messages`).
 Use this when the public host clients send differs from `MCP_SERVER_URL`.
 Values may be bare hosts (`mcp.example.com`) or host:port pairs. The default ports
 `:80` and `:443` are ignored, so `mcp.example.com` and `mcp.example.com:443` match each
@@ -1391,7 +1394,7 @@ other; any other port must match exactly.
 
 ### `MCP_ALLOWED_ORIGINS`
 
-Comma-separated extra allowed browser origins for `/mcp`, for example
+Comma-separated extra allowed browser origins for `/mcp` and legacy SSE (`/sse`, `/messages`), for example
 `https://mcp.example.com`.
 
 ### `SSE`
