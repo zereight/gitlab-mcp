@@ -1,3 +1,4 @@
+import { TOOL_COMMAND } from "../tools/tool-command-line.js";
 import { CliUsageError } from "./args.js";
 
 export type TableKind = "list" | "kv" | "text";
@@ -231,7 +232,7 @@ export function canonicalGroup(name: string): string | undefined {
 export function isKnownCliCommand(name: string): boolean {
   return (
     name === "auth" ||
-    name === "tool" ||
+    name === TOOL_COMMAND ||
     name === "setup" ||
     name === "doctor" ||
     canonicalGroup(name) !== undefined

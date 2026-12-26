@@ -28,6 +28,7 @@ import {
 
 import { doctorHelpText } from "./doctor.js";
 import { readSetupOptions, setupHelpText, type SetupOptions } from "./setup.js";
+import { TOOL_COMMAND } from "../tools/tool-command-line.js";
 
 export type CliResolution =
   | { readonly kind: "server" }
@@ -118,7 +119,7 @@ function resolveCliUnsafe(
     return { kind: "doctor", probe: parsed.toolFlags.probe === "true" };
   }
 
-  if (head === "tool") {
+  if (head === TOOL_COMMAND) {
     if (extra !== undefined) {
       return { kind: "usage", message: `Unexpected extra arguments: ${parsed.positionals.slice(2).join(" ")}` };
     }
