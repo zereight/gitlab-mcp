@@ -7,7 +7,7 @@ import {
   deleteTools,
   destructiveTools,
   readOnlyTools,
-} from "../tools/registry.js";
+} from "../tools/tool-policy.js";
 import { MockGitLabServer, findMockServerPort } from "./utils/mock-gitlab-server.js";
 
 const MOCK_TOKEN = "glpat-mock-token-rebase-merge-request";

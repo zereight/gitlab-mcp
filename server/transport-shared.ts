@@ -1,4 +1,4 @@
-import type { Express, NextFunction, Request, Response } from "express";
+import type { Express } from "express";
 import type { Logger } from "pino";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { GitLabClientPool } from "../gitlab-client-pool.js";
@@ -20,7 +20,6 @@ export interface TransportDeps {
   GITLAB_API_URL: string;
   STREAMABLE_HTTP_AUTH_TOKEN: string | undefined;
   STATELESS_MATERIAL: StatelessKeyMaterial | null;
-  requireMcpHostAndOrigin: (req: Request, res: Response, next: NextFunction) => void;
   hasStatelessSessionId: (req: {
     headers: Record<string, string | string[] | undefined>;
   }) => boolean;

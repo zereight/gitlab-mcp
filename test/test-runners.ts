@@ -2,7 +2,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { MockGitLabServer, findMockServerPort } from "./utils/mock-gitlab-server.js";
-import { TOOLSET_DEFINITIONS, destructiveTools, readOnlyTools } from "../tools/registry.js";
+import { TOOLSET_DEFINITIONS, destructiveTools, readOnlyTools } from "../tools/tool-policy.js";
 
 const MOCK_TOKEN = "glpat-runner-test-token";
 const TEST_PROJECT_ID = "123";

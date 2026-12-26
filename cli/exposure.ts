@@ -6,13 +6,14 @@ import {
   getConfig,
 } from "../config.js";
 import { compileDeniedToolsRegex } from "../tools/denied-regex.js";
+import { allToolNames } from "../tools/registry.js";
 import {
   isExplicitToolsetOnlyTool,
   isToolInEnabledToolset,
   parseEnabledToolsets,
   parseIndividualTools,
   type ToolsetId,
-} from "../tools/registry.js";
+} from "../tools/tool-policy.js";
 
 export interface ToolExposureInput {
   readonly toolName: string;
@@ -77,7 +78,7 @@ export function exposureRefusalMessage(input: ToolExposureInput): string | undef
 
 export function liveCliExposure(): CliExposure {
   const enabledToolsets = parseEnabledToolsets(GITLAB_TOOLSETS_RAW);
-  const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW);
+  const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW, allToolNames);
   const deniedRegex = compileDeniedToolsRegex(
     getConfig("denied-tools-regex", "GITLAB_DENIED_TOOLS_REGEX")
   ).regex;

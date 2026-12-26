@@ -17,7 +17,8 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { allTools, TOOLSET_DEFINITIONS } from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { TOOLSET_DEFINITIONS } from "../tools/tool-policy.js";
 import {
   assertDetectorHealthy,
   buildCoverageMarkdown,

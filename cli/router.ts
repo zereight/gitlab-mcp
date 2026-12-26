@@ -1,5 +1,6 @@
 import { GITLAB_PERMISSION_MODE, type GitLabPermissionMode } from "../config.js";
-import { allTools, deleteTools, destructiveTools, readOnlyTools } from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { deleteTools, destructiveTools, readOnlyTools } from "../tools/tool-policy.js";
 import { getPositionalCliCommand } from "../cli-command.js";
 import {
   applyFlagAliases,

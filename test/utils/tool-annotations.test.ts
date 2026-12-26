@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  advertisesReadOnly,
-  allTools,
-  destructiveTools,
-  readOnlyTools,
-} from "../../tools/registry.js";
+import { advertisesReadOnly, allTools } from "../../tools/registry.js";
+import { destructiveTools, readOnlyTools } from "../../tools/tool-policy.js";
 import { decorateToolForList, type ListedToolDecorationContext } from "../../tools/listed-tools.js";
 
 const CONTEXT: ListedToolDecorationContext = {

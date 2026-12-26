@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
+import { allToolNames } from "../../tools/registry.js";
 import {
   DEFAULT_TOOLSET_IDS,
   parseEnabledToolsets,
   parseIndividualTools,
-} from "../../tools/registry.js";
+} from "../../tools/tool-policy.js";
 
 function captureWarnings<T>(run: () => T): { result: T; warnings: string[] } {
   const warnings: string[] = [];
@@ -83,8 +84,8 @@ describe("When the same settings are parsed again in one process", () => {
       const { warnings } = captureWarnings(() => {
         parseEnabledToolsets("core,wikki");
         parseEnabledToolsets("core,wikki");
-        parseIndividualTools("get_projekt");
-        parseIndividualTools("get_projekt");
+        parseIndividualTools("get_projekt", allToolNames);
+        parseIndividualTools("get_projekt", allToolNames);
       });
 
       assert.equal(warnings.length, 2);

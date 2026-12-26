@@ -44,7 +44,7 @@ import {
   SESSION_TIMEOUT_SECONDS,
 } from "../config.js";
 import { createGitLabOAuthProvider } from "../oauth-proxy.js";
-import { parseAllowedRedirectUris } from "../oauth-consent.js";
+import { parseAllowedRedirectUris } from "../config-redirect-uris.js";
 import { getForwardedPublicBaseUrl } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
 import { redactUrlSecretsInText } from "../utils/redact-url.js";
@@ -67,6 +67,7 @@ import {
   readMcpSessionIdHeader,
   redactSessionIdForLog,
 } from "./request-helpers.js";
+import { requireMcpHostAndOrigin } from "./mcp-host-guard.js";
 import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -81,7 +82,6 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     GITLAB_API_URL,
     STREAMABLE_HTTP_AUTH_TOKEN,
     STATELESS_MATERIAL,
-    requireMcpHostAndOrigin,
     hasStatelessSessionId,
     getFetch,
     registerDownloadProxyRoutes,

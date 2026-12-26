@@ -5,7 +5,7 @@ import {
   isToolsetFullyActive,
   listDiscoverableCategories,
   type ToolsetId,
-} from "../../tools/registry.js";
+} from "../../tools/tool-policy.js";
 
 function toolsetTools(id: ToolsetId): ReadonlySet<string> {
   const definition = TOOLSET_DEFINITIONS.find(item => item.id === id);
