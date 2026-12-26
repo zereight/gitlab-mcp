@@ -1,6 +1,6 @@
 /**
  * Declares which tools may have the server's default project injected into the
- * masking scope (see index.ts selectMaskingPolicy).
+ * masking scope (see selectToolMaskingPolicy in masking/tool-policy-selection.ts).
  *
  * The declaration lives here, not on the tool objects in tools/registry.ts, because
  * those objects are passed straight into the tools/list payload. Adding a field there
