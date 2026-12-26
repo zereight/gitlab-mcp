@@ -242,7 +242,10 @@ Replacement text is not matched again.
 
 Masking applies to MCP tool text blocks, JSON encoded in text blocks,
 `structuredContent`, and returned error messages. It is applied in stdio, SSE,
-and Streamable HTTP modes, including stateless HTTP requests.
+and Streamable HTTP modes, including stateless HTTP requests. CLI tool commands
+use the same rules: with `GITLAB_MASKING_POLICY_FILE` set, a command for an
+unbound project, a project path, or a project-less tool is refused as described
+above.
 
 Plain text outputs preserve their formatting. For JSON text responses, only
 string values are rewritten; numeric values and JSON formatting are preserved.
