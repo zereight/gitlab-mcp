@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { exposureRefusalMessage, isToolExposed, parseToolNameSet } from "../../cli/exposure.js";
+import {
+  createToolExposurePolicy,
+  exposureRefusalMessage,
+  isToolExposed,
+  parseToolNameSet,
+  type ToolExposureSettings,
+} from "../../tools/exposure-policy.js";
+import { ALWAYS_LISTED_META_TOOLS, selectExposedTools } from "../../tools/exposed-tools.js";
+import { allToolNames, allTools } from "../../tools/registry.js";
 import { compileDeniedToolsRegex } from "../../tools/denied-regex.js";
 import { parseEnabledToolsets } from "../../tools/tool-policy.js";
 
@@ -133,4 +141,43 @@ describe("When compileDeniedToolsRegex validates a pattern", () => {
       assert.match(String(compiled.error), /invalid characters/);
     });
   });
+});
+
+describe("When the MCP list and the CLI refusal read one exposure policy", () => {
+  const base: ToolExposureSettings = {
+    permissionMode: "full",
+    toolProfile: "full",
+    toolsetsRaw: undefined,
+    toolsRaw: undefined,
+    deniedToolsRegexRaw: undefined,
+    hiddenToolsRaw: undefined,
+    approveToolsRaw: undefined,
+  };
+  const cases: Record<string, Partial<ToolExposureSettings>> = {
+    "the default settings": {},
+    "every toolset": { toolsetsRaw: "all" },
+    "an explicit-only toolset": { toolsetsRaw: "core,api" },
+    GITLAB_TOOLS: { toolsRaw: "list_labels,gitlab_api_request" },
+    "a denied regex": { deniedToolsRegexRaw: "^(create|delete)_" },
+    "hidden tools": { hiddenToolsRaw: "get_issue,list_issues" },
+  };
+  for (const [name, overrides] of Object.entries(cases)) {
+    it(`should expose the same tools with ${name}`, () => {
+      const policy = createToolExposurePolicy({
+        settings: { ...base, ...overrides },
+        knownToolNames: allToolNames,
+      });
+      const isMetaTool = (toolName: string) => ALWAYS_LISTED_META_TOOLS.includes(toolName);
+
+      const listed = selectExposedTools(policy.selectionOf(allTools)).map(tool => tool.name);
+      const runnable = allTools
+        .map(tool => tool.name)
+        .filter(toolName => policy.exposureRefusal(toolName) === undefined);
+
+      assert.deepEqual(
+        listed.filter(toolName => !isMetaTool(toolName)).sort(),
+        runnable.filter(toolName => !isMetaTool(toolName)).sort()
+      );
+    });
+  }
 });
