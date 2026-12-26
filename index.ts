@@ -181,7 +181,7 @@ import {
 } from "./cli/doctor.js";
 import { runSetup } from "./cli/setup.js";
 import { formatCliError, formatToolOutput } from "./cli/output.js";
-import { finalizeToolCallResult, readOwnRecord } from "./cli/compact-mcp-result.js";
+import { finalizeToolCallResult, readOwnRecord } from "./tools/compact-mcp-result.js";
 import { toolUsesDefaultProject } from "./tools/default-project-usage.js";
 import { compileDeniedToolsRegex } from "./tools/denied-regex.js";
 import { registerDownloadProxy } from "./downloads/proxy.js";
@@ -312,9 +312,8 @@ import {
 } from "./utils/list-summary.js";
 import { zodSchemaFor } from "./utils/schema.js";
 import { GitLabClientPool } from "./gitlab-client-pool.js";
+import { advertisesReadOnly, allTools, allToolNames } from "./tools/registry.js";
 import {
-  advertisesReadOnly,
-  allTools,
   readOnlyTools,
   destructiveTools,
   deleteTools,
@@ -328,7 +327,7 @@ import {
   listDiscoverableCategories,
   TOOLSET_DEFINITIONS,
   DISCOVERABLE_TOOLSET_IDS,
-} from "./tools/registry.js";
+} from "./tools/tool-policy.js";
 import {
   executeGitLabApiRequestAsync,
   GitLabApiRequestHttpError,
@@ -758,34 +757,8 @@ function createServer(): McpServer {
             }
           : undefined;
         auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
-        const selectMaskingPolicy = () => {
-          const isToolDiscovery = toolName === "discover_tools";
-          const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
-          // Optional project fields can be filters on global queries. Only supply
-          // the default when the corresponding handler actually uses it. The per-tool
-          // declaration is in tools/default-project-usage.ts.
-          const usesDefaultProject = toolUsesDefaultProject(toolName, inputSchema, {
-            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-          });
-          const maskingScope = maskingPolicyResolver
-            ? getManagedMaskingProjectIds(
-                inputSchema,
-                request.params.arguments,
-                maskingPolicyResolver.managed && usesDefaultProject
-                  ? () => getEffectiveProjectId("")
-                  : undefined
-              )
-            : undefined;
-          return maskingPolicyResolver?.select({
-            gitlabInstance: getEffectiveApiUrl(),
-            ...maskingScope,
-            // Tool discovery does not access GitLab data and must remain available
-            // under the default managed-policy setting.
-            allowBuiltinForUnscoped: isToolDiscovery,
-          });
-        };
+        const selectMaskingPolicy = () =>
+          selectToolMaskingEngine(toolName, request.params.arguments);
         maskingEngine = sessionContext
           ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
           : selectMaskingPolicy();
@@ -1318,7 +1291,7 @@ configurePipelineScheduleTools({
 configureOrbitTools({
   getFetch: () => fetch,
   handleGitLabError,
-  rejectIfStrictProjectScope,
+  rejectIfProjectScopedDeployment,
 });
 configureTimeTrackingTools({
   getFetch: () => fetch,
@@ -1375,7 +1348,7 @@ const downloadRedirectOptions = () => ({
 
 // Compute at startup
 const enabledToolsets = parseEnabledToolsets(GITLAB_TOOLSETS_RAW);
-const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW);
+const individuallyEnabledTools = parseIndividualTools(GITLAB_TOOLS_RAW, allToolNames);
 const applySlimProfile = shouldApplySlimToolProfile(GITLAB_TOOL_PROFILE, GITLAB_TOOLSETS_RAW);
 if (GITLAB_TOOL_PROFILE === "slim" && !applySlimProfile) {
   logger.warn("GITLAB_TOOL_PROFILE=slim is ignored because GITLAB_TOOLSETS is set");
@@ -5583,9 +5556,10 @@ async function main(): Promise<void> {
       process.stderr.write(apiUrlErrors.map(error => `${error}\n`).join(""));
       process.exit(2);
     }
+    let maskingEngine: MaskingEngine | undefined;
     try {
       initOAuthClient();
-      const maskingEngine = selectCliMaskingEngine();
+      maskingEngine = selectToolMaskingEngine(cli.toolName, cli.args);
       const result = await handleToolCall(
         { name: cli.toolName, arguments: cli.args },
         toolCallContextFor(maskingEngine)
@@ -5606,8 +5580,18 @@ async function main(): Promise<void> {
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      process.stderr.write(formatCliError(error));
-      logger.error({ err: error }, "cli command failed");
+      if (maskingEngine) {
+        const safeError = maskingEngine.maskError(redactUrlSecretsInError(error));
+        process.stderr.write(formatCliError(safeError));
+        // Not `err`: the stack and the cause still hold the unmasked text.
+        logger.error(
+          { error: safeError instanceof Error ? safeError.message : String(safeError) },
+          "cli command failed"
+        );
+      } else {
+        process.stderr.write(formatCliError(error));
+        logger.error({ err: error }, "cli command failed");
+      }
       exitAfterFlush(1);
     }
   }
@@ -5650,10 +5634,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function selectCliMaskingEngine(): MaskingEngine | undefined {
-  return maskingPolicyResolver?.select({
-    gitlabInstance: GITLAB_API_URL,
-    allowBuiltinForUnscoped: true,
+/**
+ * The masking policy for one tool call, or undefined when masking is off. MCP
+ * calls and CLI commands both use it. Throws when a managed policy does not
+ * cover the call, so call it before the tool runs.
+ */
+function selectToolMaskingEngine(toolName: string, args: unknown): MaskingEngine | undefined {
+  if (!maskingPolicyResolver) return undefined;
+  const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+  // Optional project fields can be filters on global queries. Only supply
+  // the default when the corresponding handler actually uses it. The per-tool
+  // declaration is in tools/default-project-usage.ts.
+  const usesDefaultProject = toolUsesDefaultProject(toolName, inputSchema, {
+    hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+    hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+    strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+  });
+  const maskingScope = getManagedMaskingProjectIds(
+    inputSchema,
+    args,
+    maskingPolicyResolver.managed && usesDefaultProject
+      ? () => getEffectiveProjectId("")
+      : undefined
+  );
+  return maskingPolicyResolver.select({
+    gitlabInstance: getEffectiveApiUrl(),
+    ...maskingScope,
+    // Tool discovery does not access GitLab data and must remain available
+    // under the default managed-policy setting.
+    allowBuiltinForUnscoped: toolName === "discover_tools",
   });
 }
 

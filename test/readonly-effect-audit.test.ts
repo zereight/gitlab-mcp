@@ -36,7 +36,8 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client, ProtocolError } from "@modelcontextprotocol/client";
-import { ALL_TOOLSET_IDS, allTools } from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { ALL_TOOLSET_IDS } from "../tools/tool-policy.js";
 import {
   auditToolTraffic,
   buildFixtureArguments,

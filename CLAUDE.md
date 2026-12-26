@@ -34,7 +34,8 @@ node --import tsx/esm --test --experimental-test-isolation=none test/utils/commi
 ## Where things are
 
 - `index.ts`: server setup and tool dispatch. It is being split into `tools/*.ts` (#516).
-- `tools/registry.ts`: every tool, its toolset, and the `readOnlyTools`, `deleteTools` and
+- `tools/registry.ts`: every tool, with its description and input schema.
+- `tools/tool-policy.ts`: the toolset of each tool, and the `readOnlyTools`, `deleteTools` and
   `destructiveTools` sets that permission modes use.
 - `tools/<group>.ts`: handlers for one group. `index.ts` passes shared dependencies in with
   `configure<Group>Tools()` and dispatches to `handle<Group>ToolCall()`.

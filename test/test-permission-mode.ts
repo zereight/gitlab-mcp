@@ -8,7 +8,8 @@
 
 import { describe, test, after, before } from "node:test";
 import assert from "node:assert";
-import { allTools, deleteTools, destructiveTools } from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { deleteTools, destructiveTools } from "../tools/tool-policy.js";
 import {
   launchServer,
   findAvailablePort,
