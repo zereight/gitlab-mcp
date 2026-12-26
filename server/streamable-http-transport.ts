@@ -2,6 +2,7 @@ import type { NodeStreamableHTTPServerTransport as StreamableTransport } from "@
 import type { NextFunction, Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { URL } from "node:url";
+import { runWithoutTransientRetry } from "../utils/transient-retry.js";
 import {
   BASE_HEADERS,
   bindSessionProjectScope,
@@ -269,15 +270,17 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), getRemoteAuthTimeoutMs());
         try {
-          const response = await getFetch()(`${apiUrl}/${path}`, {
-            ...getFetchConfig(),
-            headers: {
-              ...BASE_HEADERS,
-              [authData.header]:
-                authData.header === "Authorization" ? `Bearer ${authData.token}` : authData.token,
-            },
-            signal: controller.signal as any,
-          });
+          const response = await runWithoutTransientRetry(() =>
+            getFetch()(`${apiUrl}/${path}`, {
+              ...getFetchConfig(),
+              headers: {
+                ...BASE_HEADERS,
+                [authData.header]:
+                  authData.header === "Authorization" ? `Bearer ${authData.token}` : authData.token,
+              },
+              signal: controller.signal as any,
+            })
+          );
           if (response.ok) {
             const body = (await response.json().catch(() => undefined)) as
               { id?: unknown; user?: { id?: unknown } } | undefined;

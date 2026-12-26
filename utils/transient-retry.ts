@@ -4,9 +4,19 @@
  * Extracted into a pure helper module so it can be unit-tested without importing index.ts.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { type fetch as undiciFetch } from "undici";
 
 export type FetchFn = typeof undiciFetch;
+
+const transientRetryDisabledStorage = new AsyncLocalStorage<boolean>();
+
+/**
+ * Run `fn` with transient retries bypassed (e.g. for time-bounded auth validation).
+ */
+export function runWithoutTransientRetry<T>(fn: () => T): T {
+  return transientRetryDisabledStorage.run(true, fn);
+}
 
 function hasCallableMethod(body: object, name: string): boolean {
   return name in body && typeof Reflect.get(body, name) === "function";
@@ -25,6 +35,37 @@ export function isNonReplayableBody(body: unknown): boolean {
 
 const RETRYABLE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const PERMANENT_ERROR_CODES = new Set(["ERR_INVALID_URL", "ERR_UNSUPPORTED_PROTOCOL"]);
+const TRANSIENT_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_ABORTED",
+]);
+
+function getErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const code = Reflect.get(err, "code");
+  return typeof code === "string" ? code : undefined;
+}
+
+function isTransientFetchError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const cause = Reflect.get(error, "cause");
+  const code = getErrorCode(error) ?? getErrorCode(cause);
+  if (code && PERMANENT_ERROR_CODES.has(code)) return false;
+  if (code && TRANSIENT_ERROR_CODES.has(code)) return true;
+  return error instanceof TypeError && error.message.startsWith("fetch failed");
+}
 
 export interface TransientRetryConfig {
   getMaxAttempts: () => number;
@@ -66,7 +107,7 @@ function parseRetryAfterMs(headerValue: string | null, maxDelayMs: number): numb
   const parsedDate = Date.parse(trimmed);
   if (!Number.isNaN(parsedDate)) {
     const deltaMs = parsedDate - Date.now();
-    return Math.min(maxDelayMs, Math.max(0, deltaMs));
+    return deltaMs > 0 ? Math.min(maxDelayMs, deltaMs) : null;
   }
   return null;
 }
@@ -97,14 +138,33 @@ export function wrapWithTransientRetry(baseFetch: FetchFn, config: TransientRetr
   const log = config.logger;
 
   const wrapped: FetchFn = async (url, options) => {
-    const method = (options?.method ?? "GET").toUpperCase();
+    if (transientRetryDisabledStorage.getStore()) {
+      return baseFetch(url, options);
+    }
+
+    const requestMethod =
+      url && typeof url === "object" && "method" in url && typeof url.method === "string"
+        ? url.method
+        : undefined;
+    const method = (options?.method ?? requestMethod ?? "GET").toUpperCase();
     const maxAttempts = config.getMaxAttempts();
 
     if (maxAttempts <= 0 || !RETRYABLE_METHODS.has(method) || isNonReplayableBody(options?.body)) {
       return baseFetch(url, options);
     }
 
-    const signal = options?.signal as AbortSignal | undefined;
+    const requestSignal =
+      url && typeof url === "object" && "signal" in url
+        ? (url.signal as AbortSignal | undefined)
+        : undefined;
+    const effectiveSignal =
+      options && "signal" in options
+        ? ((options.signal as AbortSignal | null | undefined) ?? undefined)
+        : requestSignal;
+
+    if (effectiveSignal?.aborted) {
+      throw effectiveSignal.reason;
+    }
 
     for (let attempt = 0; ; attempt++) {
       try {
@@ -126,9 +186,9 @@ export function wrapWithTransientRetry(baseFetch: FetchFn, config: TransientRetr
           { status: response.status, method, attempt: attempt + 1, maxAttempts, delayMs },
           "Transient upstream HTTP error, retrying request"
         );
-        await sleep(delayMs, signal);
+        await sleep(delayMs, effectiveSignal);
       } catch (error) {
-        if (signal?.aborted || attempt >= maxAttempts) {
+        if (effectiveSignal?.aborted || !isTransientFetchError(error) || attempt >= maxAttempts) {
           throw error;
         }
 
@@ -143,7 +203,7 @@ export function wrapWithTransientRetry(baseFetch: FetchFn, config: TransientRetr
           { err: error, method, attempt: attempt + 1, maxAttempts, delayMs },
           "Transient upstream fetch error, retrying request"
         );
-        await sleep(delayMs, signal);
+        await sleep(delayMs, effectiveSignal);
       }
     }
   };
