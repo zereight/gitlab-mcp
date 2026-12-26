@@ -59,8 +59,8 @@ export async function startSSEServer(deps: TransportDeps): Promise<void> {
     const normalized = toAllowedMcpHost(hostWithPort);
     if (!normalized) return;
     allowedHosts.add(normalized);
-    addAllowedOrigin(`http://${normalized}`);
-    addAllowedOrigin(`https://${normalized}`);
+    addAllowedOrigin(`http://${hostWithPort}`);
+    addAllowedOrigin(`https://${hostWithPort}`);
   };
 
   const normalizedBindHost = HOST.trim()
