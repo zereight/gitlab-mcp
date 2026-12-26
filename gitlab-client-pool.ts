@@ -4,8 +4,57 @@ import type { AgentConnectOpts } from "agent-base";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import { Agent, Dispatcher, ProxyAgent, buildConnector } from "undici";
 
+export type ParsedNoProxyRule =
+  | { kind: "wildcard" }
+  | { kind: "suffix"; suffix: string; dotSuffix: string; port?: string }
+  | { kind: "exact"; host: string; port?: string };
+
 /**
- * Checks if a URL should bypass the proxy based on NO_PROXY patterns.
+ * Parses a comma-separated NO_PROXY value once into structured rules so
+ * per-request dispatch does not re-split or re-normalize patterns.
+ */
+export function parseNoProxy(noProxy: string | undefined): ParsedNoProxyRule[] {
+  if (!noProxy) {
+    return [];
+  }
+
+  const rules: ParsedNoProxyRule[] = [];
+  for (const raw of noProxy.split(",")) {
+    const pattern = raw.trim().toLowerCase();
+    if (pattern.length === 0) {
+      continue;
+    }
+
+    if (pattern === "*") {
+      rules.push({ kind: "wildcard" });
+      continue;
+    }
+
+    const [patternHost, patternPort] = pattern.split(":");
+    const port = patternPort || undefined;
+
+    if (patternHost.startsWith(".")) {
+      const suffix = patternHost.substring(1);
+      rules.push({
+        kind: "suffix",
+        suffix,
+        dotSuffix: "." + suffix,
+        port,
+      });
+    } else {
+      rules.push({
+        kind: "exact",
+        host: patternHost,
+        port,
+      });
+    }
+  }
+
+  return rules;
+}
+
+/**
+ * Checks if a URL should bypass the proxy based on pre-parsed NO_PROXY rules.
  * Supports:
  * - Exact hostname matches (e.g., "localhost", "gitlab.example.com")
  * - Domain suffix matches (e.g., ".example.com" matches "gitlab.example.com")
@@ -14,48 +63,38 @@ import { Agent, Dispatcher, ProxyAgent, buildConnector } from "undici";
  * - Port-specific matches (e.g., "example.com:8080")
  *
  * @param url The URL to check
- * @param noProxy Comma-separated list of patterns from NO_PROXY
+ * @param rules Pre-parsed NO_PROXY rules
  * @returns true if the URL should bypass the proxy, false otherwise
  */
-function shouldBypassProxy(url: string, noProxy: string | undefined): boolean {
-  if (!noProxy) {
+function shouldBypassProxy(url: string, rules: readonly ParsedNoProxyRule[]): boolean {
+  if (rules.length === 0) {
     return false;
   }
 
   let hostname: string;
   let port: string;
-  let protocol: string;
   try {
     const parsedUrl = new URL(url);
     hostname = parsedUrl.hostname.toLowerCase();
-    protocol = parsedUrl.protocol;
-    port = parsedUrl.port || (protocol === "https:" ? "443" : "80");
+    port = parsedUrl.port || (parsedUrl.protocol === "https:" ? "443" : "80");
   } catch {
     return false;
   }
 
-  const patterns = noProxy
-    .split(",")
-    .map(p => p.trim().toLowerCase())
-    .filter(p => p.length > 0);
-
-  for (const pattern of patterns) {
-    if (pattern === "*") {
+  for (const rule of rules) {
+    if (rule.kind === "wildcard") {
       return true;
     }
 
-    const [patternHost, patternPort] = pattern.split(":");
-
-    if (patternPort && port !== patternPort) {
+    if (rule.port && port !== rule.port) {
       continue;
     }
 
-    if (patternHost.startsWith(".")) {
-      const suffix = patternHost.substring(1);
-      if (hostname === suffix || hostname.endsWith("." + suffix)) {
+    if (rule.kind === "suffix") {
+      if (hostname === rule.suffix || hostname.endsWith(rule.dotSuffix)) {
         return true;
       }
-    } else if (hostname === patternHost) {
+    } else if (hostname === rule.host) {
       return true;
     }
   }
@@ -69,19 +108,23 @@ type TlsConnectOptions = {
 };
 
 class ProtocolDispatcher extends Dispatcher {
+  private readonly noProxyRules: readonly ParsedNoProxyRule[];
+
   constructor(
     private readonly httpDirect: Dispatcher,
     private readonly httpsDirect: Dispatcher,
     private readonly httpProxyDispatcher: Dispatcher,
     private readonly httpsProxyDispatcher: Dispatcher,
-    private readonly noProxy: string | undefined
+    noProxy: string | readonly ParsedNoProxyRule[] | undefined
   ) {
     super();
+    this.noProxyRules =
+      typeof noProxy === "string" || noProxy === undefined ? parseNoProxy(noProxy) : noProxy;
   }
 
   dispatcherForOrigin(originText: string): Dispatcher {
     const useHttps = originText.startsWith("https:");
-    const bypass = shouldBypassProxy(originText, this.noProxy);
+    const bypass = shouldBypassProxy(originText, this.noProxyRules);
     if (bypass) {
       return useHttps ? this.httpsDirect : this.httpDirect;
     }
@@ -192,13 +235,15 @@ export interface ClientDispatchers {
 export class GitLabClientPool {
   private clients: Map<string, ClientDispatchers> = new Map();
   private options: GitLabClientPoolOptions;
+  private readonly noProxyRules: readonly ParsedNoProxyRule[];
 
   constructor(options: GitLabClientPoolOptions) {
     this.options = options;
+    this.noProxyRules = parseNoProxy(options.noProxy);
   }
 
   private createDispatchersForUrl(apiUrl: string): ClientDispatchers {
-    const { httpProxy, httpsProxy, noProxy, rejectUnauthorized, caCertPath } = this.options;
+    const { httpProxy, httpsProxy, rejectUnauthorized, caCertPath } = this.options;
 
     const tls: TlsConnectOptions = {};
     if (rejectUnauthorized === false) {
@@ -216,7 +261,7 @@ export class GitLabClientPool {
     const httpsDirect = createDispatcher(undefined, tls);
     const httpProxyDispatcher = createDispatcher(httpProxy, tls);
     const httpsProxyDispatcher = createDispatcher(httpsProxy, tls);
-    const bypassProxy = shouldBypassProxy(apiUrl, noProxy);
+    const bypassProxy = shouldBypassProxy(apiUrl, this.noProxyRules);
 
     return {
       httpDispatcher: bypassProxy ? httpDirect : httpProxyDispatcher,
@@ -226,7 +271,7 @@ export class GitLabClientPool {
         httpsDirect,
         httpProxyDispatcher,
         httpsProxyDispatcher,
-        noProxy
+        this.noProxyRules
       ),
     };
   }
