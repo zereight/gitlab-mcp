@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { exposureRefusalMessage, isToolExposed, parseToolNameSet } from "../../cli/exposure.js";
 import { compileDeniedToolsRegex } from "../../tools/denied-regex.js";
-import { parseEnabledToolsets } from "../../tools/registry.js";
+import { parseEnabledToolsets } from "../../tools/tool-policy.js";
 
 const ISSUES = parseEnabledToolsets("issues");
 const EMPTY = new Set<string>();

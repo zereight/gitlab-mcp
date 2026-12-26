@@ -9,12 +9,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  TOOLSET_DEFINITIONS,
-  allTools,
-  destructiveTools,
-  DEFAULT_TOOLSET_IDS,
-} from "../tools/registry.js";
+import { allTools } from "../tools/registry.js";
+import { TOOLSET_DEFINITIONS, destructiveTools, DEFAULT_TOOLSET_IDS } from "../tools/tool-policy.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");

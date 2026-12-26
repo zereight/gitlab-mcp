@@ -26,7 +26,6 @@ site/
 /CHANGELOG.md
 /cli-command.ts
 /cli/args.ts
-/cli/compact-mcp-result.ts
 /cli/curated.ts
 /cli/help.ts
 /cli/output.ts

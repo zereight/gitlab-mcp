@@ -4,9 +4,8 @@ import { Response as UndiciResponse } from "undici";
 
 import { isToolExposed } from "../../cli/exposure.js";
 import { selectExposedTools } from "../../tools/exposed-tools.js";
+import { advertisesReadOnly, allTools } from "../../tools/registry.js";
 import {
-  advertisesReadOnly,
-  allTools,
   deleteTools,
   destructiveTools,
   DISCOVERABLE_TOOLSET_IDS,
@@ -14,7 +13,7 @@ import {
   listDiscoverableCategories,
   parseEnabledToolsets,
   readOnlyTools,
-} from "../../tools/registry.js";
+} from "../../tools/tool-policy.js";
 import {
   assertGitLabApiRequestMethodAllowed,
   executeGitLabApiRequestAsync,

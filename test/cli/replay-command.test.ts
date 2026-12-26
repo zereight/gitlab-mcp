@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { parseArgv, parseToolArgs } from "../../cli/args.js";
-import { buildToolReplay, SECRET_ARGUMENT_NAMES, type ToolReplay } from "../../cli/replay-command.js";
+import { buildToolReplay, SECRET_ARGUMENT_NAMES, type ToolReplay } from "../../tools/replay-command.js";
 import { allTools } from "../../tools/registry.js";
 import {
   assertOnlyBinaryRan,

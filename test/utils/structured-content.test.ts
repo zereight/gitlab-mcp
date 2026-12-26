@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert";
 import { isJsonObject, omitInvalidStructuredContent } from "../../utils/structured-content.js";
-import { finalizeToolCallResult } from "../../cli/compact-mcp-result.js";
+import { finalizeToolCallResult } from "../../tools/compact-mcp-result.js";
 
 // Issue #675: a validating MCP client (SDK CallToolResultSchema) rejects a
 // tools/call result whose structuredContent is not a JSON object.

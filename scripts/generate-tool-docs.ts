@@ -11,13 +11,8 @@ import { writeFileSync, mkdirSync, readdirSync, unlinkSync, statSync } from "nod
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  advertisesReadOnly,
-  allTools,
-  readOnlyTools,
-  TOOLSET_DEFINITIONS,
-  type ToolsetId,
-} from "../tools/registry.js";
+import { advertisesReadOnly, allTools } from "../tools/registry.js";
+import { readOnlyTools, TOOLSET_DEFINITIONS, type ToolsetId } from "../tools/tool-policy.js";
 import { SLIM_PROFILE_EXCLUDED_TOOLS } from "../tools/tool-profile.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
