@@ -166,7 +166,7 @@ export function configureTools({ logger }: { readonly logger: Logger }): void {
   configureOrbitTools({
     getFetch: () => fetch,
     handleGitLabError,
-    rejectIfStrictProjectScope,
+    rejectIfProjectScopedDeployment,
   });
   configureTimeTrackingTools({
     getFetch: () => fetch,
