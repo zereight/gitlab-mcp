@@ -456,5 +456,5 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 <a id="meta"></a>
 
 - [x] [`execute_graphql`](../tools/meta.md#execute_graphql) — `test/api-url-credentials.test.ts`, `test/live/execute-graphql-credential-fields.test.ts`, `test/test-audit-log.ts`, `test/test-dynamic-project-scope.ts`, `test/test-execute-graphql-credential-fields.ts`, `test/test-permission-mode.ts`
-- [x] [`discover_tools`](../tools/meta.md#discover_tools) — `test/lazy-tool-schemas-stdio.test.ts`, `test/streamable-http-sse-stream.test.ts`, `test/test-gitlab-api-request.ts`, `test/test-permission-mode.ts`, `test/test-token-optimizations.ts`, `test/utils/tool-profile-server.test.ts`
+- [x] [`discover_tools`](../tools/meta.md#discover_tools) — `test/lazy-tool-schemas-stdio.test.ts`, `test/streamable-http-sse-stream.test.ts`, `test/test-gitlab-api-request.ts`, `test/test-orbit.ts`, `test/test-permission-mode.ts`, `test/test-token-optimizations.ts`, `test/utils/tool-profile-server.test.ts`
 - [ ] [`help`](../tools/meta.md#help)

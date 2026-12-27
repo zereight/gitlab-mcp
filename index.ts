@@ -138,7 +138,6 @@ import {
   isMaskedByHandler,
   isPlainTextToolResult,
   maskCliToolResult,
-  selectCliMaskingPolicy,
   selectToolMaskingPolicy,
   toolCallContextFor,
   type MaskingEngine,
@@ -407,18 +406,7 @@ function createServer(): McpServer {
             : undefined;
         auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
         const selectMaskingPolicy = () =>
-          selectToolMaskingPolicy(maskingPolicyResolver, {
-            toolName,
-            inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
-            args: request.params.arguments,
-            defaultProject: {
-              hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-              hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-              strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-            },
-            getDefaultProjectId: () => getEffectiveProjectId(""),
-            getGitLabInstance: getEffectiveApiUrl,
-          });
+          selectToolMaskingEngine(toolName, request.params.arguments);
         maskingEngine = sessionContext
           ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
           : selectMaskingPolicy();
@@ -984,9 +972,10 @@ async function main(): Promise<void> {
       process.stderr.write(apiUrlErrors.map(error => `${error}\n`).join(""));
       process.exit(2);
     }
+    let maskingEngine: MaskingEngine | undefined;
     try {
       initOAuthClient();
-      const maskingEngine = selectCliMaskingPolicy(maskingPolicyResolver, GITLAB_API_URL);
+      maskingEngine = selectToolMaskingEngine(cli.toolName, cli.args);
       const result = await handleToolCall(
         { name: cli.toolName, arguments: cli.args },
         toolCallContextFor(maskingEngine)
@@ -1008,8 +997,18 @@ async function main(): Promise<void> {
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      process.stderr.write(formatCliError(error));
-      logger.error({ err: error }, "cli command failed");
+      if (maskingEngine) {
+        const safeError = maskingEngine.maskError(redactUrlSecretsInError(error));
+        process.stderr.write(formatCliError(safeError));
+        // Not `err`: the stack and the cause still hold the unmasked text.
+        logger.error(
+          { error: safeError instanceof Error ? safeError.message : String(safeError) },
+          "cli command failed"
+        );
+      } else {
+        process.stderr.write(formatCliError(error));
+        logger.error({ err: error }, "cli command failed");
+      }
       exitAfterFlush(1);
     }
   }
@@ -1050,6 +1049,26 @@ async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The masking policy for one tool call, or undefined when masking is off. MCP
+ * calls and CLI commands both use it. Throws when a managed policy does not
+ * cover the call, so call it before the tool runs.
+ */
+function selectToolMaskingEngine(toolName: string, args: unknown): MaskingEngine | undefined {
+  return selectToolMaskingPolicy(maskingPolicyResolver, {
+    toolName,
+    inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+    args,
+    defaultProject: {
+      hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+      hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+      strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+    },
+    getDefaultProjectId: () => getEffectiveProjectId(""),
+    getGitLabInstance: getEffectiveApiUrl,
+  });
 }
 
 main().catch(error => {
