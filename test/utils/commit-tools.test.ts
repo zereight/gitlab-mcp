@@ -286,6 +286,32 @@ describe("list_commits and get_commit", () => {
     assert.equal(url.searchParams.get("stats"), "true");
     assert.equal(JSON.parse(result.content[0].text).id, "abcdef1234567890");
   });
+
+  it("should forward stats=false when explicitly disabled and omit stats when unset", async () => {
+    configure();
+    reset();
+    responses.push({ status: 200, body: sampleCommit() }, { status: 200, body: sampleCommit() });
+
+    await commits.handleCommitToolCall({
+      name: "get_commit",
+      arguments: {
+        project_id: "42",
+        sha: "abcdef1234567890",
+        stats: false,
+      },
+    });
+    await commits.handleCommitToolCall({
+      name: "get_commit",
+      arguments: {
+        project_id: "42",
+        sha: "abcdef1234567890",
+      },
+    });
+
+    assert.equal(requests.length, 2);
+    assert.equal(new URL(requests[0].url.slice(2)).searchParams.get("stats"), "false");
+    assert.equal(new URL(requests[1].url.slice(2)).searchParams.get("stats"), null);
+  });
 });
 
 describe("get_commit_diff", () => {
