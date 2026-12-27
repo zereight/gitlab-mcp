@@ -64,7 +64,7 @@ Hosted or self-hosted Streamable HTTP:
 ```
 
 Per-user PAT: `REMOTE_AUTHORIZATION=true` and `Authorization: Bearer` / `Private-Token`.
-Non-loopback `/mcp` hosts must be listed in `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS` (otherwise `/mcp` returns `403 Host header is not allowed`). Behind a trusted reverse proxy, set `MCP_TRUST_PROXY=true` — it does not add forwarded headers to the Host/Origin allowlist.
+Non-loopback `/mcp` hosts must be listed in `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS` (otherwise `/mcp` returns `403 Host header is not allowed`). Set `MCP_TRUST_PROXY=true` only behind a trusted reverse proxy when direct client access to the MCP server port is blocked — it does not add forwarded headers to the Host/Origin allowlist.
 Claude.ai / remote OAuth: `GITLAB_MCP_OAUTH=true` on a public HTTPS URL.
 
 ### Claude.ai
@@ -105,7 +105,7 @@ Use the CLI when you need the full payload (diffs, job logs, artifacts), or when
 - MCP OAuth: public HTTPS server, clients such as Claude.ai
 - Remote authorization: caller sends PAT or job token; no OAuth dance
 - Permission: `GITLAB_PERMISSION_MODE=readonly|modify|full` (default `full`)
-- Host guard (HTTP/SSE): `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` required for non-loopback hosts
+- Host and Origin guard (HTTP/SSE): non-loopback `Host` headers require `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS`; when an `Origin` header is present, non-loopback origins are checked against `MCP_SERVER_URL` or `MCP_ALLOWED_ORIGINS`
 - Response masking: `GITLAB_MASKING_ENABLED=true` applies to both MCP and CLI calls (and error messages)
 
 ## Cursor / CLAUDE.md snippet

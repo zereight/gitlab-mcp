@@ -11,17 +11,17 @@ Full guide: `docs/getting-started/cli-without-mcp.md`.
 
 ## 1. Check credentials first
 
-Run `user whoami` (works for PAT, job token, and OAuth) or `doctor` (checks config without printing secrets; add `--probe` for a live `/user` check with PAT or job token):
+Run `user whoami` (PAT or OAuth) or `doctor` (checks config without printing secrets; add `--probe` for a live `/user` check with a PAT):
 
 ```bash
 zereight-mcp-gitlab user whoami
-zereight-mcp-gitlab doctor              # add --probe for PAT/job token live check
+zereight-mcp-gitlab doctor              # add --probe for a PAT live check
 ```
 
-- `user whoami` prints a user (or `doctor --probe` exits `0` with PAT/job token): credentials work, go to step 3.
-- `doctor` exits `1`: inspect the failed line in its report first (invalid `GITLAB_API_URL`, permission mode, network error, or missing credentials); reauthenticate in step 2 only if credentials failed. (`doctor --probe` does not send OAuth tokens — use `user whoami` for OAuth sessions.)
+- `user whoami` prints a user (or `doctor --probe` exits `0` with a PAT): credentials work, go to step 3.
+- `doctor` exits `1`: inspect the failed line in its report first (invalid `GITLAB_API_URL`, permission mode, network error, or missing credentials); reauthenticate in step 2 only if credentials failed. (`doctor --probe` does not send OAuth tokens, and `/user` rejects CI job tokens — use `user whoami` for OAuth sessions.)
 - `Missing GitLab credentials` (exit 2) or `401`: token missing, expired, or under-scoped — go to step 2.
-- `command not found`: `npm install -g @zereight/mcp-gitlab` (or `brew install zereight/gitlab-mcp/zereight-mcp-gitlab`).
+- `command not found`: `npm install -g @zereight/mcp-gitlab` (or `brew tap zereight/gitlab-mcp https://github.com/zereight/gitlab-mcp && brew install zereight/gitlab-mcp/zereight-mcp-gitlab`).
 
 ## 2. Authenticate (ask the user which option)
 
