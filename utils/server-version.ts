@@ -6,9 +6,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const packageJsonPaths = [
-  // Source file under tsx/node:test: server/version.ts -> ../package.json
+  // Source file under tsx/node:test: utils/server-version.ts -> ../package.json
   path.resolve(__dirname, "../package.json"),
-  // Built file: build/server/version.js -> ../../package.json
+  // Built file: build/utils/server-version.js -> ../../package.json
   path.resolve(__dirname, "../../package.json"),
 ];
 

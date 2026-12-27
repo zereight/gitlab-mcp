@@ -13,10 +13,12 @@ import { Client, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/
 import {
   MCP_APP_PROTOCOL_VERSION,
   MCP_APP_RESOURCE_MIME_TYPE,
-  MCP_APP_RESOURCE_URI_META_KEY,
-  PIPELINE_VIEWER_RESOURCE_URI,
   renderPipelineViewerHtml,
 } from "../server/mcp-apps/pipeline-viewer.js";
+import {
+  MCP_APP_RESOURCE_URI_META_KEY,
+  PIPELINE_VIEWER_RESOURCE_URI,
+} from "../tools/mcp-app-links.js";
 import { listMcpResources, readMcpResource } from "../server/mcp-resources.js";
 import { decorateToolForList, type ListedToolDecorationContext } from "../tools/listed-tools.js";
 

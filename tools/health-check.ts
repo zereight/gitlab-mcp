@@ -5,7 +5,7 @@ import type { Response as UndiciResponse } from "undici";
 import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { fetch } from "../auth/session-store.js";
 import { HealthCheckSchema } from "../schemas.js";
-import { SERVER_VERSION } from "../server/version.js";
+import { SERVER_VERSION } from "../utils/server-version.js";
 import {
   classifyHealthCheckTransportError,
   redactGitLabUrlCredentials,
