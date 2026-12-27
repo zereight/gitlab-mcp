@@ -8,9 +8,9 @@ Docs: https://zereight.github.io/gitlab-mcp/ · Full text: ./llms-full.txt
 ## Install
 
 - Local IDE (stdio + PAT): Claude Code / Codex one-liners in the README; Cursor deeplink in the README
-- Shared HTTP: Streamable HTTP at `https://mcp.example.com/mcp`
+- Shared HTTP: Streamable HTTP at `https://mcp.example.com/mcp` (set `MCP_SERVER_URL` or `MCP_ALLOWED_HOSTS` for non-loopback `/mcp` hosts)
 - Claude.ai: public HTTPS + `GITLAB_MCP_OAUTH`
-- Equal non-MCP path: `npx skills add zereight/gitlab-mcp --skill gitlab-mcp-skill` + `zereight-mcp-gitlab` CLI
+- Equal non-MCP path: `npx skills add zereight/gitlab-mcp --skill gitlab-mcp-skill` (or `--skill gl-cli`) + `zereight-mcp-gitlab` CLI
 
 ## Docs
 
@@ -22,9 +22,12 @@ Docs: https://zereight.github.io/gitlab-mcp/ · Full text: ./llms-full.txt
 - [Codex](clients/codex.md)
 - [JSON clients](clients/json-clients.md)
 - [OAuth2](auth/oauth-setup.md)
+- [OAuth Callback Proxy](auth/oauth-callback-proxy.md)
 - [Environment variables](configuration/environment-variables.md)
+- [Stateless Mode](configuration/stateless-mode.md)
+- [v2 to v3 Migration](migration/v2-to-v3.md)
 - [Tools](tools/index.md): generated reference
-- [Skill](https://github.com/zereight/gitlab-mcp/blob/main/skills/gitlab-mcp/SKILL.md)
+- [MCP Skill](https://github.com/zereight/gitlab-mcp/blob/main/skills/gitlab-mcp/SKILL.md) · [CLI Skill](https://github.com/zereight/gitlab-mcp/blob/main/skills/gl-cli/SKILL.md)
 
 ## Agent rules
 

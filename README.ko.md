@@ -595,6 +595,7 @@ Streamable HTTP 세션도 모든 모드에서 같은 `SESSION_TIMEOUT_SECONDS` �
 ```bash
 docker run -d \
   -e HOST=0.0.0.0 \
+  -e MCP_ALLOWED_HOSTS="<your-host>:3333" \
   -e STREAMABLE_HTTP=true \
   -e REMOTE_AUTHORIZATION=true \
   -e GITLAB_API_URL="https://gitlab.com/api/v4" \
@@ -603,6 +604,8 @@ docker run -d \
   -p 3333:3002 \
   zereight050/gitlab-mcp
 ```
+
+이 예시는 포트 `3333`을 외부에 노출합니다. 클라이언트가 접속할 호스트와 포트를 `MCP_ALLOWED_HOSTS`에 지정하거나 공개 URL을 `MCP_SERVER_URL`로 설정하지 않으면 원격 `/mcp` 요청이 `403 Host header is not allowed`로 실패합니다.
 
 **클라이언트 설정:**
 

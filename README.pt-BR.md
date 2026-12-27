@@ -596,6 +596,7 @@ Com `REMOTE_AUTHORIZATION=true`, o servidor MCP pode atender vários usuários, 
 ```bash
 docker run -d \
   -e HOST=0.0.0.0 \
+  -e MCP_ALLOWED_HOSTS="<your-host>:3333" \
   -e STREAMABLE_HTTP=true \
   -e REMOTE_AUTHORIZATION=true \
   -e GITLAB_API_URL="https://gitlab.com/api/v4" \
@@ -604,6 +605,8 @@ docker run -d \
   -p 3333:3002 \
   zereight050/gitlab-mcp
 ```
+
+Este exemplo publica a porta `3333`. Defina `MCP_ALLOWED_HOSTS` com o host e a porta usados pelos clientes (ou defina `MCP_SERVER_URL` com a URL pública); caso contrário, as requisições remotas para `/mcp` falham com `403 Host header is not allowed`.
 
 **Configuração do cliente:**
 
