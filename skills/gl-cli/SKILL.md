@@ -11,16 +11,16 @@ Full guide: `docs/getting-started/cli-without-mcp.md`.
 
 ## 1. Check credentials first
 
-Run `doctor` (never prints secrets) or `user whoami` before anything else:
+Run `user whoami` (works for PAT, job token, and OAuth) or `doctor` (checks config without printing secrets; add `--probe` for a live `/user` check with PAT or job token):
 
 ```bash
-zereight-mcp-gitlab doctor --probe
 zereight-mcp-gitlab user whoami
+zereight-mcp-gitlab doctor              # add --probe for PAT/job token live check
 ```
 
-- `doctor --probe` exits `0` / `user whoami` prints a user: credentials work, go to step 3.
-- `Missing GitLab credentials` (exit 2) or `doctor` exits `1`: go to step 2.
-- `401`: token expired or under-scoped, redo step 2.
+- `user whoami` prints a user (or `doctor --probe` exits `0` with PAT/job token): credentials work, go to step 3.
+- `doctor` exits `1`: inspect the failed line in its report first (invalid `GITLAB_API_URL`, permission mode, network error, or missing credentials); reauthenticate in step 2 only if credentials failed. (`doctor --probe` does not send OAuth tokens — use `user whoami` for OAuth sessions.)
+- `Missing GitLab credentials` (exit 2) or `401`: token missing, expired, or under-scoped — go to step 2.
 - `command not found`: `npm install -g @zereight/mcp-gitlab` (or `brew install zereight/gitlab-mcp/zereight-mcp-gitlab`).
 
 ## 2. Authenticate (ask the user which option)
@@ -55,16 +55,16 @@ Do not pass the token with `--token`; arguments are visible in `ps`.
 | Changed file paths only | `mr files --project-id <p> --mr-iid <n>` |
 | Full diff | `mr diff --project-id <p> --mr-iid <n>` |
 | Review threads | `mr discussions --project-id <p> --mr-iid <n>` |
-| MR pipelines | `mr pipelines --project-id <p> --mr-iid <n>` |
+| MR pipelines | `mr pipelines --project-id <p> --mr-iid <n>` (needs `merge_requests` toolset) |
 | Approval state | `mr approvals --project-id <p> --mr-iid <n>` |
 | List / view issues | `issue list --project-id <p> --state opened` / `issue view --project-id <p> --issue-iid <n>` |
 | Your assigned issues | `issue mine` |
-| Pipelines & job logs | `pipeline list --project-id <p>` / `pipeline jobs --project-id <p> --pipeline-id <id>` / `pipeline log --project-id <p> --job-id <id>` |
+| Pipelines & job logs | `pipeline list --project-id <p>` / `pipeline jobs --project-id <p> --pipeline-id <id>` / `pipeline log --project-id <p> --job-id <id>` (needs `pipelines` toolset) |
 | List / view projects | `project list` / `project view --project-id <p>` |
 | Generate MCP client config | `setup --cursor` (or `--claude`; dry-run by default) |
 | Anything else | `tool <tool_name> --project-id <p> --args-json '{...}'` |
 
-Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need. Run `zereight-mcp-gitlab --help` or `<group> --help` for the full command list.
+Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need. Opt-in toolset commands (`pipeline *`, `mr pipelines`, etc.) require enabling their toolset when not already set — e.g. `GITLAB_TOOLSETS=core,pipelines` (or append to your existing `GITLAB_TOOLSETS`). Run `zereight-mcp-gitlab --help` or `<group> --help` for the full command list.
 
 ## Required input resolution
 

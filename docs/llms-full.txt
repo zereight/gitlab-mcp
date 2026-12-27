@@ -77,12 +77,12 @@ Public HTTPS MCP server + pre-registered GitLab OAuth app + `GITLAB_MCP_OAUTH=tr
 npx skills add zereight/gitlab-mcp --skill gitlab-mcp-skill
 # Or CLI-only skill:
 npx skills add zereight/gitlab-mcp --skill gl-cli
-zereight-mcp-gitlab doctor --probe
+zereight-mcp-gitlab doctor
 zereight-mcp-gitlab user whoami
 zereight-mcp-gitlab mr list
 ```
 
-Use `zereight-mcp-gitlab setup` to generate Cursor or Claude Code configs. Human CLI is never compacted, follows the same exposure filters and per-tool masking policy (`GITLAB_MASKING_ENABLED=true`, including error masking) as MCP, and requires `--yes` for destructive tools and `GITLAB_TOOL_POLICY_APPROVE` tools. See [CLI without MCP](getting-started/cli-without-mcp.md).
+Use `zereight-mcp-gitlab setup --cursor` or `zereight-mcp-gitlab setup --claude` to generate client configs. Human CLI is never compacted, follows the same exposure filters and per-tool masking policy (`GITLAB_MASKING_ENABLED=true`, including error masking) as MCP, and requires `--yes` for destructive tools and `GITLAB_TOOL_POLICY_APPROVE` tools. See [CLI without MCP](getting-started/cli-without-mcp.md).
 
 ## MCP vs Human CLI
 
