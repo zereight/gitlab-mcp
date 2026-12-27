@@ -136,8 +136,7 @@ OAuth `auth` command.
 
 ## Security support
 
-v2 security support ends on **2027-02-28 or 90 days after the v3.0 release, whichever is
-later**. Plan the upgrade to v3 before then.
+The v2 line (last released as `v2.3.31`) no longer receives security or bug fixes. Upgrade to the latest v3 release for ongoing fixes.
 
 ## See also
 
