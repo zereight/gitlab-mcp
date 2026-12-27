@@ -10,14 +10,14 @@ Include the package version, the impact, and steps to reproduce. Remove tokens, 
 
 ## Supported versions
 
-Security fixes are provided for the latest 2.x release.
+Security fixes are provided for the latest 3.x release only.
 
-| Version        | Supported |
-| -------------- | --------- |
-| Latest 2.x     | Yes       |
-| Older releases | No        |
+| Version       | Supported |
+| ------------- | --------- |
+| Latest 3.x    | Yes       |
+| 2.x and older | No        |
 
-The support policy, including security-only support for 2.x after v3.0 is released, is in [RELEASING.md](RELEASING.md#supported-versions).
+The 2.x line is no longer supported; upgrade to the latest 3.x release (see the [v2 to v3 migration guide](docs/migration/v2-to-v3.md)). The release support policy is in [RELEASING.md](RELEASING.md#supported-versions).
 
 ## Supply chain
 
