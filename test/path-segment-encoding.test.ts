@@ -39,6 +39,7 @@ const pathBuildingSources = [
   readSource("../tools/draft-notes.ts"),
   readSource("../tools/work-items.ts"),
   readSource("../tools/pipelines.ts"),
+  readSource("../tools/gitlab-request.ts"),
 ];
 
 const rawPathSegmentPatterns = [
@@ -130,6 +131,8 @@ const serverSources = [
   ["tools/draft-notes.ts", "../tools/draft-notes.ts"],
   ["tools/work-items.ts", "../tools/work-items.ts"],
   ["tools/pipelines.ts", "../tools/pipelines.ts"],
+  ["tools/gitlab-request.ts", "../tools/gitlab-request.ts"],
+  ["tools/download-url.ts", "../tools/download-url.ts"],
   ["downloads/proxy.ts", "../downloads/proxy.ts"],
   ["oauth-proxy.ts", "../oauth-proxy.ts"],
 ] as const;
