@@ -14,7 +14,7 @@ export interface ToolMaskingRequest {
   readonly getGitLabInstance: () => string;
 }
 
-/** Selects the masking policy for one MCP tool call; undefined when masking is off. */
+/** Selects the masking policy for one tool call (MCP or CLI); undefined when masking is off. */
 export function selectToolMaskingPolicy(
   resolver: MaskingPolicyResolver | undefined,
   request: ToolMaskingRequest
@@ -40,14 +40,6 @@ export function selectToolMaskingPolicy(
     // under the default managed-policy setting.
     allowBuiltinForUnscoped: request.toolName === "discover_tools",
   });
-}
-
-/** Selects the masking policy for one CLI run; undefined when masking is off. */
-export function selectCliMaskingPolicy(
-  resolver: MaskingPolicyResolver | undefined,
-  gitlabInstance: string
-): MaskingEngine | undefined {
-  return resolver?.select({ gitlabInstance, allowBuiltinForUnscoped: true });
 }
 
 /** Tools whose result is a file or log, not JSON. `isRemote` is IS_REMOTE. */
