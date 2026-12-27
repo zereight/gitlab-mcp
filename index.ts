@@ -92,13 +92,13 @@ import {
   setOAuthClient,
 } from "./auth/session-store.js";
 import { encodeGitLabPath, encodeGitLabPathSegment, isCleartextRemoteUrl } from "./utils/url.js";
-import { redactUrlSecretsInErrorMessage } from "./utils/redact-url.js";
+import { redactUrlSecretsInError, redactUrlSecretsInErrorMessage } from "./utils/redact-url.js";
 import {
   createMaskingPolicyResolver,
   isMaskedByHandler,
   maskCliToolResult,
-  selectCliMaskingPolicy,
   toolCallContextFor,
+  type MaskingEngine,
 } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
 import { setRedirectWarningLogger } from "./utils/safe-redirect-fetch.js";
@@ -112,7 +112,7 @@ import { startSSEServer } from "./server/sse-transport.js";
 import { checkStartupAuthSettings, emitStartupConfigWarnings } from "./config-startup.js";
 import { startStreamableHTTPServer } from "./server/streamable-http-transport.js";
 import { createMcpServer, SERVER_WEBSITE_URL } from "./server/mcp-server.js";
-import { redactErrorResultUrls } from "./tools/call-tool.js";
+import { redactErrorResultUrls, selectToolMaskingEngine } from "./tools/call-tool.js";
 import type { TransportDeps } from "./server/transport-shared.js";
 
 const logger = createLogger();
@@ -414,9 +414,10 @@ async function main(): Promise<void> {
       process.stderr.write(apiUrlErrors.map(error => `${error}\n`).join(""));
       process.exit(2);
     }
+    let maskingEngine: MaskingEngine | undefined;
     try {
       initOAuthClient();
-      const maskingEngine = selectCliMaskingPolicy(maskingPolicyResolver, GITLAB_API_URL);
+      maskingEngine = selectToolMaskingEngine(maskingPolicyResolver, cli.toolName, cli.args);
       const result = await handleToolCall(
         { name: cli.toolName, arguments: cli.args },
         toolCallContextFor(maskingEngine)
@@ -438,8 +439,18 @@ async function main(): Promise<void> {
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      process.stderr.write(formatCliError(error));
-      logger.error({ err: error }, "cli command failed");
+      if (maskingEngine) {
+        const safeError = maskingEngine.maskError(redactUrlSecretsInError(error));
+        process.stderr.write(formatCliError(safeError));
+        // Not `err`: the stack and the cause still hold the unmasked text.
+        logger.error(
+          { error: safeError instanceof Error ? safeError.message : String(safeError) },
+          "cli command failed"
+        );
+      } else {
+        process.stderr.write(formatCliError(error));
+        logger.error({ err: error }, "cli command failed");
+      }
       exitAfterFlush(1);
     }
   }

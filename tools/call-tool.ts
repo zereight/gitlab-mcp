@@ -190,18 +190,7 @@ export function createToolCallHandler({
           : undefined;
       auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
       const selectMaskingPolicy = () =>
-        selectToolMaskingPolicy(maskingPolicyResolver, {
-          toolName,
-          inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
-          args: request.params.arguments,
-          defaultProject: {
-            hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-            hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-            strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-          },
-          getDefaultProjectId: () => getEffectiveProjectId(""),
-          getGitLabInstance: getEffectiveApiUrl,
-        });
+        selectToolMaskingEngine(maskingPolicyResolver, toolName, request.params.arguments);
       maskingEngine = sessionContext
         ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
         : selectMaskingPolicy();
@@ -337,6 +326,30 @@ export function redactErrorResultUrls<T>(result: T): T {
         : item
     ),
   } as T;
+}
+
+/**
+ * The masking policy for one tool call, or undefined when masking is off. MCP
+ * calls and CLI commands both use it. Throws when a managed policy does not
+ * cover the call, so call it before the tool runs.
+ */
+export function selectToolMaskingEngine(
+  maskingPolicyResolver: MaskingPolicyResolver | undefined,
+  toolName: string,
+  args: unknown
+): MaskingEngine | undefined {
+  return selectToolMaskingPolicy(maskingPolicyResolver, {
+    toolName,
+    inputSchema: allTools.find(tool => tool.name === toolName)?.inputSchema,
+    args,
+    defaultProject: {
+      hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+      hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+      strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+    },
+    getDefaultProjectId: () => getEffectiveProjectId(""),
+    getGitLabInstance: getEffectiveApiUrl,
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
