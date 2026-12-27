@@ -190,21 +190,8 @@ export function createToolCallHandler({
           ? readSessionAuthContext(sessionId)
           : undefined;
       auditor.setSessionHeader(sessionContext?.header ?? sessionAuthStore.getStore()?.header);
-      const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
       const selectMaskingPolicy = () =>
-        selectToolMaskingPolicy(maskingPolicyResolver, {
-          inputSchema,
-          args: request.params.arguments,
-          usesDefaultProject: () =>
-            toolUsesDefaultProject(toolName, inputSchema, {
-              hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
-              hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
-              strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
-            }),
-          readsGitLabData: toolName !== "discover_tools",
-          getDefaultProjectId: () => getEffectiveProjectId(""),
-          getGitLabInstance: getEffectiveApiUrl,
-        });
+        selectToolMaskingEngine(maskingPolicyResolver, toolName, request.params.arguments);
       maskingEngine = sessionContext
         ? sessionAuthStore.run(sessionContext, selectMaskingPolicy)
         : selectMaskingPolicy();
@@ -340,6 +327,32 @@ export function redactErrorResultUrls<T>(result: T): T {
         : item
     ),
   } as T;
+}
+
+/**
+ * The masking policy for one tool call, or undefined when masking is off. MCP
+ * calls and CLI commands both use it. Throws when a managed policy does not
+ * cover the call, so call it before the tool runs.
+ */
+export function selectToolMaskingEngine(
+  maskingPolicyResolver: MaskingPolicyResolver | undefined,
+  toolName: string,
+  args: unknown
+): MaskingEngine | undefined {
+  const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+  return selectToolMaskingPolicy(maskingPolicyResolver, {
+    inputSchema,
+    args,
+    usesDefaultProject: () =>
+      toolUsesDefaultProject(toolName, inputSchema, {
+        hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+        hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+        strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+      }),
+    readsGitLabData: toolName !== "discover_tools",
+    getDefaultProjectId: () => getEffectiveProjectId(""),
+    getGitLabInstance: getEffectiveApiUrl,
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

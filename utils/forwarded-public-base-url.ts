@@ -25,6 +25,42 @@ export function getForwardedRequestHost(req: Request, trustProxy: boolean): stri
   return undefined;
 }
 
+/**
+ * Returns every host value present in the last hop of `Forwarded` (host=...)
+ * and `X-Forwarded-Host`, without dropping malformed values so callers can
+ * fail closed when validating against a static allowlist.
+ */
+export function getForwardedRequestHosts(req: Request, trustProxy: boolean): string[] {
+  if (!trustProxy) return [];
+
+  const hosts: string[] = [];
+  const add = (value: string) => {
+    if (!hosts.includes(value)) {
+      hosts.push(value);
+    }
+  };
+
+  const forwarded = getLastHeaderValue(req.headers.forwarded);
+  if (forwarded) {
+    for (const part of forwarded.split(";")) {
+      const separator = part.indexOf("=");
+      if (separator <= 0) continue;
+
+      const key = part.slice(0, separator).trim().toLowerCase();
+      if (key === "host") {
+        add(unquoteHeaderValue(part.slice(separator + 1).trim()));
+      }
+    }
+  }
+
+  const xForwardedHost = getLastHeaderValue(req.headers["x-forwarded-host"]);
+  if (xForwardedHost !== undefined) {
+    add(xForwardedHost);
+  }
+
+  return hosts;
+}
+
 function getLastHeaderValue(value: string | string[] | undefined): string | undefined {
   const raw = Array.isArray(value) ? value[value.length - 1] : value;
   if (!raw) return undefined;

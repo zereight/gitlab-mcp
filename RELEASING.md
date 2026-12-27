@@ -91,18 +91,12 @@ Vulnerabilities are reported through GitHub private vulnerability reporting
 
 ## Supported versions
 
-| Version                           | Support                        |
-| --------------------------------- | ------------------------------ |
-| Latest minor of the current major | Bug and security fixes         |
-| 2.x, after v3.0 is released       | Security fixes only, see below |
-| Older minors and majors           | None                           |
+| Version                           | Support                |
+| --------------------------------- | ---------------------- |
+| Latest minor of the current major | Bug and security fixes |
+| Older minors and majors           | None                   |
 
-Until v3.0 is released, only the latest 2.x release is supported.
-
-After v3.0 is released, 2.x gets security fixes until 2027-02-28 or 90 days
-after the v3.0 release, whichever is later. They ship as a new release on the
-latest 2.x line. `scripts/release.sh` only releases from `main`, so this needs
-a `v2` maintenance branch and a script change when v3.0 ships.
+Only the latest release on the current major (`3.x`, released from `main`) receives bug and security fixes. The `2.x` line (last released as `v2.3.31`) is no longer maintained; users on `2.x` should upgrade to the latest `3.x` release using the [v2 to v3 migration guide](docs/migration/v2-to-v3.md).
 
 ## How publishing works
 
