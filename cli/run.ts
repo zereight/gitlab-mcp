@@ -27,6 +27,7 @@ import {
 import { emitStartupConfigWarnings } from "../config-startup.js";
 import { redactErrorResultUrls, selectToolMaskingEngine } from "../tools/call-tool.js";
 import { API_URL_SOURCE, configuredGitLabApiUrlErrors, GITLAB_API_URL } from "../config-api-url.js";
+import { isPlainTextToolResult } from "../tools/plain-text-results.js";
 import type { Logger } from "pino";
 import type { CliResolution } from "./router.js";
 import { initOAuthClient } from "../auth/init-oauth-client.js";
@@ -124,8 +125,7 @@ export async function runCliCommand(
       );
       const masked = maskCliToolResult(
         isMaskedByHandler(result) ? undefined : maskingEngine,
-        cli.toolName,
-        IS_REMOTE,
+        isPlainTextToolResult(cli.toolName, IS_REMOTE),
         redactErrorResultUrls(result)
       );
       const formatted = formatToolOutput({
