@@ -11,7 +11,7 @@ Full guide: `docs/getting-started/cli-without-mcp.md`.
 
 ## 1. Check credentials first
 
-Run `user whoami` (PAT or OAuth) or `doctor` (checks config without printing secrets; add `--probe` for a live `/user` check with a PAT):
+Run `user whoami` (PAT or OAuth) or `doctor` (checks local config; add `--probe` for a live `/user` check with a PAT):
 
 ```bash
 zereight-mcp-gitlab user whoami
@@ -19,8 +19,8 @@ zereight-mcp-gitlab doctor              # add --probe for a PAT live check
 ```
 
 - `user whoami` prints a user (or `doctor --probe` exits `0` with a PAT): credentials work, go to step 3.
-- `doctor` exits `1`: inspect the failed line in its report first (invalid `GITLAB_API_URL`, permission mode, network error, or missing credentials); reauthenticate in step 2 only if credentials failed. (`doctor --probe` does not send OAuth tokens, and `/user` rejects CI job tokens — use `user whoami` for OAuth sessions.)
-- `Missing GitLab credentials` (exit 2) or `401`: token missing, expired, or under-scoped — go to step 2.
+- `doctor` exits `1`: inspect the failed line in its report first (invalid `GITLAB_API_URL`, permission mode, network error, or missing credentials); reauthenticate in step 2 only if credentials failed. (`doctor --probe` does not send OAuth tokens — use `user whoami` for OAuth sessions; `/user` rejects CI job tokens even when valid.)
+- `Missing GitLab credentials` (exit 2) or `401` (with PAT/OAuth): token missing, expired, or under-scoped — go to step 2.
 - `command not found`: `npm install -g @zereight/mcp-gitlab` (or `brew tap zereight/gitlab-mcp https://github.com/zereight/gitlab-mcp && brew install zereight/gitlab-mcp/zereight-mcp-gitlab`).
 
 ## 2. Authenticate (ask the user which option)
@@ -64,7 +64,7 @@ Do not pass the token with `--token`; arguments are visible in `ps`.
 | Generate MCP client config | `setup --cursor` (or `--claude`; dry-run by default) |
 | Anything else | `tool <tool_name> --project-id <p> --args-json '{...}'` |
 
-Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need. Opt-in toolset commands (`pipeline *`, `mr pipelines`, etc.) require enabling their toolset when not already set — e.g. `GITLAB_TOOLSETS=core,pipelines` (or append to your existing `GITLAB_TOOLSETS`). Run `zereight-mcp-gitlab --help` or `<group> --help` for the full command list.
+Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need. Opt-in toolset commands require enabling their toolset when not already set — e.g. `GITLAB_TOOLSETS=core,merge_requests` for `mr pipelines`, `GITLAB_TOOLSETS=core,pipelines` for `pipeline *`, or `GITLAB_TOOLSETS=core,merge_requests,pipelines` for both (append to your existing `GITLAB_TOOLSETS`). Run `zereight-mcp-gitlab --help` or `<group> --help` for the full command list.
 
 ## Required input resolution
 
