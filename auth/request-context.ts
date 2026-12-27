@@ -73,6 +73,22 @@ export const sessionAuthStore = new AsyncLocalStorage<SessionAuth>();
 // This survives async boundaries where AsyncLocalStorage might not
 export const authBySession: Record<string, AuthData> = {};
 
+/** A copy of the stored credential of a session, to run one request with. */
+export function readSessionAuthContext(sessionId: string): SessionAuth | undefined {
+  const authData = authBySession[sessionId];
+  return authData
+    ? {
+        sessionId,
+        header: authData.header,
+        token: authData.token,
+        lastUsed: authData.lastUsed,
+        apiUrl: authData.apiUrl,
+        publicBaseUrl: authData.publicBaseUrl,
+        allowedProjectIds: authData.allowedProjectIds,
+      }
+    : undefined;
+}
+
 export function withPublicBaseUrl(
   authData: AuthData,
   publicBaseUrl?: string,

@@ -1,26 +1,25 @@
 import type { NodeStreamableHTTPServerTransport as StreamableTransport } from "@modelcontextprotocol/node";
 import type { NextFunction, Request, Response } from "express";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 import {
-  BASE_HEADERS,
   bindSessionProjectScope,
-  getFetchConfig,
-  parseProjectScopeHeader,
   SESSION_PROJECT_SCOPE_MISMATCH,
   sessionAuthStore,
-  authBySession,
-  updateSessionPublicBaseUrl,
+  readSessionAuthContext,
   withPublicBaseUrl,
-  type AuthData,
   type SessionAuth,
 } from "../auth/request-context.js";
+import {
+  createRequestCredentials,
+  hasHeaderAuth,
+  sessionOwnerKey,
+} from "../auth/request-credentials.js";
+import { createSessionAuthRegistry } from "../auth/session-auth.js";
 import { readMcpSessionIdHeader, redactSessionIdForLog } from "../auth/session-id.js";
 import {
-  ENABLE_DYNAMIC_API_URL,
   ENABLE_DYNAMIC_PROJECT_SCOPE,
   GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY,
-  GITLAB_ALLOWED_PROJECT_IDS,
   GITLAB_MCP_OAUTH,
   GITLAB_MCP_REQUEST_BODY_LIMIT,
   GITLAB_OAUTH_ALLOWED_GROUPS,
@@ -49,7 +48,6 @@ import { createGitLabOAuthProvider } from "../oauth-proxy.js";
 import { parseAllowedRedirectUris } from "../config-redirect-uris.js";
 import { getForwardedPublicBaseUrl } from "../utils/forwarded-public-base-url.js";
 import { normalizeProxyClientIpForRateLimit } from "../utils/proxy-client-ip.js";
-import { redactUrlSecretsInText } from "../utils/redact-url.js";
 import { isConstantTimeSecretMatch, sessionAuthTokensMatch } from "../utils/secret-match.js";
 import {
   looksLikeStatelessSessionId,
@@ -84,7 +82,6 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     hasStatelessSessionId,
     getFetch,
     registerDownloadProxyRoutes,
-    resolveTrustedGitLabApiUrl,
   } = deps;
   const {
     express,
@@ -101,7 +98,6 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   // names such as "constructor" from masquerading as live transports.
   const streamableTransports: Record<string, StreamableTransport> = Object.create(null);
 
-  const authTimeouts: Record<string, NodeJS.Timeout> = {};
   // Sessions with an open GET /mcp stream. The SDK allows one stream per session and
   // rejects a second GET with 409; that request must not touch the session's timer.
   const openGetStreams = new Set<string>();
@@ -130,20 +126,6 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   // Rate limiting per session
   const sessionRequestCounts: Record<string, { count: number; resetAt: number }> = {};
 
-  // MCP OAuth and REMOTE_AUTHORIZATION modes: the GitLab user each stateful
-  // session belongs to. Once set, it only changes when the session is cleaned up.
-  const sessionOwners: Record<string, string> = Object.create(null);
-
-  /**
-   * Validate token format and length
-   */
-  const validateToken = (token: string): boolean => {
-    // GitLab PAT format: glpat-xxxxx (min 20 chars)
-    if (token.length < 20) return false;
-    if (!/^[-a-zA-Z0-9_.]+$/.test(token)) return false;
-    return true;
-  };
-
   /**
    * Check rate limit for session
    */
@@ -164,298 +146,28 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     return true;
   };
 
-  /**
-   * Check whether the request carries a raw header auth token (Private-Token or JOB-TOKEN).
-   * Used to decide whether to bypass OAuth validation.
-   */
-  const hasHeaderAuth = (req: Request): boolean => {
-    return !!(
-      (req.headers["private-token"] as string | undefined) ||
-      (req.headers["job-token"] as string | undefined)
-    );
-  };
+  const {
+    parseAuthHeaders,
+    resolveAuthOwnerUpstream,
+    validateAuthDataUpstream,
+    checkAllowedGroups,
+  } = createRequestCredentials({
+    logger,
+    getFetch,
+    isAllowedGroupMember: token =>
+      (
+        (app as any)._mcpOAuthProvider as ReturnType<typeof createGitLabOAuthProvider>
+      ).isAllowedGroupMember(token),
+  });
 
-  /**
-   * Parse authentication from request headers
-   * Returns null if no auth found or invalid format
-   * Supports: Private-Token header, JOB-TOKEN header, Authorization Bearer header
-   * Priority: Private-Token > JOB-TOKEN > Authorization Bearer
-   */
-  const parseAuthHeaders = (req: Request): AuthData | null => {
-    const authHeader = (req.headers["authorization"] as string | undefined) || "";
-    const privateToken = (req.headers["private-token"] as string | undefined) || "";
-    const jobToken = (req.headers["job-token"] as string | undefined) || "";
-    const dynamicApiUrl = (req.headers["x-gitlab-api-url"] as string | undefined)?.trim();
-    const requestedProjectScope = (
-      req.headers["x-gitlab-allowed-project-ids"] as string | undefined
-    )?.trim();
-
-    let apiUrl = GITLAB_API_URL; // Default API URL
-    let allowedProjectIds: string[] | undefined;
-
-    // Only process the requested project scope if the feature is enabled
-    if (ENABLE_DYNAMIC_PROJECT_SCOPE && requestedProjectScope !== undefined) {
-      const scope = parseProjectScopeHeader(requestedProjectScope, GITLAB_ALLOWED_PROJECT_IDS);
-      if ("error" in scope) {
-        logger.warn(scope.error);
-        return null; // Reject an empty header, or one that tries to widen the configured allowlist
-      }
-      allowedProjectIds = scope.projectIds;
-    }
-
-    // Only process dynamic URL if the feature is enabled
-    if (ENABLE_DYNAMIC_API_URL && dynamicApiUrl) {
-      try {
-        apiUrl = resolveTrustedGitLabApiUrl(dynamicApiUrl);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "Invalid X-GitLab-API-URL";
-        logger.warn(
-          `Invalid X-GitLab-API-URL provided: ${redactUrlSecretsInText(dynamicApiUrl)}. ${reason}`
-        );
-        return null; // Reject if URL is malformed or not allowed
-      }
-    }
-
-    // Extract token — priority: Private-Token > JOB-TOKEN > Authorization Bearer
-    // PATs are preferred over job tokens because they carry broader permissions.
-    let token: string | null = null;
-    let header: "Authorization" | "Private-Token" | "JOB-TOKEN" | null = null;
-
-    if (privateToken) {
-      token = privateToken.trim();
-      header = "Private-Token";
-    } else if (jobToken) {
-      token = jobToken.trim();
-      header = "JOB-TOKEN";
-    } else if (authHeader) {
-      // Use \S+ instead of .+ to prevent ReDoS attacks
-      // \S+ only matches non-whitespace, so trim() is technically unnecessary,
-      // but we keep it for defensive coding and backward compatibility
-      const match = /^Bearer\s+(\S+)$/i.exec(authHeader);
-      if (match) {
-        token = match[1].trim();
-        header = "Authorization";
-      }
-    }
-
-    // Validate token and return AuthData object
-    if (token && header && validateToken(token)) {
-      return { header, token, lastUsed: Date.now(), apiUrl, allowedProjectIds };
-    }
-
-    return null;
-  };
-
-  /**
-   * Identify the GitLab user behind a credential. When GitLab does not report a
-   * user id, fall back to a digest of the token so only that exact token matches.
-   */
-  const sessionOwnerKey = (apiUrl: string, userId: unknown, token: string): string =>
-    typeof userId === "number" || typeof userId === "string"
-      ? `${apiUrl.replace(/\/$/, "")}#${userId}`
-      : `token:${createHash("sha256").update(token).digest("hex")}`;
-
-  /**
-   * Validate header auth against GitLab. Resolves to the session owner key of
-   * the token, or null when GitLab rejects it.
-   */
-  const resolveAuthOwnerUpstream = async (authData: AuthData): Promise<string | null> => {
-    const apiUrl = authData.apiUrl.replace(/\/$/, "");
-    const paths = authData.header === "JOB-TOKEN" ? ["user", "job"] : ["user"];
-    try {
-      for (const path of paths) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        try {
-          const response = await getFetch()(`${apiUrl}/${path}`, {
-            ...getFetchConfig(),
-            headers: {
-              ...BASE_HEADERS,
-              [authData.header]:
-                authData.header === "Authorization" ? `Bearer ${authData.token}` : authData.token,
-            },
-            signal: controller.signal as any,
-          });
-          if (response.ok) {
-            const body = (await response.json().catch(() => undefined)) as
-              { id?: unknown; user?: { id?: unknown } } | undefined;
-            const userId = path === "job" ? body?.user?.id : body?.id;
-            return sessionOwnerKey(apiUrl, userId, authData.token);
-          }
-        } finally {
-          clearTimeout(timeout);
-        }
-      }
-      return null;
-    } catch (error) {
-      logger.warn({ err: error }, "Remote auth token validation failed");
-      return null;
-    }
-  };
-
-  const validateAuthDataUpstream = async (authData: AuthData): Promise<boolean> =>
-    (await resolveAuthOwnerUpstream(authData)) !== null;
-
-  /**
-   * With GITLAB_OAUTH_ALLOWED_GROUPS set in MCP OAuth mode, credentials that do
-   * not pass through verifyAccessToken (Private-Token / JOB-TOKEN headers and
-   * sealed stateless session ids) get the same group check, using the OAuth
-   * provider's per-token membership cache. CI job tokens cannot list the
-   * user's groups, so they are refused. Returns null when access is allowed.
-   */
-  const checkAllowedGroups = async (
-    header: SessionAuthHeader,
-    token: string
-  ): Promise<{ status: number; body: { error: string; message: string } } | null> => {
-    if (!GITLAB_MCP_OAUTH || !GITLAB_OAUTH_ALLOWED_GROUPS) return null;
-    if (header === "JOB-TOKEN") {
-      return {
-        status: 403,
-        body: {
-          error: "JOB-TOKEN header not accepted",
-          message:
-            "GITLAB_OAUTH_ALLOWED_GROUPS is set and CI job tokens cannot be checked for group " +
-            "membership. Use OAuth or a Private-Token header instead.",
-        },
-      };
-    }
-    const provider = (app as any)._mcpOAuthProvider as ReturnType<typeof createGitLabOAuthProvider>;
-    try {
-      if (await provider.isAllowedGroupMember(token)) return null;
-    } catch (error) {
-      logger.warn({ err: error }, "Group membership lookup failed");
-      return {
-        status: 503,
-        body: {
-          error: "Group membership check unavailable",
-          message: "Could not verify group membership with GitLab. Please retry.",
-        },
-      };
-    }
-    return {
-      status: 403,
-      body: {
-        error: "Access denied",
-        message: "The token owner is not a member of an allowed group.",
-      },
-    };
-  };
-
-  /**
-   * Store a session's credential and bind the session to the credential's owner
-   * (`options.owner` when the caller already resolved it). A credential of another
-   * user than the bound owner is refused as "foreign".
-   *
-   * `authData.allowedProjectIds` is the scope the request asked for. It is bound
-   * against the session record as stored at write time, so a request that omits
-   * the header keeps a scope another request bound meanwhile, and a different
-   * scope is refused as "scope-mismatch".
-   */
-  const storeValidatedSessionAuth = async (
-    targetSessionId: string,
-    authData: AuthData,
-    publicBaseUrl?: string,
-    options?: { skipIfUnchanged?: boolean; owner?: string }
-  ): Promise<"stored" | "unchanged" | "invalid" | "foreign" | "scope-mismatch"> => {
-    const current = authBySession[targetSessionId];
-    if (options?.skipIfUnchanged && current && sessionAuthTokensMatch(current, authData)) {
-      // Same token: keep the stored auth but let an unscoped session narrow.
-      const allowedProjectIds = bindSessionProjectScope(
-        authData.allowedProjectIds,
-        current.allowedProjectIds
-      );
-      if (allowedProjectIds === null) {
-        return "scope-mismatch";
-      }
-      current.allowedProjectIds = allowedProjectIds;
-      current.lastUsed = Date.now();
-      updateSessionPublicBaseUrl(targetSessionId, publicBaseUrl);
-      setAuthTimeout(targetSessionId);
-      return "unchanged";
-    }
-    const owner = options?.owner ?? (await resolveAuthOwnerUpstream(authData));
-    if (owner === null) {
-      return "invalid";
-    }
-    // Read after the GitLab lookup: a concurrent request may have bound the session meanwhile.
-    const boundOwner = sessionOwners[targetSessionId];
-    if (boundOwner !== undefined && boundOwner !== owner) {
-      return "foreign";
-    }
-    const latest = authBySession[targetSessionId];
-    const allowedProjectIds = bindSessionProjectScope(
-      authData.allowedProjectIds,
-      latest?.allowedProjectIds
-    );
-    if (allowedProjectIds === null) {
-      return "scope-mismatch";
-    }
-    sessionOwners[targetSessionId] = owner;
-    authBySession[targetSessionId] = withPublicBaseUrl(
-      { ...authData, allowedProjectIds },
-      publicBaseUrl,
-      latest
-    );
-    setAuthTimeout(targetSessionId);
-    return "stored";
-  };
-
-  /**
-   * Set or reset timeout for session auth.
-   * After SESSION_TIMEOUT_SECONDS of inactivity, the auth token is removed
-   * and the Streamable HTTP transport is closed so the session slot is released.
-   */
-  const setAuthTimeout = (sessionId: string) => {
-    // Clear existing timeout if any
-    clearAuthTimeout(sessionId);
-
-    // Set new timeout
-    authTimeouts[sessionId] = setTimeout(() => {
-      const authData = authBySession[sessionId];
-      const transport = streamableTransports[sessionId];
-      if (authData || transport) {
-        logger.info(
-          authData
-            ? `Session ${redactSessionIdForLog(sessionId)}: auth token expired after ${SESSION_TIMEOUT_SECONDS}s of inactivity`
-            : REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH
-              ? `Session ${redactSessionIdForLog(sessionId)}: unauthenticated discovery expired after ${SESSION_TIMEOUT_SECONDS}s`
-              : `Session ${redactSessionIdForLog(sessionId)}: closed after ${SESSION_TIMEOUT_SECONDS}s of inactivity`
-        );
-        delete authBySession[sessionId];
-        delete authTimeouts[sessionId];
-        metrics.expiredSessions++;
-        // Close the transport to free the slot; without this, stale sessions accumulate and exhaust MAX_SESSIONS.
-        if (transport) {
-          transport.close().catch(err => {
-            logger.error(
-              `Error closing transport for expired session ${redactSessionIdForLog(sessionId)}:`,
-              err
-            );
-          });
-        }
-      }
-    }, SESSION_TIMEOUT_SECONDS * 1000);
-  };
-
-  /**
-   * Clear timeout for session auth
-   */
-  const clearAuthTimeout = (sessionId: string) => {
-    const timeout = authTimeouts[sessionId];
-    if (timeout) {
-      clearTimeout(timeout);
-      delete authTimeouts[sessionId];
-    }
-  };
-
-  /**
-   * Clean up session auth data
-   */
-  const cleanupSessionAuth = (sessionId: string) => {
-    delete authBySession[sessionId];
-    delete sessionOwners[sessionId];
-    clearAuthTimeout(sessionId);
-  };
+  const sessions = createSessionAuthRegistry({
+    logger,
+    resolveAuthOwnerUpstream,
+    getTransport: sessionId => streamableTransports[sessionId],
+    onExpired: () => {
+      metrics.expiredSessions++;
+    },
+  });
 
   /**
    * Stateless-mode handler for /mcp POSTs.
@@ -472,7 +184,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
    *   3. We assign `transport.sessionId = <sealed>` so the SDK emits the
    *      Mcp-Session-Id response header for the client to echo back.
    *   4. The AsyncLocalStorage auth context is populated from the derived
-   *      auth, bypassing authBySession / authTimeouts entirely.
+   *      auth, bypassing the session registry entirely.
    *
    * Rate limiting is explicitly disabled in stateless mode (per-pod counters
    * would yield a loose global bound — operators can rate-limit upstream).
@@ -623,7 +335,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     // Always mint a fresh sid so the embedded iat advances on every request.
     // This makes OAUTH_STATELESS_SESSION_TTL_SECONDS behave as an inactivity
     // timeout rather than an absolute-age cap — matching the legacy
-    // setAuthTimeout semantics. Reusing the incoming sid would regress
+    // session timeout semantics. Reusing the incoming sid would regress
     // long-lived sessions that authenticate via sealed-sid replay (typical
     // REMOTE_AUTHORIZATION flow after init).
     const freshSid = mintSessionId(material, {
@@ -932,10 +644,10 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             return;
           }
           const sessionId = readMcpSessionIdHeader(req);
-          const cached = sessionId ? authBySession[sessionId] : undefined;
+          const cached = sessionId ? sessions.get(sessionId) : undefined;
           const owner =
             sessionId && cached && sessionAuthTokensMatch(cached, authData)
-              ? sessionOwners[sessionId]
+              ? sessions.ownerOf(sessionId)
               : await resolveAuthOwnerUpstream(authData);
           if (owner === null) {
             res.status(401).json({
@@ -1001,20 +713,13 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       : undefined;
   };
 
-  const bindSessionOwner = (sessionId: string, req: Request, res: Response) => {
-    const owner = readRequestOwner(req, res);
-    if (owner !== undefined) {
-      sessionOwners[sessionId] = owner;
-    }
-  };
-
   // In MCP OAuth mode a stateful session belongs to the GitLab user who opened it.
   // A credential for another user gets the same 404 as an unknown session, so it
   // can neither use, stream from, nor close the session. A refreshed token for the
   // same user still matches.
   const rejectForeignOAuthSession = (req: Request, res: Response, next: NextFunction) => {
     const sessionId = readMcpSessionIdHeader(req);
-    const owner = sessionId ? sessionOwners[sessionId] : undefined;
+    const owner = sessionId ? sessions.ownerOf(sessionId) : undefined;
     if (owner !== undefined && readRequestOwner(req, res) !== owner) {
       metrics.authFailures++;
       res.status(404).json({ error: "Session not found" });
@@ -1029,7 +734,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   // from the stored one is looked up at GitLab.
   const rejectForeignRemoteSession = async (req: Request, res: Response, next: NextFunction) => {
     const sessionId = readMcpSessionIdHeader(req);
-    const owner = sessionId ? sessionOwners[sessionId] : undefined;
+    const owner = sessionId ? sessions.ownerOf(sessionId) : undefined;
     if (!sessionId || owner === undefined) {
       next();
       return;
@@ -1048,7 +753,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       });
       return;
     }
-    const stored = authBySession[sessionId];
+    const stored = sessions.get(sessionId);
     const requestOwner =
       stored && sessionAuthTokensMatch(stored, authData)
         ? owner
@@ -1089,7 +794,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       // Track request
       metrics.requestsProcessed++;
 
-      // Stateless-mode branch: bypass authBySession / streamableTransports
+      // Stateless-mode branch: bypass the session registry / streamableTransports
       // entirely and derive the session auth from either the current request
       // headers (init) or a sealed Mcp-Session-Id (subsequent requests).
       // Rate limiting is disabled here because there is no shared counter.
@@ -1166,7 +871,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
           GITLAB_ALLOW_UNAUTHENTICATED_TOOL_DISCOVERY &&
           isUnauthenticatedDiscoveryRequestBody(req.body);
 
-        if (sessionId && !authBySession[sessionId]) {
+        if (sessionId && !sessions.get(sessionId)) {
           // New session: require auth headers unless public discovery was explicitly enabled.
           if (!authData && !allowUnauthenticatedDiscovery) {
             metrics.authFailures++;
@@ -1179,7 +884,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
           }
           // Store auth only when provided. Public discovery intentionally leaves the session unauthenticated.
           if (authData) {
-            const result = await storeValidatedSessionAuth(sessionId, authData, publicBaseUrl, {
+            const result = await sessions.storeValidated(sessionId, authData, publicBaseUrl, {
               owner: res.locals.sessionOwner,
             });
             if (result === "invalid") {
@@ -1207,10 +912,10 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             }
           } else if (allowUnauthenticatedDiscovery) {
             // Schedule cleanup for unauthenticated discovery sessions to prevent slot exhaustion
-            setAuthTimeout(sessionId);
+            sessions.restartTimeout(sessionId);
           }
         } else if (sessionId && authData) {
-          const result = await storeValidatedSessionAuth(sessionId, authData, publicBaseUrl, {
+          const result = await sessions.storeValidated(sessionId, authData, publicBaseUrl, {
             skipIfUnchanged: true,
             owner: res.locals.sessionOwner,
           });
@@ -1237,11 +942,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
               `Session ${redactSessionIdForLog(sessionId)}: updated ${authData.header} header`
             );
           }
-        } else if (sessionId && authBySession[sessionId]) {
+        } else if (sessionId && sessions.get(sessionId)) {
           // Existing session with stored auth: update last used time and reset timeout
-          authBySession[sessionId].lastUsed = Date.now();
-          updateSessionPublicBaseUrl(sessionId, publicBaseUrl);
-          setAuthTimeout(sessionId);
+          sessions.refresh(sessionId, publicBaseUrl);
         } else if (!sessionId && !authData) {
           // First request without session - will fail in initialization
         }
@@ -1256,53 +959,44 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
 
         if (headerAuthData) {
           if (headerAuthData && sessionId) {
-            if (!authBySession[sessionId]) {
-              authBySession[sessionId] = withPublicBaseUrl(headerAuthData, publicBaseUrl);
-              bindSessionOwner(sessionId, req, res);
+            if (!sessions.get(sessionId)) {
+              sessions.open(
+                sessionId,
+                withPublicBaseUrl(headerAuthData, publicBaseUrl),
+                readRequestOwner(req, res)
+              );
               logger.info(
                 `Session ${redactSessionIdForLog(sessionId)}: stored ${headerAuthData.header} header (header auth)`
               );
-              setAuthTimeout(sessionId);
             } else {
-              const allowedProjectIds = bindSessionProjectScope(
-                headerAuthData.allowedProjectIds,
-                authBySession[sessionId].allowedProjectIds
-              );
-              if (allowedProjectIds === null) {
+              if (!sessions.replace(sessionId, headerAuthData, publicBaseUrl)) {
                 metrics.authFailures++;
                 res.status(401).json(SESSION_PROJECT_SCOPE_MISMATCH);
                 return;
               }
-              authBySession[sessionId] = withPublicBaseUrl(
-                { ...headerAuthData, allowedProjectIds },
-                publicBaseUrl,
-                authBySession[sessionId]
-              );
-              setAuthTimeout(sessionId);
             }
           }
         } else {
           const authInfo = req.auth;
           if (authInfo?.token && sessionId) {
-            if (!authBySession[sessionId]) {
-              authBySession[sessionId] = {
-                header: "Authorization",
-                token: authInfo.token,
-                lastUsed: Date.now(),
-                apiUrl: GITLAB_API_URL,
-                publicBaseUrl,
-              };
-              bindSessionOwner(sessionId, req, res);
+            if (!sessions.get(sessionId)) {
+              sessions.open(
+                sessionId,
+                {
+                  header: "Authorization",
+                  token: authInfo.token,
+                  lastUsed: Date.now(),
+                  apiUrl: GITLAB_API_URL,
+                  publicBaseUrl,
+                },
+                readRequestOwner(req, res)
+              );
               logger.info(
                 `Session ${redactSessionIdForLog(sessionId)}: stored OAuth token (client: ${authInfo.clientId})`
               );
-              setAuthTimeout(sessionId);
             } else {
               // Update token on every request — the client may have refreshed it
-              authBySession[sessionId].token = authInfo.token;
-              authBySession[sessionId].lastUsed = Date.now();
-              updateSessionPublicBaseUrl(sessionId, publicBaseUrl);
-              setAuthTimeout(sessionId);
+              sessions.refresh(sessionId, publicBaseUrl, authInfo.token);
             }
           }
         }
@@ -1317,7 +1011,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
         sessionId &&
         streamableTransports[sessionId]
       ) {
-        setAuthTimeout(sessionId);
+        sessions.restartTimeout(sessionId);
       }
 
       // Handle request with proper AsyncLocalStorage context
@@ -1345,52 +1039,58 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
                 // Server-side token mode: no per-session auth, but the session still
                 // expires after SESSION_TIMEOUT_SECONDS without activity.
                 if (!REMOTE_AUTHORIZATION && !GITLAB_MCP_OAUTH) {
-                  setAuthTimeout(newSessionId);
+                  sessions.restartTimeout(newSessionId);
                 }
 
                 // Store auth for newly created session in remote mode
-                if (REMOTE_AUTHORIZATION && !authBySession[newSessionId]) {
+                if (REMOTE_AUTHORIZATION && !sessions.get(newSessionId)) {
                   const authData = parseAuthHeaders(req);
                   if (authData && newRemoteAuthOwner !== null) {
-                    sessionOwners[newSessionId] = newRemoteAuthOwner;
-                    authBySession[newSessionId] = withPublicBaseUrl(authData, publicBaseUrl);
+                    sessions.open(
+                      newSessionId,
+                      withPublicBaseUrl(authData, publicBaseUrl),
+                      newRemoteAuthOwner
+                    );
                     logger.info(
                       `Session ${redactSessionIdForLog(newSessionId)}: stored ${authData.header} header`
                     );
-                    setAuthTimeout(newSessionId);
                   } else if (unauthenticatedDiscoveryRequested) {
-                    setAuthTimeout(newSessionId);
+                    sessions.restartTimeout(newSessionId);
                   }
                 }
 
                 // Store OAuth token for newly created session in MCP OAuth mode.
                 // If Private-Token or JOB-TOKEN headers are present, prefer them.
-                if (GITLAB_MCP_OAUTH && !authBySession[newSessionId]) {
+                if (GITLAB_MCP_OAUTH && !sessions.get(newSessionId)) {
                   if (hasHeaderAuth(req)) {
                     const authData = parseAuthHeaders(req);
                     if (authData) {
-                      authBySession[newSessionId] = withPublicBaseUrl(authData, publicBaseUrl);
-                      bindSessionOwner(newSessionId, req, res);
+                      sessions.open(
+                        newSessionId,
+                        withPublicBaseUrl(authData, publicBaseUrl),
+                        readRequestOwner(req, res)
+                      );
                       logger.info(
                         `Session ${redactSessionIdForLog(newSessionId)}: stored ${authData.header} header (header auth)`
                       );
-                      setAuthTimeout(newSessionId);
                     }
                   } else {
                     const authInfo = req.auth;
                     if (authInfo?.token) {
-                      authBySession[newSessionId] = {
-                        header: "Authorization",
-                        token: authInfo.token,
-                        lastUsed: Date.now(),
-                        apiUrl: GITLAB_API_URL,
-                        publicBaseUrl,
-                      };
-                      bindSessionOwner(newSessionId, req, res);
+                      sessions.open(
+                        newSessionId,
+                        {
+                          header: "Authorization",
+                          token: authInfo.token,
+                          lastUsed: Date.now(),
+                          apiUrl: GITLAB_API_URL,
+                          publicBaseUrl,
+                        },
+                        readRequestOwner(req, res)
+                      );
                       logger.info(
                         `Session ${redactSessionIdForLog(newSessionId)}: stored OAuth token (client: ${authInfo.clientId})`
                       );
-                      setAuthTimeout(newSessionId);
                     }
                   }
                 }
@@ -1407,9 +1107,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
                 delete streamableTransports[sid];
                 metrics.activeSessions--;
                 openGetStreams.delete(sid);
-                clearAuthTimeout(sid);
+                sessions.clearTimeoutOf(sid);
                 if (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) {
-                  cleanupSessionAuth(sid);
+                  sessions.cleanup(sid);
                   delete sessionRequestCounts[sid];
                   logger.info(`Session ${redactSessionIdForLog(sid)}: cleaned up auth mapping`);
                 }
@@ -1434,18 +1134,11 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       };
 
       // Execute with auth context in remote mode (REMOTE_AUTHORIZATION or GITLAB_MCP_OAUTH)
-      if ((REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId && authBySession[sessionId]) {
-        const authData = authBySession[sessionId];
-        const ctx: SessionAuth = {
-          sessionId,
-          header: authData.header,
-          token: authData.token,
-          lastUsed: authData.lastUsed,
-          apiUrl: authData.apiUrl,
-          publicBaseUrl: authData.publicBaseUrl,
-          allowedProjectIds: authData.allowedProjectIds,
-        };
-
+      const ctx =
+        (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) && sessionId
+          ? readSessionAuthContext(sessionId)
+          : undefined;
+      if (ctx) {
         // Run the entire request handling within AsyncLocalStorage context
         await sessionAuthStore.run(ctx, handleRequest);
       } else {
@@ -1509,8 +1202,8 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       metrics.requestsProcessed++;
 
       const usesPerSessionAuth = REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH;
-      if (usesPerSessionAuth && authBySession[sessionId]) {
-        authBySession[sessionId].lastUsed = Date.now();
+      if (usesPerSessionAuth) {
+        sessions.markUsed(sessionId);
       }
       // Listening on GET /mcp is session activity. Pause inactivity expiry for
       // the life of the SSE stream so list_changed can still be pushed. A second GET
@@ -1518,7 +1211,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       const ownsStream = !openGetStreams.has(sessionId);
       if (ownsStream) {
         openGetStreams.add(sessionId);
-        clearAuthTimeout(sessionId);
+        sessions.clearTimeoutOf(sessionId);
       }
 
       const handleGetRequest = async () => {
@@ -1536,17 +1229,8 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       };
 
       try {
-        if (usesPerSessionAuth && authBySession[sessionId]) {
-          const authData = authBySession[sessionId];
-          const ctx: SessionAuth = {
-            sessionId,
-            header: authData.header,
-            token: authData.token,
-            lastUsed: authData.lastUsed,
-            apiUrl: authData.apiUrl,
-            publicBaseUrl: authData.publicBaseUrl,
-            allowedProjectIds: authData.allowedProjectIds,
-          };
+        const ctx = usesPerSessionAuth ? readSessionAuthContext(sessionId) : undefined;
+        if (ctx) {
           await sessionAuthStore.run(ctx, handleGetRequest);
         } else {
           await handleGetRequest();
@@ -1555,7 +1239,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
         if (ownsStream) {
           openGetStreams.delete(sessionId);
           if (streamableTransports[sessionId]) {
-            setAuthTimeout(sessionId);
+            sessions.restartTimeout(sessionId);
           }
         }
       }
@@ -1565,7 +1249,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   const getMetricsSnapshot = () => ({
     ...metrics,
     activeSessions: Object.keys(streamableTransports).length,
-    authenticatedSessions: Object.keys(authBySession).length,
+    authenticatedSessions: sessions.authenticatedCount(),
     gitlabClientPool: clientPool.getStats(),
     uptime: process.uptime(),
     memoryUsage: process.memoryUsage(),
@@ -1632,7 +1316,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             `Explicitly closed session via DELETE request: ${redactSessionIdForLog(sessionId)}`
           );
           if (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) {
-            cleanupSessionAuth(sessionId);
+            sessions.cleanup(sessionId);
             delete sessionRequestCounts[sessionId];
             logger.info(
               `Session ${redactSessionIdForLog(sessionId)}: cleaned up auth mapping on DELETE`
@@ -1685,7 +1369,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
         if (transport) {
           await transport.close();
           if (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) {
-            cleanupSessionAuth(sessionId);
+            sessions.cleanup(sessionId);
             delete sessionRequestCounts[sessionId];
           }
         }
@@ -1697,9 +1381,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     await Promise.allSettled(closePromises);
 
     // Clear all timeouts
-    Object.keys(authTimeouts).forEach(sessionId => {
-      clearAuthTimeout(sessionId);
-    });
+    sessions.clearAllTimeouts();
 
     clientPool.closeAll();
     logger.info("Graceful shutdown complete");
