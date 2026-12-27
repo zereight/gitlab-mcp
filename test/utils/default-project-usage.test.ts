@@ -4,7 +4,7 @@ import { getManagedMaskingProjectIds } from "../../masking/project-scope.js";
 import {
   DEFAULT_PROJECT_USAGE_BY_TOOL,
   toolUsesDefaultProject,
-} from "../../masking/default-project-usage.js";
+} from "../../tools/default-project-usage.js";
 import { allTools } from "../../tools/registry.js";
 
 type OracleSchema = { required?: string[] } | undefined;

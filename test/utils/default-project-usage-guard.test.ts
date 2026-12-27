@@ -1,5 +1,5 @@
 /**
- * Static guard for masking/default-project-usage.ts.
+ * Static guard for tools/default-project-usage.ts.
  *
  * Fails when a tool with an optional project_id can reach getEffectiveProjectId but has no
  * entry in DEFAULT_PROJECT_USAGE_BY_TOOL. Such a tool could otherwise pick up the default project
@@ -30,7 +30,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { DEFAULT_PROJECT_USAGE_BY_TOOL } from "../../masking/default-project-usage.js";
+import { DEFAULT_PROJECT_USAGE_BY_TOOL } from "../../tools/default-project-usage.js";
 import { allTools } from "../../tools/registry.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -210,7 +210,7 @@ describe("default-project usage guard", () => {
     assert.deepEqual(
       undeclared,
       [],
-      `add these to DEFAULT_PROJECT_USAGE_BY_TOOL in masking/default-project-usage.ts (use "never" if the default must not be masked): ${undeclared.join(", ")}`
+      `add these to DEFAULT_PROJECT_USAGE_BY_TOOL in tools/default-project-usage.ts (use "never" if the default must not be masked): ${undeclared.join(", ")}`
     );
   });
 });
