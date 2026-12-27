@@ -593,6 +593,7 @@ Streamable HTTP 会话在所有模式下都使用同一个 `SESSION_TIMEOUT_SECO
 ```bash
 docker run -d \
   -e HOST=0.0.0.0 \
+  -e MCP_ALLOWED_HOSTS="<your-host>:3333" \
   -e STREAMABLE_HTTP=true \
   -e REMOTE_AUTHORIZATION=true \
   -e GITLAB_API_URL="https://gitlab.com/api/v4" \
@@ -601,6 +602,8 @@ docker run -d \
   -p 3333:3002 \
   zereight050/gitlab-mcp
 ```
+
+此示例对外发布 `3333` 端口。请将 `MCP_ALLOWED_HOSTS` 设为客户端访问的主机和端口（或将 `MCP_SERVER_URL` 设为公开 URL），否则远程 `/mcp` 请求会因 `403 Host header is not allowed` 而失败。
 
 **客户端配置：**
 

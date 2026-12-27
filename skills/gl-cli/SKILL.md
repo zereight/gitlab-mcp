@@ -11,16 +11,17 @@ Full guide: `docs/getting-started/cli-without-mcp.md`.
 
 ## 1. Check credentials first
 
-Run this before anything else and read the result:
+Run `doctor` (never prints secrets) or `user whoami` before anything else:
 
 ```bash
+zereight-mcp-gitlab doctor --probe
 zereight-mcp-gitlab user whoami
 ```
 
-- Prints a user: credentials work, go to step 3.
-- `Missing GitLab credentials` (exit 2): go to step 2.
+- `doctor --probe` exits `0` / `user whoami` prints a user: credentials work, go to step 3.
+- `Missing GitLab credentials` (exit 2) or `doctor` exits `1`: go to step 2.
 - `401`: token expired or under-scoped, redo step 2.
-- `command not found`: `npm install -g @zereight/mcp-gitlab`.
+- `command not found`: `npm install -g @zereight/mcp-gitlab` (or `brew install zereight/gitlab-mcp/zereight-mcp-gitlab`).
 
 ## 2. Authenticate (ask the user which option)
 
@@ -45,7 +46,7 @@ export GITLAB_USE_OAUTH=true    # needed on every later CLI call
 
 Do not pass the token with `--token`; arguments are visible in `ps`.
 
-## 3. Read merge requests
+## 3. Read merge requests, issues, and pipelines
 
 | Goal | Command |
 | --- | --- |
@@ -56,9 +57,14 @@ Do not pass the token with `--token`; arguments are visible in `ps`.
 | Review threads | `mr discussions --project-id <p> --mr-iid <n>` |
 | MR pipelines | `mr pipelines --project-id <p> --mr-iid <n>` |
 | Approval state | `mr approvals --project-id <p> --mr-iid <n>` |
+| List / view issues | `issue list --project-id <p> --state opened` / `issue view --project-id <p> --issue-iid <n>` |
+| Your assigned issues | `issue mine` |
+| Pipelines & job logs | `pipeline list --project-id <p>` / `pipeline jobs --project-id <p> --pipeline-id <id>` / `pipeline log --project-id <p> --job-id <id>` |
+| List / view projects | `project list` / `project view --project-id <p>` |
+| Generate MCP client config | `setup --cursor` (or `--claude`; dry-run by default) |
 | Anything else | `tool <tool_name> --project-id <p> --args-json '{...}'` |
 
-Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need.
+Prefix every command with `zereight-mcp-gitlab`. Add `--output json` when parsing the result. For large MRs use `mr files` first, then diff only the files you need. Run `zereight-mcp-gitlab --help` or `<group> --help` for the full command list.
 
 ## Required input resolution
 
@@ -68,7 +74,8 @@ If the project or MR number is missing, get it from the user, or discover it wit
 ## Safety
 
 - Default to read-only: `export GITLAB_PERMISSION_MODE=readonly`. Writes (`mr approve`, `mr merge`, `mr note`, `mr update`, `mr create`) are refused with exit 2.
-- Destructive commands need `--yes`. Only add it after the user confirms that exact action in the current message.
+- CLI runs follow the same tool exposure filters (`GITLAB_TOOLSETS`, `GITLAB_TOOLS`, `GITLAB_DENIED_TOOLS_REGEX`, `GITLAB_TOOL_POLICY_HIDDEN`) and per-tool masking policy (`GITLAB_MASKING_ENABLED=true`, including error masking) as MCP.
+- Destructive commands and `GITLAB_TOOL_POLICY_APPROVE` tools need `--yes`. Only add it after the user confirms that exact action in the current message.
 - Do not run `mr merge` or `mr approve` unless the user named that action.
 
 ## Not covered here
