@@ -630,17 +630,22 @@ When using `REMOTE_AUTHORIZATION=true`, the MCP server can support multiple user
 **Setup Example:**
 
 ```bash
-# Start server with remote authorization
+# Start server with remote authorization.
+# MCP_ALLOWED_HOSTS must list the host:port clients use to reach the server
+# (for example 192.168.1.20:3333 or gitlab-mcp.example.com).
 docker run -d \
   -e HOST=0.0.0.0 \
   -e STREAMABLE_HTTP=true \
   -e REMOTE_AUTHORIZATION=true \
+  -e MCP_ALLOWED_HOSTS="<your-host>:3333" \
   -e GITLAB_API_URL="https://gitlab.com/api/v4" \
   -e GITLAB_PERMISSION_MODE=readonly \
   -e SESSION_TIMEOUT_SECONDS=3600 \
   -p 3333:3002 \
   zereight050/gitlab-mcp
 ```
+
+With `HOST=0.0.0.0`, `/mcp` only accepts loopback `Host` headers plus the hosts listed in `MCP_ALLOWED_HOSTS` or `MCP_SERVER_URL`. Replace `<your-host>:3333` with the hostname or IP your clients connect to; a request with any other `Host` gets `403 Host header is not allowed`. If clients reach the server through a public HTTPS URL, set `MCP_SERVER_URL` to that URL instead.
 
 **Client Configuration:**
 

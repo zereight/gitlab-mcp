@@ -593,16 +593,22 @@ Streamable HTTP 세션도 모든 모드에서 같은 `SESSION_TIMEOUT_SECONDS` �
 **설정 예시:**
 
 ```bash
+# 원격 인증으로 서버 시작.
+# MCP_ALLOWED_HOSTS에는 클라이언트가 서버에 접속할 때 쓰는 호스트:포트를 지정합니다
+# (예: 192.168.1.20:3333 또는 gitlab-mcp.example.com).
 docker run -d \
   -e HOST=0.0.0.0 \
   -e STREAMABLE_HTTP=true \
   -e REMOTE_AUTHORIZATION=true \
+  -e MCP_ALLOWED_HOSTS="<your-host>:3333" \
   -e GITLAB_API_URL="https://gitlab.com/api/v4" \
   -e GITLAB_PERMISSION_MODE=readonly \
   -e SESSION_TIMEOUT_SECONDS=3600 \
   -p 3333:3002 \
   zereight050/gitlab-mcp
 ```
+
+`HOST=0.0.0.0`일 때 `/mcp`는 루프백 `Host` 헤더와 `MCP_ALLOWED_HOSTS` 또는 `MCP_SERVER_URL`에 나열된 호스트만 허용합니다. `<your-host>:3333`을 클라이언트가 접속하는 호스트 이름이나 IP로 바꾸세요. 그 밖의 `Host`로 보낸 요청은 `403 Host header is not allowed`를 받습니다. 클라이언트가 공개 HTTPS URL로 서버에 접속한다면 대신 `MCP_SERVER_URL`에 그 URL을 설정하세요.
 
 **클라이언트 설정:**
 
