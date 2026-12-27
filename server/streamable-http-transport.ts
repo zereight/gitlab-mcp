@@ -6,6 +6,7 @@ import {
   BASE_HEADERS,
   bindSessionProjectScope,
   getFetchConfig,
+  parseProjectScopeHeader,
   SESSION_PROJECT_SCOPE_MISMATCH,
   sessionAuthStore,
   authBySession,
@@ -13,7 +14,8 @@ import {
   withPublicBaseUrl,
   type AuthData,
   type SessionAuth,
-} from "./gitlab-request-context.js";
+} from "../auth/request-context.js";
+import { readMcpSessionIdHeader, redactSessionIdForLog } from "../auth/session-id.js";
 import {
   ENABLE_DYNAMIC_API_URL,
   ENABLE_DYNAMIC_PROJECT_SCOPE,
@@ -62,10 +64,7 @@ import { formatPrometheusMetrics } from "./metrics.js";
 import {
   isInitializationRequestBody,
   isUnauthenticatedDiscoveryRequestBody,
-  parseProjectScopeHeader,
   readAcceptHeader,
-  readMcpSessionIdHeader,
-  redactSessionIdForLog,
 } from "./request-helpers.js";
 import { requireMcpHostAndOrigin } from "./mcp-host-guard.js";
 import { colorGreen, colorReset, type TransportDeps } from "./transport-shared.js";

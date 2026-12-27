@@ -3,11 +3,10 @@ import assert from "node:assert";
 import {
   isInitializationRequestBody,
   isUnauthenticatedDiscoveryRequestBody,
-  parseProjectScopeHeader,
   readAcceptHeader,
-  readMcpSessionIdHeader,
-  redactSessionIdForLog,
 } from "../../server/request-helpers.js";
+import { parseProjectScopeHeader } from "../../auth/request-context.js";
+import { readMcpSessionIdHeader, redactSessionIdForLog } from "../../auth/session-id.js";
 
 describe("streamable request helpers", () => {
   test("redacts stateless session ids and truncates legacy ids", () => {

@@ -19,11 +19,7 @@ import { loadNetscapeCookies } from "../utils/netscape-cookie-jar.js";
 import { wrapWithAuthRetry, type FetchFn } from "../auth-retry.js";
 import { wrapWithValidatedRedirects } from "../utils/safe-redirect-fetch.js";
 import { ensureOAuthToken, type GitLabOAuth } from "../oauth.js";
-import {
-  buildAuthHeaders,
-  getEffectiveApiUrl,
-  getFetchConfig,
-} from "../server/gitlab-request-context.js";
+import { buildAuthHeaders, getEffectiveApiUrl, getFetchConfig } from "./request-context.js";
 
 export interface SessionStoreDeps {
   logger: Logger;

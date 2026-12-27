@@ -12,7 +12,7 @@
 import type { Response as UndiciResponse } from "undici";
 import type { FetchFn } from "../auth-retry.js";
 import { AddSpentTimeSchema, GitLabTimeStatsSchema, SetTimeEstimateSchema } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 
 export interface TimeTrackingToolDeps {

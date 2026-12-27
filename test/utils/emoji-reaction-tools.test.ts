@@ -18,7 +18,7 @@ for (const key of [
 }
 process.env.GITLAB_PERSONAL_ACCESS_TOKEN = "test-token-emoji-reactions-0000";
 
-const context = await import("../../server/gitlab-request-context.js");
+const context = await import("../../auth/request-context.js");
 const emojiReactions = await import("../../tools/emoji-reactions.js");
 const { allTools } = await import("../../tools/registry.js");
 const { ToolInputError } = await import("../../utils/tool-input-error.js");

@@ -17,7 +17,7 @@ import {
   type GitLabTodo,
   type ListTodosOptions,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { appendFilterParams } from "../utils/tool-args.js";
 
 export interface TodoToolDeps {

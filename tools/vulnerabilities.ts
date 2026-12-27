@@ -8,7 +8,7 @@
  * index.ts owns the GraphQL executor, the project path resolver and the
  * ProjectAccessDeniedError factory (the class stays in index.ts for its instanceof checks),
  * and hands them over once with configureVulnerabilityTools(). The allowlist guard reads
- * GITLAB_ALLOWED_PROJECT_IDS through server/gitlab-request-context.
+ * GITLAB_ALLOWED_PROJECT_IDS through auth/request-context.
  */
 import { z } from "zod";
 import {
@@ -17,7 +17,7 @@ import {
   GetVulnerabilitySchema,
   ListProjectVulnerabilitiesSchema,
 } from "../schemas.js";
-import { getEffectiveAllowedProjectIds } from "../server/gitlab-request-context.js";
+import { getEffectiveAllowedProjectIds } from "../auth/request-context.js";
 import { withRecoveryHint } from "../utils/error-hints.js";
 import { ToolInputError } from "../utils/tool-input-error.js";
 

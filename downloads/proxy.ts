@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Express, Request, Response } from "express";
 import { fetch as undiciFetch, type Dispatcher } from "undici";
-import { parseProjectScopeHeader } from "../server/request-helpers.js";
+import { parseProjectScopeHeader } from "../auth/request-context.js";
 import { decryptDownloadToken } from "../utils/download-token.js";
 import { fetchWithValidatedRedirects, UnsafeRedirectError } from "../utils/safe-redirect-fetch.js";
 import { uploadFilenameForms } from "../utils/url.js";

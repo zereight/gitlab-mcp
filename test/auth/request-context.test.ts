@@ -18,7 +18,7 @@ for (const key of [
 }
 process.env.GITLAB_PERSONAL_ACCESS_TOKEN = "test-token-request-context-0000";
 
-const context = await import("../../server/gitlab-request-context.js");
+const context = await import("../../auth/request-context.js");
 
 const DEFAULT_API_URL = "https://gitlab.example.com/api/v4";
 const fakeDispatcher = {} as Dispatcher;

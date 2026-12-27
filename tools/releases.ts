@@ -21,7 +21,7 @@ import {
   UpdateReleaseSchema,
   type GitLabRelease,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import {
   fetchWithValidatedRedirects,
   type FetchWithValidatedRedirectsOptions,

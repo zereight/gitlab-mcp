@@ -40,7 +40,7 @@ import {
   getEffectiveAllowedProjectIds,
   getEffectiveApiUrl,
   getFetchConfig,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { markToolResultAsAuditFailure } from "../utils/audit-log.js";
 import { withRecoveryHint } from "../utils/error-hints.js";
 import { describeFetchTransportError } from "../utils/health-check-transport-error.js";

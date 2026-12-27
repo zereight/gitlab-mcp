@@ -14,7 +14,7 @@ import {
   OrbitStatusSchema,
   OrbitToolsSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 
 export interface OrbitToolDeps {
   /** The auth-retry fetch from index.ts, re-read on every call because it is reassigned. */

@@ -19,7 +19,7 @@ import type { GitLabOAuth } from "../../oauth.js";
 import { UnsafeRedirectError } from "../../utils/safe-redirect-fetch.js";
 
 type SessionStore = typeof import("../../auth/session-store.js");
-type RequestContext = typeof import("../../server/gitlab-request-context.js");
+type RequestContext = typeof import("../../auth/request-context.js");
 
 const logs: { level: string; msg: string }[] = [];
 const recordTo =
@@ -92,7 +92,7 @@ before(async () => {
   }
 
   store = await import("../../auth/session-store.js");
-  const requestContext: RequestContext = await import("../../server/gitlab-request-context.js");
+  const requestContext: RequestContext = await import("../../auth/request-context.js");
   requestContext.configureGitLabRequestContext({
     logger,
     getDefaultApiUrl: () => apiUrl,

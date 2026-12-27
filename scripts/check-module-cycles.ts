@@ -5,7 +5,7 @@
  * Run with: npm run check:module-cycles
  *
  * Module groups (first matching rule wins):
- *   auth    = oauth*.ts, auth-*.ts, stateless/
+ *   auth    = oauth*.ts, auth-*.ts, auth/, stateless/
  *   config  = config-api-url.ts, config-startup.ts, config-sse-deprecation.ts,
  *             config.ts, deprecated-env.ts, cli-boolean-flags.ts, removed-config.ts,
  *             config-tool-profile.ts, config-personal-access-token.ts, config-redirect-uris.ts
@@ -88,7 +88,7 @@ const EXCLUDED_DIRECTORIES: ReadonlySet<string> = new Set([
 
 /** Map a repo-relative file path to its module group. */
 export function groupOf(file: string): string {
-  if (file.startsWith("stateless/")) return "auth";
+  if (file.startsWith("auth/") || file.startsWith("stateless/")) return "auth";
   if (/^(oauth[^/]*|auth-[^/]*)\.ts$/.test(file)) return "auth";
   if (CONFIG_ROOT_FILES.has(file)) return "config";
   if (SCHEMA_ROOT_FILES.has(file)) return "schemas";

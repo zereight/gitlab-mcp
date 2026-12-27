@@ -25,7 +25,7 @@ import {
   UpdateGroupIterationCadenceSchema,
   UpdateGroupIterationSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { GROUP_NOT_FOUND_HINT, withRecoveryHint } from "../utils/error-hints.js";
 import { ToolInputError } from "../utils/tool-input-error.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";

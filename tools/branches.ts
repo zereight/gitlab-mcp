@@ -33,7 +33,7 @@ import {
   UpdateDefaultBranchSchema,
   UpdateProtectedBranchSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { filterDiffsByPatterns } from "../utils/helpers.js";
 import { redactSensitiveGitLabFields } from "../utils/redact-sensitive.js";
 import { ToolInputError } from "../utils/tool-input-error.js";

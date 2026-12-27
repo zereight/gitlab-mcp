@@ -23,7 +23,7 @@ import {
   getEffectiveAllowedProjectIds,
   getEffectiveApiUrl,
   getFetchConfig,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { scopeCiLintResult } from "../utils/ci-lint-scope.js";
 import { redactUrlSecretsInErrorMessage } from "../utils/redact-url.js";
 import { appendFilterParams } from "../utils/tool-args.js";

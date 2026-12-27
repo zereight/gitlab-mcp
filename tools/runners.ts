@@ -16,7 +16,7 @@ import {
   getEffectiveAllowedProjectIds,
   getEffectiveApiUrl,
   getFetchConfig,
-} from "../server/gitlab-request-context.js";
+} from "../auth/request-context.js";
 import { redactSensitiveGitLabFields } from "../utils/redact-sensitive.js";
 import { isJsonObject } from "../utils/structured-content.js";
 import { appendFilterParams } from "../utils/tool-args.js";

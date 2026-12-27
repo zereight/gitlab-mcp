@@ -18,7 +18,7 @@ import {
   ListWebhooksSchema,
   UpdateWebhookSchema,
 } from "../schemas.js";
-import { getEffectiveApiUrl, getFetchConfig } from "../server/gitlab-request-context.js";
+import { getEffectiveApiUrl, getFetchConfig } from "../auth/request-context.js";
 import { encodeGitLabPathSegment } from "../utils/url.js";
 import { summarizeWebhookEvents } from "../utils/helpers.js";
 
