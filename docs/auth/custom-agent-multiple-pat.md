@@ -153,12 +153,15 @@ is ignored). If `/mcp` receives any other `Host`, such as a non-default port
 (`mcp.example.com:3002`) or an upstream address a reverse proxy substitutes
 (`gitlab-mcp:3002`), list that exact value in
 [`MCP_ALLOWED_HOSTS`](../configuration/environment-variables.md#mcp_allowed_hosts)
-(and any browser origin in
-[`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins))
 or configure the proxy to forward the public `Host`; otherwise `/mcp` returns
 `403 Host header is not allowed`, even when clients use `https://mcp.example.com`.
-`/mcp` never reads `X-Forwarded-Host` or `Forwarded`, even with
-`MCP_TRUST_PROXY=true`. Behind a trusted
+The `/mcp` Host check reads only the `Host` header, not `X-Forwarded-Host` or
+`Forwarded`, even with `MCP_TRUST_PROXY=true`. `Origin` is checked separately:
+a browser origin that is neither loopback nor the `MCP_SERVER_URL` origin must be
+listed in
+[`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins),
+even when the proxy forwards the public `Host`; otherwise `/mcp` returns
+`403 Origin header is not allowed`. Behind a trusted
 reverse proxy with direct server-port access blocked, also set
 [`MCP_TRUST_PROXY=true`](../configuration/environment-variables.md#mcp_trust_proxy)
 so per-IP rate limits key on the client IP reported by the proxy instead of the
