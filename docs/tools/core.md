@@ -637,6 +637,9 @@ Get details of a specific project. To find resources, use the matching list or s
 | Parameter | Type | Required | Description |
 |---|---|:-:|---|
 | `project_id` | string | ✓ | Project ID or URL-encoded path |
+| `license` | boolean |  | Include project license data |
+| `statistics` | boolean |  | Include project statistics |
+| `with_custom_attributes` | boolean |  | Include custom attributes |
 
 ### `list_projects`
 
