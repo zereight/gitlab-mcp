@@ -65,13 +65,16 @@ In this mode:
   another user's token get `404 Session not found`.
 - `SESSION_TIMEOUT_SECONDS` controls inactivity expiration.
 - After a session expires, the client must send auth headers again.
-- When clients connect from another host (any non-loopback hostname or IP), set
+- When clients reach the server through a non-loopback hostname or IP, set
   [`MCP_SERVER_URL`](../configuration/environment-variables.md#mcp_server_url) to
-  the public URL or list the `Host` value clients send in
+  the public URL or list the `Host` value the server receives in
   [`MCP_ALLOWED_HOSTS`](../configuration/environment-variables.md#mcp_allowed_hosts)
   (and browser origins in
   [`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins));
   otherwise `/mcp` rejects requests with `403 Host header is not allowed`.
+  Behind a reverse proxy, that `Host` may be an upstream name the proxy
+  substitutes (for example `gitlab-mcp:3002`) rather than the public hostname:
+  allow that value too, or configure the proxy to forward the public `Host`.
 
 Do not put user PATs into a shared server config. The shared server should only
 enable remote authorization and let each client provide its own token.
@@ -145,12 +148,17 @@ zereight-mcp-gitlab
 
 Each client sends `Authorization: Bearer <PAT>` or `Private-Token: <PAT>`.
 
-If clients connect without `MCP_SERVER_URL` or through a different host/port
-(for example `mcp.example.com:3002`), list that `Host` value in
+`MCP_SERVER_URL=https://mcp.example.com` allows `Host: mcp.example.com` (`:443`
+is ignored). If `/mcp` receives any other `Host`, such as a non-default port
+(`mcp.example.com:3002`) or an upstream address a reverse proxy substitutes
+(`gitlab-mcp:3002`), list that exact value in
 [`MCP_ALLOWED_HOSTS`](../configuration/environment-variables.md#mcp_allowed_hosts)
 (and any browser origin in
-[`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins)),
-otherwise `/mcp` returns `403 Host header is not allowed`. Behind a trusted
+[`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins))
+or configure the proxy to forward the public `Host`; otherwise `/mcp` returns
+`403 Host header is not allowed`, even when clients use `https://mcp.example.com`.
+`/mcp` never reads `X-Forwarded-Host` or `Forwarded`, even with
+`MCP_TRUST_PROXY=true`. Behind a trusted
 reverse proxy with direct server-port access blocked, also set
 [`MCP_TRUST_PROXY=true`](../configuration/environment-variables.md#mcp_trust_proxy)
 so per-IP rate limits key on the client IP reported by the proxy instead of the
