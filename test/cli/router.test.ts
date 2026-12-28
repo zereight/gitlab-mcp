@@ -180,6 +180,36 @@ describe("When setup or doctor is requested", () => {
       }
     });
   });
+
+  describe("with project view boolean flags", () => {
+    it("should accept license, statistics, and with-custom-attributes for get_project", () => {
+      const resolved = resolve(
+        argv(
+          "project",
+          "view",
+          "--project-id",
+          "123",
+          "--license",
+          "false",
+          "--statistics",
+          "true",
+          "--with-custom-attributes",
+          "true"
+        )
+      );
+
+      assert.equal(resolved.kind, "run");
+      if (resolved.kind === "run") {
+        assert.equal(resolved.toolName, "get_project");
+        assert.deepEqual(resolved.args, {
+          project_id: "123",
+          license: false,
+          statistics: true,
+          with_custom_attributes: true,
+        });
+      }
+    });
+  });
 });
 
 describe("When isCliInvocation inspects argv", () => {
