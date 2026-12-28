@@ -101,12 +101,19 @@ describe("When formatCliError prints a thrown error", () => {
       }
     });
 
+    it("should redact tokens preceded by word characters such as underscores", () => {
+      const text = formatCliError(new Error("auth failed prefix_glpat-abc123.01.suffix"));
+
+      assert.equal(text, "auth failed prefix_[REDACTED]\n");
+    });
+
     it("should redact both URL credentials and GitLab tokens in the same error", () => {
+      const password = "notarealpassword";
       const text = formatCliError(
-        new Error("fetch https://alice:secretpass@gitlab.example.com failed with glcbt-64_abc.01")
+        new Error(`fetch https://alice:${password}@gitlab.example.com failed with glcbt-64_abc.01`)
       );
 
-      assert.equal(text.includes("secretpass"), false);
+      assert.equal(text.includes(password), false);
       assert.equal(text.includes("glcbt-"), false);
       assert.equal(text.includes("64_abc"), false);
       assert.match(text, /\[REDACTED\]/);

@@ -121,6 +121,10 @@ describe("When redactSensitiveGitLabText runs", () => {
         const redacted = redactGitLabTokens(`rejected ${token}.`);
         assert.equal(redacted, "rejected [REDACTED].", `failed for ${token}`);
       }
+      assert.equal(
+        redactGitLabTokens("embedded prefix_glpat-abc123.01.xyz"),
+        "embedded prefix_[REDACTED]"
+      );
     });
   });
 });

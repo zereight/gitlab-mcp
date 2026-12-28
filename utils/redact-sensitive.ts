@@ -47,7 +47,7 @@ const SENSITIVE_ASSIGNMENT_PATTERN =
   /(["']?\b(?:runners_token|import_url|token)\b["']?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\S+)/gi;
 
 const GITLAB_TOKEN_PATTERN =
-  /\bgl(?:pat|dt|rt|pt|ft|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
+  /gl(?:pat|dt|rt|pt|ft|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
 
 /**
  * Redacts GitLab token literals (including dotted routable tokens) from free text.
