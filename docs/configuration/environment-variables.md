@@ -1419,11 +1419,13 @@ warning at startup when `SSE=true` is set. To move to Streamable HTTP:
    `REMOTE_AUTHORIZATION=true`, or `GITLAB_MCP_OAUTH=true`.
 5. Behind a reverse proxy on a public hostname, set `MCP_SERVER_URL` to the public URL
    or list the host in [`MCP_ALLOWED_HOSTS`](#mcp_allowed_hosts) (and browser origins in
-   `MCP_ALLOWED_ORIGINS`). SSE accepts the forwarded host when `MCP_TRUST_PROXY=true`;
-   Streamable HTTP checks `/mcp` hosts only against those settings and answers `403`
-   otherwise. That check reads the `Host` header the proxy sends, not `X-Forwarded-Host`,
-   even with `MCP_TRUST_PROXY=true`: allow that host, or have the proxy forward the
-   public `Host`. The default ports `:80` and `:443` are ignored on both sides, so
+   [`MCP_ALLOWED_ORIGINS`](#mcp_allowed_origins)). Both SSE and Streamable HTTP check
+   `Host` (and `Origin` when present) against those static settings (plus loopback and
+   the bind host) and answer `403` otherwise; `MCP_TRUST_PROXY=true` never adds forwarded
+   headers to the allowlist on either transport. On Streamable HTTP, `/mcp` checks only
+   the `Host` header the proxy sends, not `X-Forwarded-Host` or `Forwarded`, even with
+   `MCP_TRUST_PROXY=true`: allow that host, or have the proxy forward the public `Host`.
+   The default ports `:80` and `:443` are ignored on both sides, so
    `MCP_SERVER_URL=https://mcp.example.com` also accepts `Host: mcp.example.com:443`.
    Any other port must match: `https://mcp.example.com:8443` allows
    `mcp.example.com:8443`, not `mcp.example.com`. For a different `Host`, add that exact
@@ -1440,8 +1442,12 @@ Bearer token required for `/sse` and `/messages`.
 Use this for any SSE deployment.
 
 When SSE runs behind a reverse proxy on a different public hostname, also set
-`MCP_SERVER_URL` to the external URL or enable `MCP_TRUST_PROXY=true` so
-forwarded `Host` / `Origin` headers from the proxy are accepted.
+`MCP_SERVER_URL` to the external URL or list the host and browser origin in
+[`MCP_ALLOWED_HOSTS`](#mcp_allowed_hosts) /
+[`MCP_ALLOWED_ORIGINS`](#mcp_allowed_origins) so the proxy's `Host` and `Origin`
+headers are accepted. `MCP_TRUST_PROXY=true` does not add forwarded headers to
+that allowlist; when enabled, it also validates last-hop `Forwarded` `host=` and
+`X-Forwarded-Host` values against the same static allowlist.
 
 ### `SSE_DANGEROUSLY_ALLOW_UNAUTHENTICATED_REMOTE`
 
