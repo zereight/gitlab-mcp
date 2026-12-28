@@ -16,7 +16,7 @@ import { runDoctorWithOptionalProbe, packageVersion, type DoctorProbeResult } fr
 import { runSetup } from "./setup.js";
 import { formatCliError, formatToolOutput } from "./output.js";
 import { fetch } from "../auth/session-store.js";
-import { redactUrlSecretsInError, redactUrlSecretsInErrorMessage } from "../utils/redact-url.js";
+import { redactUrlSecretsInError } from "../utils/redact-url.js";
 import {
   isMaskedByHandler,
   maskCliToolResult,
@@ -65,7 +65,7 @@ export async function runCliCommand(
       process.stdout.write(result.text);
       process.exit(0);
     } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(formatCliError(error));
       process.exit(2);
     }
   }
@@ -88,7 +88,7 @@ export async function runCliCommand(
       process.stdout.write(report.text);
       process.exit(report.ok ? 0 : 1);
     } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(formatCliError(error));
       process.exit(1);
     }
   }
@@ -97,7 +97,7 @@ export async function runCliCommand(
       await runAuthCommandAsync();
       process.exit(0);
     } catch (error) {
-      process.stderr.write(`${redactUrlSecretsInErrorMessage(error)}\n`);
+      process.stderr.write(formatCliError(error));
       logger.error({ err: error }, "auth command failed");
       exitAfterFlush(1);
     }
@@ -182,7 +182,7 @@ async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
   } catch (error) {
     return {
       ok: false,
-      detail: error instanceof Error ? error.message : String(error),
+      detail: formatCliError(error).trimEnd(),
     };
   }
 }

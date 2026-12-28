@@ -1,6 +1,7 @@
 import { renderTable } from "./tables.js";
 import type { TableSpec } from "./curated.js";
 import type { OutputMode } from "./args.js";
+import { redactGitLabTokens } from "../utils/redact-sensitive.js";
 import { redactUrlSecretsInErrorMessage } from "../utils/redact-url.js";
 
 export interface ToolCallResult {
@@ -82,10 +83,6 @@ function stringifyUnknown(value: unknown): string {
 
 function ensureTrailingNewline(text: string): string {
   return text.endsWith("\n") ? text : `${text}\n`;
-}
-
-function redactGitLabTokens(message: string): string {
-  return message.replace(/glpat-[A-Za-z0-9_-]+/g, "[REDACTED]");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -80,5 +80,36 @@ describe("When formatCliError prints a thrown error", () => {
       assert.match(text, /\[REDACTED\]/);
       assert.equal(text.includes(leaked), false);
     });
+
+    it("should redact routable dotted tokens and non-PAT GitLab token prefixes", () => {
+      const tokens = [
+        "glpat-prefix.01.routable_suffix",
+        "GLPAT-UPPER.01.SUFFIX",
+        "glcbt-64_jobtoken.01",
+        "gloas-oauthsecret",
+        "glsoat-accesstoken",
+        "glrt-runnertoken",
+        "gldt-deploytoken",
+        "glpt-triggertoken",
+        "glft-feedtoken",
+        "glagent-agenttoken",
+      ];
+
+      for (const token of tokens) {
+        const text = formatCliError(new Error(`request rejected for ${token}.`));
+        assert.equal(text, "request rejected for [REDACTED].\n", `leaked token ${token}`);
+      }
+    });
+
+    it("should redact both URL credentials and GitLab tokens in the same error", () => {
+      const text = formatCliError(
+        new Error("fetch https://alice:secretpass@gitlab.example.com failed with glcbt-64_abc.01")
+      );
+
+      assert.equal(text.includes("secretpass"), false);
+      assert.equal(text.includes("glcbt-"), false);
+      assert.equal(text.includes("64_abc"), false);
+      assert.match(text, /\[REDACTED\]/);
+    });
   });
 });

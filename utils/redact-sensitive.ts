@@ -46,14 +46,20 @@ export function redactSensitiveGitLabFields<T>(data: T): T {
 const SENSITIVE_ASSIGNMENT_PATTERN =
   /(["']?\b(?:runners_token|import_url|token)\b["']?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\S+)/gi;
 
-const GITLAB_TOKEN_PATTERN = /\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]+/gi;
+const GITLAB_TOKEN_PATTERN =
+  /\bgl(?:pat|dt|rt|pt|ft|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
+
+/**
+ * Redacts GitLab token literals (including dotted routable tokens) from free text.
+ */
+export function redactGitLabTokens(text: string): string {
+  return text.replace(GITLAB_TOKEN_PATTERN, "[REDACTED]");
+}
 
 /**
  * Redacts the same secret fields when GitLab returns a non-JSON body.
  * JSON responses keep using {@link redactSensitiveGitLabFields}.
  */
 export function redactSensitiveGitLabText(text: string): string {
-  return text
-    .replace(SENSITIVE_ASSIGNMENT_PATTERN, "$1[REDACTED]")
-    .replace(GITLAB_TOKEN_PATTERN, "[REDACTED]");
+  return redactGitLabTokens(text.replace(SENSITIVE_ASSIGNMENT_PATTERN, "$1[REDACTED]"));
 }
