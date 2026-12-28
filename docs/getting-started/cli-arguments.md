@@ -103,6 +103,7 @@ zereight-mcp-gitlab user whoami
 - Curated shorts: `--mr-iid`, `--issue-iid`, `--branch`, `--source`, `--target`.
 - Destructive tools (`delete_*`, `merge_merge_request`, `push_files`, …) require `--yes`. Without it the command prints what it would do and exits `2`.
 - Human CLI uses the same exposure filters as MCP: `GITLAB_TOOLSETS` / `GITLAB_TOOLS`, `GITLAB_DENIED_TOOLS_REGEX`, and `GITLAB_TOOL_POLICY_HIDDEN`. `GITLAB_TOOL_POLICY_APPROVE` tools also need `--yes`.
+- Human CLI tool commands (`tool` and curated commands) apply the same response and error masking as MCP when [`GITLAB_MASKING_ENABLED`](../configuration/environment-variables.md#gitlab_masking_enabled) (`--masking-enabled=true`) is set, including [`GITLAB_MASKING_CONFIG`](../configuration/environment-variables.md#gitlab_masking_config) and [`GITLAB_MASKING_POLICY_FILE`](../configuration/environment-variables.md#gitlab_masking_policy_file) (managed-policy refusals exit `1` before calling GitLab).
 - `--permission-mode=readonly` refuses writes with exit `2` before any network call.
 - Space-separated booleans keep their value (`--use-oauth false` stays off). Bare `--use-oauth` still means on. Do not write `--use-oauth mr` expecting `mr` to be the flag value.
 - Exit codes: `0` success, `1` API/auth/runtime failure, `2` usage or refused write.

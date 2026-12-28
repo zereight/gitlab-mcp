@@ -65,6 +65,13 @@ In this mode:
   another user's token get `404 Session not found`.
 - `SESSION_TIMEOUT_SECONDS` controls inactivity expiration.
 - After a session expires, the client must send auth headers again.
+- When clients connect from another host (any non-loopback hostname or IP), set
+  [`MCP_SERVER_URL`](../configuration/environment-variables.md#mcp_server_url) to
+  the public URL or list the `Host` value clients send in
+  [`MCP_ALLOWED_HOSTS`](../configuration/environment-variables.md#mcp_allowed_hosts)
+  (and browser origins in
+  [`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins));
+  otherwise `/mcp` rejects requests with `403 Host header is not allowed`.
 
 Do not put user PATs into a shared server config. The shared server should only
 enable remote authorization and let each client provide its own token.
@@ -90,7 +97,8 @@ X-GitLab-API-URL: https://gitlab.example.com/api/v4
 
 `/api/v4` URLs are recommended. The server also accepts a GitLab base URL and
 normalizes it by appending `/api/v4`. The header host must match `GITLAB_API_URL`
-or `GITLAB_ALLOWED_HOSTS`.
+or `GITLAB_ALLOWED_HOSTS` (`GITLAB_ALLOWED_HOSTS` controls outbound GitLab
+targets, whereas `MCP_ALLOWED_HOSTS` controls inbound `/mcp` `Host` headers).
 
 ## Tool Customization
 
@@ -129,12 +137,24 @@ zereight-mcp-gitlab
 ```bash
 STREAMABLE_HTTP=true \
 REMOTE_AUTHORIZATION=true \
+MCP_SERVER_URL=https://mcp.example.com \
 SESSION_TIMEOUT_SECONDS=3600 \
 GITLAB_API_URL=https://gitlab.com/api/v4 \
 zereight-mcp-gitlab
 ```
 
 Each client sends `Authorization: Bearer <PAT>` or `Private-Token: <PAT>`.
+
+If clients connect without `MCP_SERVER_URL` or through a different host/port
+(for example `mcp.example.com:3002`), list that `Host` value in
+[`MCP_ALLOWED_HOSTS`](../configuration/environment-variables.md#mcp_allowed_hosts)
+(and any browser origin in
+[`MCP_ALLOWED_ORIGINS`](../configuration/environment-variables.md#mcp_allowed_origins)),
+otherwise `/mcp` returns `403 Host header is not allowed`. Behind a trusted
+reverse proxy with direct server-port access blocked, also set
+[`MCP_TRUST_PROXY=true`](../configuration/environment-variables.md#mcp_trust_proxy)
+so per-IP rate limits key on the client IP reported by the proxy instead of the
+proxy itself.
 
 ### Restricted Agent
 
