@@ -47,12 +47,12 @@ describe("wrapWithTransientRetry", () => {
     assert.deepEqual(delays, [100, 200]);
   });
 
-  it("honors Retry-After header clamped to maxDelayMs", async () => {
+  it("honors Retry-After within maxDelayMs and skips retry when Retry-After exceeds maxDelayMs", async () => {
     let calls = 0;
     const baseFetch: FetchFn = async () => {
       calls++;
       if (calls === 1) {
-        return new Response("rate limited", { status: 429, headers: { "Retry-After": "30" } });
+        return new Response("rate limited", { status: 429, headers: { "Retry-After": "2" } });
       }
       return new Response("ok", { status: 200 });
     };
@@ -66,7 +66,25 @@ describe("wrapWithTransientRetry", () => {
 
     const res = await fetch("https://gitlab.example/api/v4/user");
     assert.equal(res.status, 200);
-    assert.deepEqual(delays, [5000]);
+    assert.deepEqual(delays, [2000]);
+
+    let longCalls = 0;
+    const longBaseFetch: FetchFn = async () => {
+      longCalls++;
+      return new Response("rate limited", { status: 429, headers: { "Retry-After": "30" } });
+    };
+    const longSleep = makeSleepRecorder();
+    const longFetch = wrapWithTransientRetry(longBaseFetch, {
+      getMaxAttempts: () => 3,
+      getBaseDelayMs: () => 100,
+      getMaxDelayMs: () => 5000,
+      sleep: longSleep.sleep,
+    });
+
+    const longRes = await longFetch("https://gitlab.example/api/v4/user");
+    assert.equal(longRes.status, 429);
+    assert.equal(longCalls, 1);
+    assert.deepEqual(longSleep.delays, []);
   });
 
   it("does not retry non-idempotent POST requests on 503", async () => {

@@ -1575,13 +1575,15 @@ capacity drops every open session.
 Idempotent upstream requests (`GET`, `HEAD`, `OPTIONS`) through the shared fetch
 client automatically retry transient `429`, `502`, `503`, and `504` responses
 and transient network errors with exponential backoff and jitter (honoring
-`Retry-After`).
+`Retry-After`). Credential-withheld redirect hops (such as redirects to
+untrusted object-storage hosts) are not retried.
 
 ### `GITLAB_RETRY_MAX_ATTEMPTS`
 
 Maximum number of retries after the initial request for transient upstream
 errors on idempotent requests (for example, `3` allows up to 4 total
-requests). Set to `0` to disable retries.
+requests per retry cycle; an OAuth 401 refresh starts a new cycle). Set to `0`
+to disable retries.
 
 Default: `3` (valid range: `0`–`20`).
 
@@ -1593,7 +1595,9 @@ Default: `1000` (valid range: `0`–`2147483647`).
 
 ### `GITLAB_RETRY_MAX_DELAY_MS`
 
-Maximum single backoff or `Retry-After` delay in milliseconds.
+Maximum single backoff or `Retry-After` delay in milliseconds. If an upstream
+`Retry-After` header exceeds this cap, the response is returned immediately
+without retrying early.
 
 Default: `15000` (valid range: `0`–`2147483647`).
 

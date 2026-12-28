@@ -108,29 +108,28 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function parseRetryAfterMs(headerValue: string | null, maxDelayMs: number): number | null {
+function parseRetryAfterMs(headerValue: string | null): number | null {
   if (!headerValue) return null;
   const trimmed = headerValue.trim();
   if (/^\d+$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    return Math.min(maxDelayMs, Math.max(0, seconds * 1000));
+    return Math.max(0, seconds * 1000);
   }
   const parsedDate = Date.parse(trimmed);
   if (!Number.isNaN(parsedDate)) {
     const deltaMs = parsedDate - Date.now();
-    return deltaMs > 0 ? Math.min(maxDelayMs, deltaMs) : null;
+    return deltaMs > 0 ? deltaMs : null;
   }
   return null;
 }
 
 function computeDelayMs(
   attempt: number,
-  retryAfterHeader: string | null,
+  retryAfterMs: number | null,
   baseDelayMs: number,
   maxDelayMs: number,
   random: () => number
 ): number {
-  const retryAfterMs = parseRetryAfterMs(retryAfterHeader, maxDelayMs);
   if (retryAfterMs !== null) {
     return retryAfterMs;
   }
@@ -191,11 +190,17 @@ export function wrapWithTransientRetry(baseFetch: FetchFn, config: TransientRetr
           return response;
         }
 
+        const maxDelayMs = config.getMaxDelayMs();
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+        if (retryAfterMs !== null && retryAfterMs > maxDelayMs) {
+          return response;
+        }
+
         const delayMs = computeDelayMs(
           attempt,
-          response.headers.get("retry-after"),
+          retryAfterMs,
           config.getBaseDelayMs(),
-          config.getMaxDelayMs(),
+          maxDelayMs,
           random
         );
         await response.body?.cancel().catch(() => {});
