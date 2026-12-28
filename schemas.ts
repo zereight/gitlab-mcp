@@ -3252,6 +3252,9 @@ export const VerifyNamespaceSchema = z.object({
 // Project API operation schemas
 export const GetProjectSchema = z.object({
   project_id: z.coerce.string().describe("Project ID or URL-encoded path"),
+  license: coerceBooleanString.optional().describe("Include project license data"),
+  statistics: coerceBooleanString.optional().describe("Include project statistics"),
+  with_custom_attributes: coerceBooleanString.optional().describe("Include custom attributes"),
 });
 
 const ProjectFeatureAccessLevelSchema = z
