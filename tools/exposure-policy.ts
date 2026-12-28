@@ -32,7 +32,12 @@ import {
   readOnlyTools,
   type ToolsetId,
 } from "./tool-policy.js";
-import { isExcludedBySlimProfile, shouldApplySlimToolProfile } from "./tool-profile.js";
+import {
+  isExcludedBySlimProfile,
+  isIncludedInMicroProfile,
+  shouldApplyMicroToolProfile,
+  shouldApplySlimToolProfile,
+} from "./tool-profile.js";
 
 export interface ToolExposureInput {
   readonly toolName: string;
@@ -40,6 +45,7 @@ export interface ToolExposureInput {
   readonly individuallyEnabledTools: ReadonlySet<string>;
   readonly deniedRegex: RegExp | undefined;
   readonly hiddenTools: ReadonlySet<string>;
+  readonly applyMicroProfile?: boolean;
 }
 
 export function parseToolNameSet(raw: string | undefined): ReadonlySet<string> {
@@ -61,7 +67,11 @@ export function isToolExposed(input: ToolExposureInput): boolean {
   if (input.deniedRegex?.test(input.toolName) === true) {
     return false;
   }
-  if (isToolInEnabledToolset(input.toolName, input.enabledToolsets)) {
+  if (input.applyMicroProfile) {
+    if (isIncludedInMicroProfile(input.toolName)) {
+      return true;
+    }
+  } else if (isToolInEnabledToolset(input.toolName, input.enabledToolsets)) {
     return true;
   }
   if (isExplicitToolsetOnlyTool(input.toolName)) {
@@ -168,9 +178,11 @@ export function createToolExposurePolicy({
   const enabledToolsets = parseEnabledToolsets(settings.toolsetsRaw);
   const individuallyEnabledTools = parseIndividualTools(settings.toolsRaw, knownToolNames);
   const applySlimProfile = shouldApplySlimToolProfile(settings.toolProfile, settings.toolsetsRaw);
+  const applyMicroProfile = shouldApplyMicroToolProfile(settings.toolProfile, settings.toolsetsRaw);
   if (logger) {
     warnToolsetSettings(logger, {
       isSlimIgnored: settings.toolProfile === "slim" && !applySlimProfile,
+      isMicroIgnored: settings.toolProfile === "micro" && !applyMicroProfile,
       enabledToolsets,
       individuallyEnabledTools,
     });
@@ -195,6 +207,7 @@ export function createToolExposurePolicy({
         individuallyEnabledTools,
         deniedRegex,
         hiddenTools: hiddenToolNames,
+        applyMicroProfile,
       }),
     selectionOf: tools => ({
       tools,
@@ -204,6 +217,7 @@ export function createToolExposurePolicy({
       deniedToolsRegex: deniedRegex,
       hiddenToolNames,
       applySlimProfile,
+      applyMicroProfile,
       isAdditiveEnablementAllowed: toolName => !isExplicitToolsetOnlyTool(toolName),
     }),
     isActivationSkipped: (toolName, hidden) =>
@@ -267,12 +281,16 @@ function warnToolsetSettings(
   logger: ExposureLogger,
   input: {
     readonly isSlimIgnored: boolean;
+    readonly isMicroIgnored: boolean;
     readonly enabledToolsets: ReadonlySet<ToolsetId>;
     readonly individuallyEnabledTools: ReadonlySet<string>;
   }
 ): void {
   if (input.isSlimIgnored) {
     logger.warn("GITLAB_TOOL_PROFILE=slim is ignored because GITLAB_TOOLSETS is set");
+  }
+  if (input.isMicroIgnored) {
+    logger.warn("GITLAB_TOOL_PROFILE=micro is ignored because GITLAB_TOOLSETS is set");
   }
   if (input.enabledToolsets.has("api")) {
     logger.warn(

@@ -1178,10 +1178,20 @@ only returns images inline, and `download_job_artifacts` is rejected.
 
 Optional initial tool list. Default `full` keeps today's default toolsets.
 
-`slim` drops draft-note, emoji-reaction, label, CI catalog, and `create_group`
-tools from the initial list. It does nothing when `GITLAB_TOOLSETS` is set.
-`discover_tools` will not add the omitted tools back. Name a specific tool in
-`GITLAB_TOOLS` to keep it. Invalid values fail startup.
+- `slim` drops draft-note, emoji-reaction, label, CI catalog, and `create_group`
+  tools from the initial list. It does nothing when `GITLAB_TOOLSETS` is set.
+  `discover_tools` will not add the omitted tools back. Name a specific tool in
+  `GITLAB_TOOLS` to keep it.
+- `micro` narrows the initial list to 12 essential tools (`discover_tools`,
+  `help`, `get_project`, `list_merge_requests`, `get_merge_request`,
+  `list_merge_request_changed_files`, `get_merge_request_file_diff`,
+  `create_merge_request_note`, `list_issues`, `get_issue`, `list_pipelines`,
+  `get_pipeline_job_output`) for small-context local LLMs (`3,882` `tools/list`
+  tokens). Under `GITLAB_PERMISSION_MODE=readonly`, `create_merge_request_note`
+  is omitted (11 tools). Unlike `slim`, `discover_tools` can still activate
+  additional categories on demand. Ignored when `GITLAB_TOOLSETS` is set.
+
+Invalid values fail startup.
 
 CLI: `--tool-profile`
 
@@ -1226,7 +1236,7 @@ Optional regex denylist for tool names.
 
 ### `GITLAB_TOOL_POLICY_APPROVE`
 
-Comma-separated tool names that require explicit confirmation before execution. Tools listed here are visible in `tools/list` with `confirmationHint: true` but will return a confirmation prompt unless called with `_confirmed: true`.
+Comma-separated tool names that require explicit confirmation or human approval before execution. Tools listed here are visible in `tools/list` with `confirmationHint: true`. How approval is enforced is controlled by `GITLAB_APPROVAL_MODE` (default `self-confirm`, which returns a confirmation prompt unless called with `_confirmed: true`).
 
 CLI: `--tool-policy-approve`
 
@@ -1234,6 +1244,42 @@ Examples:
 
 - `create_issue,delete_issue`
 - `merge_merge_request`
+
+### `GITLAB_APPROVAL_MODE`
+
+How tools listed in `GITLAB_TOOL_POLICY_APPROVE` are approved over MCP. Default `self-confirm`.
+
+- `self-confirm` (default) — backward-compatible mode requiring the caller to re-invoke with `_confirmed: true`.
+- `elicitation` — prompts the human operator via MCP SDK v2 form elicitation showing the tool name, target project/group, and masked arguments. Fails closed when the connected client does not advertise form elicitation support (directing the operator to CLI `--yes` or `webhook` mode). Never accepts `_confirmed: true` as a bypass.
+- `webhook` — sends an HTTP `POST` (with `redirect: "error"`) to `GITLAB_APPROVAL_WEBHOOK_URL` containing `{ request_id, tool_name, masked_args, project_id, group_id, actor, timestamp, expires_at }` and requires HTTP 2xx JSON `{ "status": "approved" }` within `GITLAB_APPROVAL_TIMEOUT_MS`. Never accepts `_confirmed: true` as a bypass.
+
+When `GITLAB_AUDIT_LOG=true`, approval outcomes record `approvalMode`, `approvalStatus`, and optional sanitized `approver` in the NDJSON audit entry.
+
+CLI: `--approval-mode`
+
+### `GITLAB_APPROVAL_WEBHOOK_URL`
+
+Required when `GITLAB_APPROVAL_MODE=webhook`. Must use `https://` (`http://` is permitted only on loopback hosts `localhost`, `127.0.0.1`, or `[::1]`). Embedded credentials in the URL are rejected.
+
+CLI: `--approval-webhook-url`
+
+### `GITLAB_APPROVAL_WEBHOOK_SECRET`
+
+Optional shared secret used to sign webhook approval requests with HMAC-SHA256 (`X-GitLab-MCP-Signature: sha256=<hex>` over `<X-GitLab-MCP-Timestamp>.<raw-body>`). Also supports `GITLAB_APPROVAL_WEBHOOK_SECRET_FILE` (`--approval-webhook-secret-file`).
+
+CLI: `--approval-webhook-secret`
+
+### `GITLAB_APPROVAL_TIMEOUT_MS`
+
+Maximum wait time in milliseconds for `elicitation` or `webhook` approval (`5000`–`600000`, default `120000`).
+
+CLI: `--approval-timeout-ms`
+
+### `GITLAB_MCP_STATE_DIR`
+
+Optional local directory for stateful opt-in features (versioned atomic JSON/NDJSON store with `0700` directory and `0600` file permissions on POSIX). Unset by default (zero disk writes). Before every disk write, runs an always-on built-in secret scrubber (redacting GitLab tokens, `Bearer` credentials, and PEM private keys even when `GITLAB_MASKING_ENABLED=false`) after applying `MaskingEngine` when masking is enabled. Automatically disabled with a startup warning when `OAUTH_STATELESS_MODE=true`.
+
+CLI: `--state-dir`
 
 ### `GITLAB_TOOL_POLICY_HIDDEN`
 
@@ -1624,6 +1670,24 @@ Controls TLS certificate verification.
 ### `GITLAB_CA_CERT_PATH`
 
 Optional custom CA certificate path.
+
+### `GITLAB_CLIENT_CERT_PATH`
+
+Optional client certificate PEM path for mutual TLS (mTLS) authentication to GitLab. Must be set together with `GITLAB_CLIENT_KEY_PATH`; startup fails fast if only one is set or the pair is invalid.
+
+CLI: `--client-cert-path`
+
+### `GITLAB_CLIENT_KEY_PATH`
+
+Optional client private key PEM path for mTLS authentication to GitLab. Must be set together with `GITLAB_CLIENT_CERT_PATH`. On POSIX systems, a startup warning is emitted if the key file is readable by group or others (`chmod 600` recommended).
+
+CLI: `--client-key-path`
+
+### `GITLAB_CLIENT_KEY_PASSPHRASE`
+
+Optional passphrase for an encrypted mTLS private key (`GITLAB_CLIENT_KEY_PATH`). Also supports `GITLAB_CLIENT_KEY_PASSPHRASE_FILE` (`--client-key-passphrase-file`). Never printed in logs or error messages.
+
+CLI: `--client-key-passphrase`
 
 ### `GITLAB_POOL_MAX_SIZE`
 

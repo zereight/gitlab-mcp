@@ -6,15 +6,17 @@
  *
  * Module groups (first matching rule wins):
  *   auth    = oauth*.ts, auth-*.ts, auth/, stateless/
- *   config  = config-api-url.ts, config-startup.ts, config-sse-deprecation.ts,
- *             config.ts, deprecated-env.ts, cli-boolean-flags.ts, removed-config.ts,
- *             config-tool-profile.ts, config-personal-access-token.ts, config-redirect-uris.ts
+ *   config  = config-api-url.ts, config-approval.ts, config-mtls.ts, config-startup.ts,
+ *             config-sse-deprecation.ts, config.ts, deprecated-env.ts, cli-boolean-flags.ts,
+ *             removed-config.ts, config-tool-profile.ts, config-personal-access-token.ts,
+ *             config-redirect-uris.ts
  *   tools   = tools/
  *   schemas = schemas.ts, customSchemas.ts
  *   utils   = utils/
  *   server  = server/
  *   cli     = cli/
  *   masking = masking/
+ *   state   = state/
  *   other root and other files: each file is its own group (named by its path)
  *
  * Edges come from static `import` / `export ... from` (including `import type`),
@@ -59,6 +61,8 @@ export interface GroupCycle {
 
 const CONFIG_ROOT_FILES: ReadonlySet<string> = new Set([
   "config-api-url.ts",
+  "config-approval.ts",
+  "config-mtls.ts",
   "config-startup.ts",
   "config-sse-deprecation.ts",
   "config.ts",
@@ -76,6 +80,7 @@ const DIRECTORY_GROUPS: ReadonlySet<string> = new Set([
   "server",
   "cli",
   "masking",
+  "state",
 ]);
 const EXCLUDED_DIRECTORIES: ReadonlySet<string> = new Set([
   "test",

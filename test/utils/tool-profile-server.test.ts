@@ -153,6 +153,77 @@ describe("When the stdio server lists tools", () => {
     });
   });
 
+  describe("with GITLAB_TOOL_PROFILE=micro", () => {
+    it("should expose the exact 12 micro tools by default", async () => {
+      await withServer(serverEnv({ GITLAB_TOOL_PROFILE: "micro" }), async client => {
+        const names = (await client.listTools()).tools.map(tool => tool.name).sort();
+
+        assert.deepEqual(names, [
+          "create_merge_request_note",
+          "discover_tools",
+          "get_issue",
+          "get_merge_request",
+          "get_merge_request_file_diff",
+          "get_pipeline_job_output",
+          "get_project",
+          "help",
+          "list_issues",
+          "list_merge_request_changed_files",
+          "list_merge_requests",
+          "list_pipelines",
+        ]);
+      });
+    });
+
+    it("should drop create_merge_request_note in readonly mode (11 tools)", async () => {
+      await withServer(
+        serverEnv({ GITLAB_TOOL_PROFILE: "micro", GITLAB_PERMISSION_MODE: "readonly" }),
+        async client => {
+          const names = (await client.listTools()).tools.map(tool => tool.name);
+
+          assert.equal(names.length, 11);
+          assert.equal(names.includes("create_merge_request_note"), false);
+          assert.equal(names.includes("discover_tools"), true);
+          assert.equal(names.includes("get_pipeline_job_output"), true);
+        }
+      );
+    });
+
+    it("should still allow discover_tools to activate additional toolsets on demand", async () => {
+      await withServer(serverEnv({ GITLAB_TOOL_PROFILE: "micro" }), async client => {
+        const beforeNames = (await client.listTools()).tools.map(tool => tool.name);
+        assert.equal(beforeNames.includes("list_labels"), false);
+
+        const discovered = await client.callTool("discover_tools", { category: "labels" });
+        const text = toolResultText(discovered);
+        const afterNames = (await client.listTools()).tools.map(tool => tool.name);
+
+        assert.match(text, /"activated":"labels"/);
+        assert.equal(afterNames.includes("list_labels"), true);
+      });
+    });
+
+    it("should allow additive GITLAB_TOOLS and ignore micro when GITLAB_TOOLSETS is set", async () => {
+      await withServer(
+        serverEnv({ GITLAB_TOOL_PROFILE: "micro", GITLAB_TOOLS: "list_branches" }),
+        async client => {
+          const names = (await client.listTools()).tools.map(tool => tool.name);
+          assert.equal(names.length, 13);
+          assert.equal(names.includes("list_branches"), true);
+        }
+      );
+
+      await withServer(
+        serverEnv({ GITLAB_TOOL_PROFILE: "micro", GITLAB_TOOLSETS: "labels" }),
+        async client => {
+          const names = (await client.listTools()).tools.map(tool => tool.name);
+          assert.equal(names.includes("list_labels"), true);
+          assert.equal(names.includes("get_pipeline_job_output"), false);
+        }
+      );
+    });
+  });
+
   describe("with readonly mode after the labels category is activated", () => {
     it("should mark labels active", async () => {
       await withServer(serverEnv({ GITLAB_PERMISSION_MODE: "readonly" }), async client => {

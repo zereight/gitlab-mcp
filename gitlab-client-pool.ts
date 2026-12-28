@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AgentConnectOpts } from "agent-base";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import { Agent, Dispatcher, ProxyAgent, buildConnector } from "undici";
+import { loadMtlsCredentials, type MtlsCredentials } from "./config-mtls.js";
 
 export type ParsedNoProxyRule =
   | { kind: "wildcard" }
@@ -105,6 +106,9 @@ function shouldBypassProxy(url: string, rules: readonly ParsedNoProxyRule[]): bo
 type TlsConnectOptions = {
   rejectUnauthorized?: boolean;
   ca?: Buffer;
+  cert?: Buffer;
+  key?: Buffer;
+  passphrase?: string;
 };
 
 class ProtocolDispatcher extends Dispatcher {
@@ -178,6 +182,9 @@ function createSocksConnect(proxyUrl: string, tls: TlsConnectOptions): buildConn
         servername: options.servername,
         rejectUnauthorized: tls.rejectUnauthorized,
         ca: tls.ca,
+        cert: tls.cert,
+        key: tls.key,
+        passphrase: tls.passphrase,
       });
       return;
     }
@@ -191,7 +198,11 @@ function createSocksConnect(proxyUrl: string, tls: TlsConnectOptions): buildConn
 }
 
 function createDispatcher(proxyUrl: string | undefined, tls: TlsConnectOptions): Dispatcher {
-  const hasTls = tls.rejectUnauthorized === false || tls.ca !== undefined;
+  const hasTls =
+    tls.rejectUnauthorized === false ||
+    tls.ca !== undefined ||
+    tls.cert !== undefined ||
+    tls.key !== undefined;
 
   if (proxyUrl?.startsWith("socks")) {
     return new Agent({ connect: createSocksConnect(proxyUrl, tls) });
@@ -218,6 +229,10 @@ export interface GitLabClientPoolOptions {
   noProxy?: string;
   rejectUnauthorized?: boolean;
   caCertPath?: string;
+  clientCertPath?: string;
+  clientKeyPath?: string;
+  clientKeyPassphrase?: string;
+  onWarning?: (message: string) => void;
   poolMaxSize?: number;
 }
 
@@ -236,10 +251,19 @@ export class GitLabClientPool {
   private clients: Map<string, ClientDispatchers> = new Map();
   private options: GitLabClientPoolOptions;
   private readonly noProxyRules: readonly ParsedNoProxyRule[];
+  private readonly mtlsCredentials: MtlsCredentials | undefined;
 
   constructor(options: GitLabClientPoolOptions) {
     this.options = options;
     this.noProxyRules = parseNoProxy(options.noProxy);
+    this.mtlsCredentials = loadMtlsCredentials(
+      {
+        certPath: options.clientCertPath,
+        keyPath: options.clientKeyPath,
+        passphrase: options.clientKeyPassphrase,
+      },
+      { warn: options.onWarning }
+    );
   }
 
   private createDispatchersForUrl(apiUrl: string): ClientDispatchers {
@@ -254,6 +278,13 @@ export class GitLabClientPool {
       } catch (error) {
         console.error(`Failed to read CA certificate from ${caCertPath}:`, error);
         throw new Error(`Failed to read CA certificate: ${caCertPath}`);
+      }
+    }
+    if (this.mtlsCredentials) {
+      tls.cert = this.mtlsCredentials.cert;
+      tls.key = this.mtlsCredentials.key;
+      if (this.mtlsCredentials.passphrase !== undefined) {
+        tls.passphrase = this.mtlsCredentials.passphrase;
       }
     }
 

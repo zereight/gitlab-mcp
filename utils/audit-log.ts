@@ -24,6 +24,9 @@ export type AuditField =
   | "tool"
   | "projectId"
   | "groupId"
+  | "approvalMode"
+  | "approvalStatus"
+  | "approver"
   | "outcome"
   | "errorClass"
   | "httpStatus"
@@ -40,11 +43,22 @@ export const AUDIT_FIELD_ALLOWLIST: readonly AuditField[] = [
   "tool",
   "projectId",
   "groupId",
+  "approvalMode",
+  "approvalStatus",
+  "approver",
   "outcome",
   "errorClass",
   "httpStatus",
   "durationMs",
 ];
+export type AuditApprovalMode = "self-confirm" | "elicitation" | "webhook";
+export type AuditApprovalStatus =
+  "required" | "approved" | "denied" | "timeout" | "unsupported" | "error";
+export interface AuditApprovalDecision {
+  readonly mode: AuditApprovalMode;
+  readonly status: AuditApprovalStatus;
+  readonly approver?: string;
+}
 export type AuditOutcome = "success" | "error";
 export type AuditAuthMethod = "pat" | "job-token" | "oauth" | "remote-header" | "cookie";
 export type AuditSessionHeader = "Authorization" | "Private-Token" | "JOB-TOKEN";
@@ -120,6 +134,9 @@ export interface ToolCallAuditFields {
   readonly tool: string;
   readonly projectId?: string;
   readonly groupId?: string;
+  readonly approvalMode?: AuditApprovalMode;
+  readonly approvalStatus?: AuditApprovalStatus;
+  readonly approver?: string;
   readonly outcome: AuditOutcome;
   readonly errorClass?: string;
   readonly httpStatus?: number;
@@ -133,6 +150,7 @@ export interface RecordToolCallAuditInput {
   readonly sessionHeader?: AuditSessionHeader;
   readonly gitlabUserId?: unknown;
   readonly gitlabUsername?: unknown;
+  readonly approval?: AuditApprovalDecision;
   readonly outcome: AuditOutcome;
   readonly error?: unknown;
   readonly startedAtMs: number;
@@ -148,6 +166,7 @@ export interface RecordToolCallAuditDeps {
 
 export interface ToolCallAuditor {
   setSessionHeader(header: AuditSessionHeader | undefined): void;
+  setApprovalDecision(decision: AuditApprovalDecision | undefined): void;
   recordResult(result: unknown): void;
   recordError(error: unknown): void;
 }
@@ -341,6 +360,9 @@ export function recordToolCallAudit(
       tool: readToolName(input.toolName),
       projectId: resources.projectId,
       groupId: resources.groupId,
+      approvalMode: input.approval?.mode,
+      approvalStatus: input.approval?.status,
+      approver: readApprover(input.approval?.approver),
       outcome,
       errorClass: failure?.errorClass,
       httpStatus: failure?.httpStatus,
@@ -366,8 +388,13 @@ export function createToolCallAuditor(
   },
   deps?: RecordToolCallAuditDeps
 ): ToolCallAuditor {
-  const state: { sessionHeader: AuditSessionHeader | undefined; recorded: boolean } = {
+  const state: {
+    sessionHeader: AuditSessionHeader | undefined;
+    approval: AuditApprovalDecision | undefined;
+    recorded: boolean;
+  } = {
     sessionHeader: undefined,
+    approval: undefined,
     recorded: false,
   };
 
@@ -384,6 +411,7 @@ export function createToolCallAuditor(
         sessionHeader: state.sessionHeader,
         gitlabUserId: input.gitlabUserId,
         gitlabUsername: input.gitlabUsername,
+        approval: state.approval,
         outcome,
         error,
         startedAtMs: input.startedAtMs,
@@ -395,6 +423,9 @@ export function createToolCallAuditor(
   return {
     setSessionHeader(header: AuditSessionHeader | undefined): void {
       state.sessionHeader = header;
+    },
+    setApprovalDecision(decision: AuditApprovalDecision | undefined): void {
+      state.approval = decision;
     },
     recordResult(result: unknown): void {
       const marked = takeMarkedAuditFailure(result);
@@ -436,6 +467,12 @@ function readAuditField(fields: ToolCallAuditFields, field: AuditField): unknown
       return fields.projectId;
     case "groupId":
       return fields.groupId;
+    case "approvalMode":
+      return fields.approvalMode;
+    case "approvalStatus":
+      return fields.approvalStatus;
+    case "approver":
+      return fields.approver;
     case "outcome":
       return fields.outcome;
     case "errorClass":
@@ -577,6 +614,32 @@ function readOptionalName(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readApprover(value: unknown): string | undefined {
+  const cleaned = readOptionalName(value);
+  if (cleaned === undefined) {
+    return undefined;
+  }
+  let sanitized = "";
+  let prevSpace = false;
+  for (const ch of cleaned) {
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      if (!prevSpace) {
+        sanitized += " ";
+        prevSpace = true;
+      }
+      continue;
+    }
+    sanitized += ch;
+    prevSpace = false;
+  }
+  const trimmed = sanitized.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  return trimmed.slice(0, 128);
 }
 
 function readDurationMs(startedAtMs: number, now: Date): number {

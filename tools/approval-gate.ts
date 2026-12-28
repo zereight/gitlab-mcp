@@ -1,0 +1,460 @@
+/**
+ * Human-in-the-loop approval gate for tools listed in GITLAB_TOOL_POLICY_APPROVE.
+ *
+ * Modes (GITLAB_APPROVAL_MODE):
+ * - "self-confirm" (default in v3): model re-calls with `_confirmed: true`.
+ * - "elicitation": asks the user via MCP SDK v2 form elicitation; fails closed
+ *   when the client does not declare form elicitation support. Never honors `_confirmed`.
+ * - "webhook": sends an HMAC-SHA256-signed HTTP POST to GITLAB_APPROVAL_WEBHOOK_URL
+ *   and requires `{ status: "approved" }` within GITLAB_APPROVAL_TIMEOUT_MS.
+ *   Never honors `_confirmed`.
+ */
+import crypto from "node:crypto";
+import type {
+  ClientCapabilities,
+  ElicitRequestFormParams,
+  ElicitResult,
+} from "@modelcontextprotocol/server";
+import {
+  APPROVAL_TIMEOUT_DEFAULT_MS,
+  validateApprovalWebhookUrl,
+  type ApprovalMode,
+} from "../config-approval.js";
+import type { MaskingEngine } from "../masking/index.js";
+import { extractAuditResourceIds, type AuditApprovalDecision } from "../utils/audit-log.js";
+import { redactUrlSecretsInError } from "../utils/redact-url.js";
+
+const SENSITIVE_ARG_KEY =
+  /(?:token|secret|password|passphrase|private[_-]?key|authorization|cookie|credential)/i;
+const MAX_STRING_PREVIEW_CHARS = 120;
+const MAX_SUMMARY_JSON_CHARS = 800;
+
+export interface ApprovalGateConfig {
+  readonly mode: ApprovalMode;
+  readonly webhookUrl?: string;
+  readonly webhookSecret?: string;
+  readonly timeoutMs: number;
+}
+
+export interface ApprovalElicitationDeps {
+  readonly getClientCapabilities?: () => ClientCapabilities | undefined;
+  readonly elicitInput?: (
+    params: ElicitRequestFormParams,
+    options?: { readonly timeout?: number }
+  ) => Promise<ElicitResult>;
+}
+
+export interface ApprovalWebhookFetchResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  json(): Promise<unknown>;
+}
+
+export type ApprovalWebhookFetch = (
+  url: string,
+  init: {
+    readonly method: "POST";
+    readonly headers: Record<string, string>;
+    readonly body: string;
+    readonly redirect: "error";
+    readonly signal: AbortSignal;
+  }
+) => Promise<ApprovalWebhookFetchResponse>;
+
+export interface EvaluateToolApprovalDeps extends ApprovalElicitationDeps {
+  readonly fetchWebhook?: ApprovalWebhookFetch;
+  readonly now?: () => Date;
+  readonly randomUuid?: () => string;
+}
+
+export interface EvaluateToolApprovalInput {
+  readonly config: ApprovalGateConfig;
+  readonly toolName: string;
+  readonly args: Record<string, unknown> | undefined;
+  readonly actor?: string;
+  readonly maskingEngine?: MaskingEngine;
+}
+
+export type ToolApprovalOutcome =
+  | {
+      readonly approved: true;
+      readonly cleanedArgs: Record<string, unknown>;
+      readonly decision: AuditApprovalDecision;
+    }
+  | {
+      readonly approved: false;
+      readonly isError: boolean;
+      readonly message: string;
+      readonly decision: AuditApprovalDecision;
+    };
+
+export function signApprovalWebhookPayload(
+  secret: string,
+  timestamp: string,
+  rawBody: string
+): string {
+  const digest = crypto
+    .createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("hex");
+  return `sha256=${digest}`;
+}
+
+function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!args) {
+    return {};
+  }
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key === "_confirmed") {
+      continue;
+    }
+    copy[key] = value;
+  }
+  return copy;
+}
+
+function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown {
+  if (depth > 4) {
+    return "[TRUNCATED]";
+  }
+  if (typeof value === "string") {
+    return value.length > MAX_STRING_PREVIEW_CHARS
+      ? `${value.slice(0, MAX_STRING_PREVIEW_CHARS)}... (${value.length} chars)`
+      : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value.slice(0, 10).map(item => sanitizeValueForApprovalPreview(item, depth + 1));
+    if (value.length > 10) {
+      items.push(`... (+${value.length - 10} more)`);
+    }
+    return items;
+  }
+  if (typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_ARG_KEY.test(key)) {
+        result[key] = "[REDACTED]";
+      } else {
+        result[key] = sanitizeValueForApprovalPreview(entry, depth + 1);
+      }
+    }
+    return result;
+  }
+  return String(value);
+}
+
+/**
+ * Produces a bounded, secret-scrubbed, MaskingEngine-masked representation of tool arguments
+ * safe to display in an elicitation dialog or send to an approval webhook.
+ */
+export function buildMaskedApprovalArgs(
+  args: Record<string, unknown> | undefined,
+  maskingEngine?: MaskingEngine
+): Record<string, unknown> {
+  const withoutConfirmed = stripConfirmedArg(args);
+  const masked = maskingEngine
+    ? (maskingEngine.maskValue(withoutConfirmed) as Record<string, unknown>)
+    : withoutConfirmed;
+  return sanitizeValueForApprovalPreview(masked, 0) as Record<string, unknown>;
+}
+
+function formatArgsPreview(maskedArgs: Record<string, unknown>): string {
+  const serialized = JSON.stringify(maskedArgs);
+  if (serialized.length <= MAX_SUMMARY_JSON_CHARS) {
+    return serialized;
+  }
+  return `${serialized.slice(0, MAX_SUMMARY_JSON_CHARS)}... (truncated)`;
+}
+
+function readOptionalStringField(record: unknown, key: string): string | undefined {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) {
+    return undefined;
+  }
+  const raw = (record as Record<string, unknown>)[key];
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === "AbortError" || error.name === "TimeoutError") {
+    return true;
+  }
+  return /timed?\s*out/i.test(error.message);
+}
+
+function isCapabilityUnsupportedError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as { code?: unknown }).code;
+  if (code === "CapabilityNotSupported") {
+    return true;
+  }
+  return /does not support.*elicitation|not supported/i.test(error.message);
+}
+
+function unsupportedElicitationOutcome(toolName: string): ToolApprovalOutcome {
+  return {
+    approved: false,
+    isError: true,
+    message:
+      `Approval blocked for "${toolName}": GITLAB_APPROVAL_MODE=elicitation requires an MCP client ` +
+      "that advertises form elicitation support. Re-run this action through the CLI with --yes, " +
+      "or configure GITLAB_APPROVAL_MODE=webhook for non-interactive human approval.",
+    decision: { mode: "elicitation", status: "unsupported" },
+  };
+}
+
+async function defaultWebhookFetch(
+  url: string,
+  init: Parameters<ApprovalWebhookFetch>[1]
+): Promise<ApprovalWebhookFetchResponse> {
+  const response = await globalThis.fetch(url, init);
+  return {
+    ok: response.ok,
+    status: response.status,
+    json: () => response.json(),
+  };
+}
+
+export async function evaluateToolApproval(
+  input: EvaluateToolApprovalInput,
+  deps: EvaluateToolApprovalDeps = {}
+): Promise<ToolApprovalOutcome> {
+  const { config, toolName, args, actor, maskingEngine } = input;
+  const cleanedArgs = stripConfirmedArg(args);
+
+  if (config.mode === "self-confirm") {
+    if (args?._confirmed !== true) {
+      return {
+        approved: false,
+        isError: false,
+        message: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
+        decision: { mode: "self-confirm", status: "required" },
+      };
+    }
+    return {
+      approved: true,
+      cleanedArgs,
+      decision: { mode: "self-confirm", status: "approved" },
+    };
+  }
+
+  const maskedArgs = buildMaskedApprovalArgs(args, maskingEngine);
+  const resources = extractAuditResourceIds(maskedArgs);
+  const timeoutMs = config.timeoutMs || APPROVAL_TIMEOUT_DEFAULT_MS;
+
+  if (config.mode === "elicitation") {
+    const capabilities = deps.getClientCapabilities?.();
+    if (!deps.elicitInput || !capabilities?.elicitation?.form) {
+      return unsupportedElicitationOutcome(toolName);
+    }
+
+    const targetParts: string[] = [];
+    if (resources.projectId) {
+      targetParts.push(`project=${resources.projectId}`);
+    }
+    if (resources.groupId) {
+      targetParts.push(`group=${resources.groupId}`);
+    }
+    const targetSuffix = targetParts.length > 0 ? ` (${targetParts.join(", ")})` : "";
+    const message =
+      `Approve execution of GitLab MCP tool "${toolName}"${targetSuffix}?\n` +
+      `Arguments: ${formatArgsPreview(maskedArgs)}`;
+
+    try {
+      const result = await deps.elicitInput(
+        {
+          mode: "form",
+          message,
+          requestedSchema: {
+            type: "object",
+            properties: {
+              approve: {
+                type: "boolean",
+                title: "Approve tool execution",
+                description: `Confirm running "${toolName}" with the arguments shown above.`,
+              },
+              approver: {
+                type: "string",
+                title: "Approver (optional)",
+                description: "Optional identifier recorded in the audit log.",
+              },
+            },
+            required: ["approve"],
+          },
+        },
+        { timeout: timeoutMs }
+      );
+
+      const approver = readOptionalStringField(result.content, "approver");
+      if (result.action === "accept" && result.content?.approve === true) {
+        return {
+          approved: true,
+          cleanedArgs,
+          decision: { mode: "elicitation", status: "approved", approver },
+        };
+      }
+
+      return {
+        approved: false,
+        isError: true,
+        message: `Execution of "${toolName}" was denied via MCP elicitation (action: ${result.action}).`,
+        decision: { mode: "elicitation", status: "denied", approver },
+      };
+    } catch (error) {
+      if (isCapabilityUnsupportedError(error)) {
+        return unsupportedElicitationOutcome(toolName);
+      }
+      if (isTimeoutError(error)) {
+        return {
+          approved: false,
+          isError: true,
+          message: `Approval for "${toolName}" timed out after ${timeoutMs}ms waiting for MCP elicitation.`,
+          decision: { mode: "elicitation", status: "timeout" },
+        };
+      }
+      const safeError = redactUrlSecretsInError(error);
+      const detail = safeError instanceof Error ? safeError.message : String(safeError);
+      return {
+        approved: false,
+        isError: true,
+        message: `Approval elicitation failed for "${toolName}": ${detail}`,
+        decision: { mode: "elicitation", status: "error" },
+      };
+    }
+  }
+
+  // config.mode === "webhook"
+  const webhookUrl = config.webhookUrl?.trim();
+  if (!webhookUrl) {
+    return {
+      approved: false,
+      isError: true,
+      message: `Approval blocked for "${toolName}": GITLAB_APPROVAL_WEBHOOK_URL is not configured.`,
+      decision: { mode: "webhook", status: "error" },
+    };
+  }
+  const urlError = validateApprovalWebhookUrl(webhookUrl);
+  if (urlError) {
+    return {
+      approved: false,
+      isError: true,
+      message: `Approval blocked for "${toolName}": ${urlError}`,
+      decision: { mode: "webhook", status: "error" },
+    };
+  }
+
+  const now = (deps.now ?? (() => new Date()))();
+  const timestamp = now.toISOString();
+  const expiresAt = new Date(now.getTime() + timeoutMs).toISOString();
+  const requestId = (deps.randomUuid ?? (() => crypto.randomUUID()))();
+  const payload = {
+    request_id: requestId,
+    tool_name: toolName,
+    masked_args: maskedArgs,
+    project_id: resources.projectId ?? null,
+    group_id: resources.groupId ?? null,
+    actor: actor ?? null,
+    timestamp,
+    expires_at: expiresAt,
+  };
+  const rawBody = JSON.stringify(payload);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-GitLab-MCP-Timestamp": timestamp,
+    "X-GitLab-MCP-Request-Id": requestId,
+  };
+  if (config.webhookSecret) {
+    headers["X-GitLab-MCP-Signature"] = signApprovalWebhookPayload(
+      config.webhookSecret,
+      timestamp,
+      rawBody
+    );
+  }
+
+  const fetchFn = deps.fetchWebhook ?? defaultWebhookFetch;
+  try {
+    const response = await fetchFn(webhookUrl, {
+      method: "POST",
+      headers,
+      body: rawBody,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!response.ok) {
+      return {
+        approved: false,
+        isError: true,
+        message: `Approval webhook rejected request for "${toolName}" with HTTP ${response.status}.`,
+        decision: { mode: "webhook", status: "error" },
+      };
+    }
+
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return {
+        approved: false,
+        isError: true,
+        message: `Approval webhook returned invalid JSON for "${toolName}". Execution blocked.`,
+        decision: { mode: "webhook", status: "error" },
+      };
+    }
+
+    const status = readOptionalStringField(body, "status");
+    const approver = readOptionalStringField(body, "approver");
+    const reason = readOptionalStringField(body, "reason");
+    if (status === "approved") {
+      return {
+        approved: true,
+        cleanedArgs,
+        decision: { mode: "webhook", status: "approved", approver },
+      };
+    }
+    if (status === "denied") {
+      const reasonSuffix = reason ? `: ${reason}` : "";
+      return {
+        approved: false,
+        isError: true,
+        message: `Execution of "${toolName}" was denied by approval webhook${reasonSuffix}.`,
+        decision: { mode: "webhook", status: "denied", approver },
+      };
+    }
+    return {
+      approved: false,
+      isError: true,
+      message: `Approval webhook returned unrecognized status for "${toolName}". Execution blocked.`,
+      decision: { mode: "webhook", status: "error", approver },
+    };
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      return {
+        approved: false,
+        isError: true,
+        message: `Approval webhook timed out after ${timeoutMs}ms for "${toolName}".`,
+        decision: { mode: "webhook", status: "timeout" },
+      };
+    }
+    const safeError = redactUrlSecretsInError(error);
+    const detail = safeError instanceof Error ? safeError.message : String(safeError);
+    return {
+      approved: false,
+      isError: true,
+      message: `Approval webhook request failed for "${toolName}": ${detail}`,
+      decision: { mode: "webhook", status: "error" },
+    };
+  }
+}

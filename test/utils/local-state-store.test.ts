@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { createMaskingEngine } from "../../masking/engine.js";
+import {
+  createLocalStateStore,
+  resolveLocalStateDir,
+  STATE_SCHEMA_VERSION,
+} from "../../state/store.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-state-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("When resolving GITLAB_MCP_STATE_DIR", () => {
+  it("should return undefined when unset and create no files", () => {
+    assert.equal(resolveLocalStateDir({ stateDir: undefined, statelessMode: false }), undefined);
+    assert.equal(resolveLocalStateDir({ stateDir: "   ", statelessMode: false }), undefined);
+  });
+
+  it("should disable local state with a warning when OAUTH_STATELESS_MODE=true", () => {
+    const warnings: string[] = [];
+    const resolved = resolveLocalStateDir({
+      stateDir: "/tmp/should-not-be-used",
+      statelessMode: true,
+      warn: msg => warnings.push(msg),
+    });
+
+    assert.equal(resolved, undefined);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /OAUTH_STATELESS_MODE=true/);
+  });
+
+  it("should resolve an explicit state directory when stateless mode is off", () => {
+    const resolved = resolveLocalStateDir({
+      stateDir: "./.local-state-test",
+      statelessMode: false,
+    });
+    assert.equal(resolved, path.resolve("./.local-state-test"));
+  });
+});
+
+describe("When using LocalStateStore", () => {
+  it("should write, read, list, and delete versioned JSON with restrictive permissions and no temp leftovers", () => {
+    const rootDir = path.join(makeTempDir(), "state-root");
+    const fixedNow = new Date("2026-12-29T00:00:00.000Z");
+    const store = createLocalStateStore({ rootDir, now: () => fixedNow });
+
+    // No directories created until first write
+    assert.equal(fs.existsSync(rootDir), false);
+    assert.equal(store.readJson("forensics", "proj-1"), undefined);
+    assert.deepEqual(store.listKeys("forensics"), []);
+
+    const written = store.writeJson("forensics", "proj-1", { flaky: ["test_a"] });
+    assert.deepEqual(written, {
+      schemaVersion: STATE_SCHEMA_VERSION,
+      updatedAt: fixedNow.toISOString(),
+      data: { flaky: ["test_a"] },
+    });
+
+    const readBack = store.readJson<{ flaky: string[] }>("forensics", "proj-1");
+    assert.deepEqual(readBack, written);
+    assert.deepEqual(store.listKeys("forensics"), ["proj-1"]);
+
+    const nsDir = path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics");
+    const filePath = path.join(nsDir, "proj-1.json");
+    assert.deepEqual(fs.readdirSync(nsDir), ["proj-1.json"]);
+
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(rootDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(nsDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+    }
+
+    assert.equal(store.deleteKey("forensics", "proj-1"), true);
+    assert.equal(store.deleteKey("forensics", "proj-1"), false);
+    assert.equal(store.readJson("forensics", "proj-1"), undefined);
+  });
+
+  it("should append and cap NDJSON history entries", () => {
+    const rootDir = path.join(makeTempDir(), "ndjson-root");
+    const store = createLocalStateStore({ rootDir });
+
+    store.appendNdjson("forensics", "runs", { id: 1 }, { maxEntries: 2 });
+    store.appendNdjson("forensics", "runs", { id: 2 }, { maxEntries: 2 });
+    store.appendNdjson("forensics", "runs", { id: 3 }, { maxEntries: 2 });
+
+    const records = store.readNdjson<{ id: number }>("forensics", "runs");
+    assert.deepEqual(
+      records.map(r => r.data.id),
+      [2, 3]
+    );
+    assert.deepEqual(store.listKeys("forensics"), ["runs"]);
+  });
+
+  it("should reject path traversal and unsafe namespace/key names", () => {
+    const store = createLocalStateStore({ rootDir: makeTempDir() });
+
+    for (const bad of ["../escape", "a/b", "a\\b", ".hidden", "", "..", "has space"]) {
+      assert.throws(() => store.writeJson(bad, "ok", { a: 1 }), /Invalid state namespace/);
+      assert.throws(() => store.writeJson("ok", bad, { a: 1 }), /Invalid state key/);
+    }
+  });
+
+  it("should apply MaskingEngine before persisting JSON and NDJSON to disk", () => {
+    const baseDir = makeTempDir();
+    const rootDir = path.join(baseDir, "masked-root");
+    const configPath = path.join(baseDir, ".gitlab-mcp-mask.json");
+    const rawSecret = "INTERNAL-SECRET-9988";
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        rules: [
+          {
+            id: "internal",
+            type: "regex",
+            pattern: "INTERNAL-SECRET-\\d+",
+            replacement: "[MASKED]",
+          },
+        ],
+      })
+    );
+    const engine = createMaskingEngine({ enabled: true, configPath, workspaceDir: baseDir });
+    assert.ok(engine);
+    const store = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+
+    store.writeJson("forensics", "job-1", { excerpt: `Failed near ${rawSecret}` });
+    store.appendNdjson("forensics", "log-1", { summary: `Saw ${rawSecret}` });
+
+    const jsonText = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "job-1.json"),
+      "utf8"
+    );
+    const ndjsonText = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "log-1.ndjson"),
+      "utf8"
+    );
+
+    assert.equal(jsonText.includes(rawSecret), false);
+    assert.equal(jsonText.includes("[MASKED]"), true);
+    assert.equal(ndjsonText.includes(rawSecret), false);
+    assert.equal(ndjsonText.includes("[MASKED]"), true);
+  });
+
+  it("should scrub built-in GitLab tokens, Bearer headers, and PEM keys even when MaskingEngine is off", () => {
+    const rootDir = path.join(makeTempDir(), "builtin-scrub-root");
+    const store = createLocalStateStore({ rootDir });
+    const rawPat = "glpat-abcdef1234567890";
+    const rawPem = "-----BEGIN PRIVATE KEY-----\nSECRET_BODY\n-----END PRIVATE KEY-----";
+
+    store.writeJson("forensics", "job-2", {
+      auth: "Bearer supersecrettoken123",
+      token: rawPat,
+      key: rawPem,
+    });
+
+    const onDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "job-2.json"),
+      "utf8"
+    );
+    assert.equal(onDisk.includes(rawPat), false);
+    assert.equal(onDisk.includes("supersecrettoken123"), false);
+    assert.equal(onDisk.includes("SECRET_BODY"), false);
+    assert.equal(onDisk.includes("[REDACTED_TOKEN]"), true);
+    assert.equal(onDisk.includes("[REDACTED PRIVATE KEY]"), true);
+  });
+});

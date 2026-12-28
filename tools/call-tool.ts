@@ -12,6 +12,10 @@ import {
 } from "./gitlab-request.js";
 import {
   ENABLE_STRICT_PROJECT_SCOPE,
+  GITLAB_APPROVAL_MODE,
+  GITLAB_APPROVAL_TIMEOUT_MS,
+  GITLAB_APPROVAL_WEBHOOK_SECRET,
+  GITLAB_APPROVAL_WEBHOOK_URL,
   GITLAB_MCP_OAUTH,
   IS_REMOTE,
   REMOTE_AUTHORIZATION,
@@ -22,6 +26,11 @@ import {
   GITLAB_PROJECT_ID,
 } from "../config.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import {
+  evaluateToolApproval,
+  type ApprovalElicitationDeps,
+  type ApprovalGateConfig,
+} from "./approval-gate.js";
 import { finalizeToolCallResult, readOwnRecord } from "./compact-mcp-result.js";
 import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./mcp-help.js";
 import {
@@ -67,11 +76,12 @@ import type { SessionToolList } from "./session-tool-list.js";
 import type { MaskingPolicyResolver } from "../masking/index.js";
 import type { Logger } from "pino";
 
-export interface ToolCallHandlerDeps {
+export interface ToolCallHandlerDeps extends ApprovalElicitationDeps {
   readonly logger: Logger;
   readonly exposure: ToolExposurePolicy;
   readonly maskingPolicyResolver: MaskingPolicyResolver | undefined;
   readonly toolList: SessionToolList;
+  readonly approvalConfig?: ApprovalGateConfig;
 }
 
 /** The parts of the SDK request context a tool call reads. */
@@ -85,7 +95,16 @@ export function createToolCallHandler({
   exposure,
   maskingPolicyResolver,
   toolList,
+  approvalConfig,
+  getClientCapabilities,
+  elicitInput,
 }: ToolCallHandlerDeps): (request: any, ctx: ToolCallRequestContext) => Promise<CallToolResult> {
+  const effectiveApprovalConfig: ApprovalGateConfig = approvalConfig ?? {
+    mode: GITLAB_APPROVAL_MODE,
+    webhookUrl: GITLAB_APPROVAL_WEBHOOK_URL,
+    webhookSecret: GITLAB_APPROVAL_WEBHOOK_SECRET,
+    timeoutMs: GITLAB_APPROVAL_TIMEOUT_MS,
+  };
   return async (request, ctx) => {
     // Manually retrieve the session context using the session ID passed in the request.
     // This is a robust workaround for AsyncLocalStorage context loss.
@@ -236,29 +255,38 @@ export function createToolCallHandler({
         );
       }
 
-      // Check approve policy: tool is exposed but requires explicit confirmation
+      // Check approve policy: tool is exposed but requires explicit confirmation/approval
       if (exposure.approveToolNames.has(toolName)) {
-        const confirmed = request.params.arguments?._confirmed === true;
-        if (!confirmed) {
+        const approvalOutcome = await evaluateToolApproval(
+          {
+            config: effectiveApprovalConfig,
+            toolName,
+            args: readOwnRecord(request.params.arguments),
+            actor: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
+            maskingEngine,
+          },
+          { getClientCapabilities, elicitInput }
+        );
+        auditor.setApprovalDecision(approvalOutcome.decision);
+        if (!approvalOutcome.approved) {
           logger.info(
-            { tool: toolName, event: "tool_call_approval_required" },
-            `Approval required: ${toolName}`
+            {
+              tool: toolName,
+              event: "tool_call_approval_required",
+              approvalMode: approvalOutcome.decision.mode,
+              approvalStatus: approvalOutcome.decision.status,
+            },
+            `Approval ${approvalOutcome.decision.status}: ${toolName}`
           );
           return logCompletion(
             {
-              content: [
-                {
-                  type: "text",
-                  text: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
-                },
-              ],
+              content: [{ type: "text", text: approvalOutcome.message }],
+              ...(approvalOutcome.isError ? { isError: true } : {}),
             },
             { skipJmespath: true }
           );
         }
-        // Strip _confirmed from args before forwarding to handler
-        const { _confirmed, ...cleanArgs } = request.params.arguments || {};
-        request.params.arguments = cleanArgs;
+        request.params.arguments = approvalOutcome.cleanedArgs;
       }
 
       const ownedArguments = readOwnRecord(request.params.arguments);
