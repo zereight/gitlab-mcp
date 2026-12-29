@@ -123,8 +123,8 @@ async function getCommit(projectId: string, sha: string, stats?: boolean): Promi
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/repository/commits/${encodeGitLabPathSegment(sha)}`
   );
 
-  if (stats) {
-    url.searchParams.append("stats", "true");
+  if (stats !== undefined) {
+    url.searchParams.append("stats", stats.toString());
   }
 
   const response = await fetch(url.toString(), {
