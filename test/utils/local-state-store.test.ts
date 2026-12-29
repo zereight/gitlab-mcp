@@ -56,10 +56,29 @@ describe("When resolving GITLAB_MCP_STATE_DIR", () => {
 });
 
 describe("When using LocalStateStore", () => {
+  it("should require callers to pass an explicit maskValue hook (or undefined when masking is off)", () => {
+    const rootDir = path.join(makeTempDir(), "missing-mask-root");
+    assert.throws(
+      () =>
+        createLocalStateStore({ rootDir } as unknown as Parameters<
+          typeof createLocalStateStore
+        >[0]),
+      TypeError
+    );
+    assert.throws(
+      () =>
+        createLocalStateStore({
+          rootDir,
+          maskValue: "not-a-function" as unknown as undefined,
+        }),
+      TypeError
+    );
+  });
+
   it("should write, read, list, and delete versioned JSON with restrictive permissions and no temp leftovers", () => {
     const rootDir = path.join(makeTempDir(), "state-root");
     const fixedNow = new Date("2026-12-29T00:00:00.000Z");
-    const store = createLocalStateStore({ rootDir, now: () => fixedNow });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined, now: () => fixedNow });
 
     // No directories created until first write
     assert.equal(fs.existsSync(rootDir), false);
@@ -94,7 +113,7 @@ describe("When using LocalStateStore", () => {
 
   it("should append and cap NDJSON history entries", () => {
     const rootDir = path.join(makeTempDir(), "ndjson-root");
-    const store = createLocalStateStore({ rootDir });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
 
     store.appendNdjson("forensics", "runs", { id: 1 }, { maxEntries: 2 });
     store.appendNdjson("forensics", "runs", { id: 2 }, { maxEntries: 2 });
@@ -109,7 +128,7 @@ describe("When using LocalStateStore", () => {
   });
 
   it("should reject path traversal and unsafe namespace/key names", () => {
-    const store = createLocalStateStore({ rootDir: makeTempDir() });
+    const store = createLocalStateStore({ rootDir: makeTempDir(), maskValue: undefined });
 
     for (const bad of ["../escape", "a/b", "a\\b", ".hidden", "", "..", "has space"]) {
       assert.throws(() => store.writeJson(bad, "ok", { a: 1 }), /Invalid state namespace/);
@@ -163,7 +182,7 @@ describe("When using LocalStateStore", () => {
 
   it("should scrub built-in GitLab tokens, Bearer headers, and PEM keys even when MaskingEngine is off", () => {
     const rootDir = path.join(makeTempDir(), "builtin-scrub-root");
-    const store = createLocalStateStore({ rootDir });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
     const rawPat = "glpat-abcdef1234567890";
     const rawPem = "-----BEGIN PRIVATE KEY-----\nSECRET_BODY\n-----END PRIVATE KEY-----";
 
@@ -186,7 +205,7 @@ describe("When using LocalStateStore", () => {
 
   it("should preserve __proto__ as an own JSON property in both JSON and NDJSON writes", () => {
     const rootDir = path.join(makeTempDir(), "proto-root");
-    const store = createLocalStateStore({ rootDir });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
     const parsedInput = JSON.parse('{"__proto__":{"kept":1},"ok":2}') as Record<string, unknown>;
 
     store.writeJson("forensics", "proto-json", parsedInput);
@@ -209,7 +228,7 @@ describe("When using LocalStateStore", () => {
 
   it("should scrub secret-shaped object property names without overwriting colliding keys in linear time", () => {
     const rootDir = path.join(makeTempDir(), "secret-keys-root");
-    const store = createLocalStateStore({ rootDir });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
     const keyA = ["glpat", "-", "aaaaaaaaaaaaaaaaaaaa"].join("");
     const keyB = ["glpat", "-", "bbbbbbbbbbbbbbbbbbbb"].join("");
 
@@ -269,7 +288,7 @@ describe("When using LocalStateStore", () => {
     fs.mkdirSync(v1Dir, { recursive: true, mode: 0o700 });
     fs.symlinkSync(outsideDir, path.join(v1Dir, "linkedns"));
 
-    const store = createLocalStateStore({ rootDir });
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
     assert.throws(() => store.writeJson("linkedns", "item", { a: 1 }), /Symbolic links/);
     assert.throws(() => store.appendNdjson("linkedns", "log", { a: 1 }), /Symbolic links/);
     assert.throws(() => store.readJson("linkedns", "secret"), /Symbolic links/);
@@ -296,7 +315,7 @@ describe("When using LocalStateStore", () => {
     // 3. Symlinked state root itself
     const linkedRoot = path.join(baseDir, "linked-root");
     fs.symlinkSync(outsideDir, linkedRoot);
-    const linkedRootStore = createLocalStateStore({ rootDir: linkedRoot });
+    const linkedRootStore = createLocalStateStore({ rootDir: linkedRoot, maskValue: undefined });
     assert.throws(() => linkedRootStore.writeJson("ns", "k", { a: 1 }), /Symbolic links/);
   });
 });

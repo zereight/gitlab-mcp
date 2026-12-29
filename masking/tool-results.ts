@@ -12,10 +12,18 @@ export interface ToolCallContext {
    * JMESPath expression derives from it is).
    */
   readonly maskValue: (<T>(value: T) => T) | undefined;
+  /** Optional abort signal from the originating MCP request (e.g. notifications/cancelled). */
+  readonly signal?: AbortSignal;
 }
 
-export function toolCallContextFor(engine: MaskingEngine | undefined): ToolCallContext {
-  return { maskValue: engine ? value => engine.maskValue(value) : undefined };
+export function toolCallContextFor(
+  engine: MaskingEngine | undefined,
+  signal?: AbortSignal
+): ToolCallContext {
+  return {
+    maskValue: engine ? value => engine.maskValue(value) : undefined,
+    ...(signal !== undefined ? { signal } : {}),
+  };
 }
 
 // Tool results that their handler already masked with ToolCallContext.maskValue.

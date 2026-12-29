@@ -3,7 +3,7 @@
  * the exposure and approval checks, and the shaping of the result (summary, JMESPath,
  * masking, compaction) around the dispatcher in dispatch.ts.
  */
-import { handleToolCall } from "./dispatch.js";
+import { handleToolCall, ToolCallCancelledError } from "./dispatch.js";
 import {
   GitLabApiError,
   ProjectAccessDeniedError,
@@ -263,9 +263,39 @@ export function createToolCallHandler({
         );
       }
 
+      const requestSignal = ctx.mcpReq?.signal ?? ctx.signal;
+      const requiresApproval = exposure.approveToolNames.has(toolName);
+      const recordCancelledApproval = (): CallToolResult => {
+        const cancelledDecision = {
+          mode: effectiveApprovalConfig.mode,
+          status: "cancelled" as const,
+        };
+        auditor.setApprovalDecision(cancelledDecision);
+        logger.info(
+          {
+            tool: toolName,
+            event: "tool_call_approval_required",
+            approvalMode: cancelledDecision.mode,
+            approvalStatus: cancelledDecision.status,
+          },
+          `Approval cancelled: ${toolName}`
+        );
+        return logCompletion(
+          {
+            content: [
+              {
+                type: "text",
+                text: `Approval for "${toolName}" was cancelled before execution.`,
+              },
+            ],
+            isError: true,
+          },
+          { skipJmespath: true }
+        );
+      };
+
       // Check approve policy: tool is exposed but requires explicit confirmation/approval
-      if (exposure.approveToolNames.has(toolName)) {
-        const requestSignal = ctx.mcpReq?.signal ?? ctx.signal;
+      if (requiresApproval) {
         const approvalArgs = readOwnRecord(request.params.arguments);
         const resolveTarget = () => resolveEffectiveApprovalTarget(toolName, approvalArgs);
         const approvalTarget = sessionContext
@@ -304,32 +334,7 @@ export function createToolCallHandler({
           );
         }
         if (requestSignal?.aborted) {
-          const cancelledDecision = {
-            mode: effectiveApprovalConfig.mode,
-            status: "cancelled" as const,
-          };
-          auditor.setApprovalDecision(cancelledDecision);
-          logger.info(
-            {
-              tool: toolName,
-              event: "tool_call_approval_required",
-              approvalMode: cancelledDecision.mode,
-              approvalStatus: cancelledDecision.status,
-            },
-            `Approval cancelled: ${toolName}`
-          );
-          return logCompletion(
-            {
-              content: [
-                {
-                  type: "text",
-                  text: `Approval for "${toolName}" was cancelled before execution.`,
-                },
-              ],
-              isError: true,
-            },
-            { skipJmespath: true }
-          );
+          return recordCancelledApproval();
         }
         auditor.setApprovalDecision(approvalOutcome.decision);
         request.params.arguments = approvalOutcome.cleanedArgs;
@@ -344,18 +349,34 @@ export function createToolCallHandler({
         request.params.arguments = cleanedArguments;
       }
 
-      const toolCallContext = toolCallContextFor(maskingEngine);
-      if (sessionContext) {
-        // Policy selection and the tool handler must use the same request-local
-        // API URL and project allowlist.
-        const result = await sessionAuthStore.run(sessionContext, () =>
-          handleToolCall(request.params, toolCallContext)
-        );
+      const toolCallContext = toolCallContextFor(maskingEngine, requestSignal);
+      try {
+        if (sessionContext) {
+          // Policy selection and the tool handler must use the same request-local
+          // API URL and project allowlist.
+          const result = await sessionAuthStore.run(sessionContext, () =>
+            handleToolCall(request.params, toolCallContext)
+          );
+          return logCompletion(result);
+        }
+        // Fallback for non-remote-auth mode or if session is not found
+        const result = await handleToolCall(request.params, toolCallContext);
         return logCompletion(result);
+      } catch (dispatchError) {
+        if (dispatchError instanceof ToolCallCancelledError) {
+          if (requiresApproval) {
+            return recordCancelledApproval();
+          }
+          return logCompletion(
+            {
+              content: [{ type: "text", text: dispatchError.message }],
+              isError: true,
+            },
+            { skipJmespath: true }
+          );
+        }
+        throw dispatchError;
       }
-      // Fallback for non-remote-auth mode or if session is not found
-      const result = await handleToolCall(request.params, toolCallContext);
-      return logCompletion(result);
     } catch (error) {
       const isRecoverableToolError =
         error instanceof GitLabApiError ||

@@ -7,7 +7,9 @@
  *   never diverge across local disks.
  * - Zero native dependencies: atomic-rename versioned JSON and NDJSON files only.
  * - Enforces restrictive permissions (0o700 directories, 0o600 files on POSIX).
- * - Applies an optional masking callback before persisting any payload to disk.
+ * - Requires callers to wire the active MaskingEngine (`maskValue`, or explicit
+ *   `undefined` when masking is disabled) and unconditionally runs built-in
+ *   secret scrubbing before persisting any payload to disk.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -118,10 +120,12 @@ export function resolveLocalStateDir(input: ResolveLocalStateDirInput): string |
 export interface LocalStateStoreOptions {
   readonly rootDir: string;
   /**
-   * Applied to every JSON/NDJSON payload before writing to disk.
-   * Callers with an active MaskingEngine should pass `(value) => engine.maskValue(value)`.
+   * Mandatory masking hook applied to every JSON/NDJSON payload before writing to disk
+   * (in addition to the unconditional built-in secret scrubber).
+   * Callers with an active MaskingEngine must pass `(value) => engine.maskValue(value)`;
+   * pass `undefined` explicitly only when `GITLAB_MASKING_ENABLED` is off.
    */
-  readonly maskValue?: (value: unknown) => unknown;
+  readonly maskValue: ((value: unknown) => unknown) | undefined;
   readonly now?: () => Date;
 }
 
@@ -357,6 +361,14 @@ function parseEnvelope<T>(raw: unknown): StateEnvelope<T> | undefined {
 }
 
 export function createLocalStateStore(options: LocalStateStoreOptions): LocalStateStore {
+  if (
+    !Object.prototype.hasOwnProperty.call(options, "maskValue") ||
+    (options.maskValue !== undefined && typeof options.maskValue !== "function")
+  ) {
+    throw new TypeError(
+      "createLocalStateStore requires an explicit maskValue callback (or undefined when masking is disabled)"
+    );
+  }
   const rootDir = path.resolve(options.rootDir);
   const versionedRoot = path.join(rootDir, `v${STATE_SCHEMA_VERSION}`);
   const now = options.now ?? (() => new Date());

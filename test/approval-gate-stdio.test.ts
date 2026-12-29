@@ -96,6 +96,55 @@ function readAuditLines(auditPath: string): Array<Record<string, unknown>> {
     .map(line => JSON.parse(line) as Record<string, unknown>);
 }
 
+async function waitForApprovalArrival(
+  arrived: Promise<void>,
+  pendingCall: Promise<{ readonly rejected: boolean; readonly detail?: string }>,
+  label: string,
+  timeoutMs = 5000
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      arrived,
+      pendingCall.then(outcome => {
+        throw new Error(
+          `tools/call settled before ${label} approval arrived (${JSON.stringify(outcome)})`
+        );
+      }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${label} approval to arrive`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function waitWithTimeout(
+  promise: Promise<void>,
+  message: string,
+  timeoutMs = 3000
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 describe("When running the stdio server with human-in-the-loop approval modes", () => {
   let mockGitLab: MockGitLabServer;
   let mockGitLabApiUrl: string;
@@ -522,18 +571,16 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
             { signal: ac.signal }
           )
           .then(
-            () => ({ rejected: false }),
-            () => ({ rejected: true })
+            result => ({ rejected: false, detail: readResultText(result) }),
+            error => ({
+              rejected: true,
+              detail: error instanceof Error ? error.message : String(error),
+            })
           );
 
-        await webhookArrived;
+        await waitForApprovalArrival(webhookArrived, pendingCall, "webhook");
         ac.abort("user cancelled");
-        await Promise.race([
-          webhookAborted,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("Timed out waiting for webhook abort")), 3000)
-          ),
-        ]);
+        await waitWithTimeout(webhookAborted, "Timed out waiting for webhook abort");
         releaseWebhook();
         const callOutcome = await pendingCall;
         assert.equal(callOutcome.rejected, true);
@@ -612,18 +659,16 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
           { signal: ac.signal }
         )
         .then(
-          () => ({ rejected: false }),
-          () => ({ rejected: true })
+          result => ({ rejected: false, detail: readResultText(result) }),
+          error => ({
+            rejected: true,
+            detail: error instanceof Error ? error.message : String(error),
+          })
         );
 
-      await elicitArrived;
+      await waitForApprovalArrival(elicitArrived, pendingCall, "elicitation");
       ac.abort("user cancelled");
-      await Promise.race([
-        elicitAborted,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Timed out waiting for elicitation cancel")), 3000)
-        ),
-      ]);
+      await waitWithTimeout(elicitAborted, "Timed out waiting for elicitation cancel");
       releaseElicit();
       const callOutcome = await pendingCall;
       assert.equal(callOutcome.rejected, true);

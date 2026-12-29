@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import pino from "pino";
+import { configureSessionStore, setOAuthClient } from "../../auth/session-store.js";
 import {
   APPROVAL_TIMEOUT_DEFAULT_MS,
   ApprovalWebhookSecretFileError,
@@ -12,14 +14,24 @@ import {
   validateApprovalWebhookUrl,
 } from "../../config-approval.js";
 import { createMaskingEngine } from "../../masking/engine.js";
+import type { GitLabOAuth } from "../../oauth.js";
 import {
   buildMaskedApprovalArgs,
   evaluateToolApproval,
   signApprovalWebhookPayload,
 } from "../../tools/approval-gate.js";
+import { createToolCallHandler } from "../../tools/call-tool.js";
+import { configureToolDispatch } from "../../tools/dispatch.js";
+import {
+  configuredToolExposureSettings,
+  createToolExposurePolicy,
+} from "../../tools/exposure-policy.js";
+import { allTools } from "../../tools/registry.js";
+import { createSessionToolList } from "../../tools/session-tool-list.js";
 import {
   AUDIT_FIELD_ALLOWLIST,
   buildAuditRecord,
+  configureAuditLog,
   createToolCallAuditor,
 } from "../../utils/audit-log.js";
 
@@ -859,6 +871,118 @@ describe("When evaluating tool approval across modes", () => {
     );
     assert.equal(lateElicitOutcome.approved, false);
     assert.equal(lateElicitOutcome.decision.status, "cancelled");
+  });
+
+  it("should abort an approved tool call if cancelled during async OAuth refresh before dispatch", async () => {
+    const logger = pino({ level: "silent" });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-cancel-auth-"));
+    const auditFile = path.join(dir, "audit.ndjson");
+    let dispatchReached = 0;
+
+    configureSessionStore({ logger, isTrustedRedirectHost: () => false });
+    configureAuditLog({
+      enabled: true,
+      filePath: auditFile,
+      transport: "stdio",
+      auth: {
+        remoteAuthorization: false,
+        mcpOAuth: false,
+        useOAuth: true,
+        hasPat: false,
+        hasJobToken: false,
+        hasCookie: false,
+      },
+    });
+    configureToolDispatch({
+      logger,
+      assertAllowedByPermissionMode: () => {
+        dispatchReached += 1;
+        throw new Error("Should not reach post-auth dispatch after cancellation");
+      },
+    });
+
+    const ac = new AbortController();
+    setOAuthClient({
+      hasValidToken: () => false,
+      getAccessToken: async () => {
+        ac.abort("client cancelled during oauth refresh");
+        return "refreshed-token";
+      },
+    } as unknown as GitLabOAuth);
+
+    try {
+      const exposure = createToolExposurePolicy({
+        settings: {
+          ...configuredToolExposureSettings(),
+          toolsetsRaw: "issues",
+          approveToolsRaw: "update_issue",
+        },
+        knownToolNames: new Set(allTools.map(tool => tool.name)),
+      });
+      const toolList = createSessionToolList({
+        logger,
+        exposure,
+        notifyListChanged: async () => undefined,
+      });
+      const handler = createToolCallHandler({
+        logger,
+        exposure,
+        maskingPolicyResolver: undefined,
+        toolList,
+        approvalConfig: { mode: "elicitation", timeoutMs: 5000 },
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async () => ({
+          action: "accept",
+          content: { approve: true, approver: "ops-alice" },
+        }),
+      });
+
+      const result = await handler(
+        {
+          params: {
+            name: "update_issue",
+            arguments: { project_id: "123", issue_iid: 1, title: "Must not write" },
+          },
+        },
+        { mcpReq: { id: 1, signal: ac.signal } }
+      );
+
+      assert.equal(dispatchReached, 0);
+      assert.equal(result.isError, true);
+      const firstBlock = result.content[0];
+      assert.equal(firstBlock?.type, "text");
+      assert.match(
+        firstBlock?.type === "text" ? firstBlock.text : "",
+        /cancelled before execution/i
+      );
+
+      const auditLines = fs
+        .readFileSync(auditFile, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as Record<string, unknown>);
+      assert.equal(auditLines.length, 1);
+      assert.equal(auditLines[0].approvalMode, "elicitation");
+      assert.equal(auditLines[0].approvalStatus, "cancelled");
+      assert.equal(auditLines[0].outcome, "error");
+    } finally {
+      setOAuthClient(null);
+      configureAuditLog({
+        enabled: false,
+        filePath: undefined,
+        transport: "stdio",
+        auth: {
+          remoteAuthorization: false,
+          mcpOAuth: false,
+          useOAuth: false,
+          hasPat: false,
+          hasJobToken: false,
+          hasCookie: false,
+        },
+      });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

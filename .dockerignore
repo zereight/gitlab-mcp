@@ -10,6 +10,7 @@
 !package.json
 !server
 !state
+!state/**
 !stateless
 !tools
 !cli
