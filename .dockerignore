@@ -9,11 +9,15 @@
 !package-lock.json
 !package.json
 !server
+!state
+!state/**
 !stateless
 !tools
 !cli
 !cli/**
 !downloads
+!schemas
+!schemas/**
 !tsconfig.json
 !tsconfig.build.json
 !utils

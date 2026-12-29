@@ -339,6 +339,44 @@ describe("Project lookup, updates, and allowlist-filtered listings", () => {
     assert.deepEqual(JSON.parse(requests[1].body ?? "{}"), { description: "updated" });
   });
 
+  it("should validate and coerce get_project boolean options through GetProjectSchema", async () => {
+    configure();
+    reset();
+    responses.push({ status: 200, body: sampleProject(7, "group/repo") });
+
+    await projects.handleProjectToolCall({
+      name: "get_project",
+      arguments: {
+        project_id: "group/repo",
+        license: "false",
+        statistics: "true",
+        with_custom_attributes: false,
+      },
+    });
+    const url = new URL(requests[0].url.slice(2));
+    assert.equal(url.searchParams.get("license"), "false");
+    assert.equal(url.searchParams.get("statistics"), "true");
+    assert.equal(url.searchParams.get("with_custom_attributes"), "false");
+
+    reset();
+    await assert.rejects(
+      projects.handleProjectToolCall({
+        name: "get_project",
+        arguments: { project_id: "group/repo", statistics: "not-a-boolean" },
+      }),
+      (error: unknown) => error instanceof Error && error.name === "ZodError"
+    );
+    assert.equal(requests.length, 0);
+
+    const getProjectTool = allTools.find(tool => tool.name === "get_project");
+    assert.ok(getProjectTool);
+    const props = (getProjectTool.inputSchema as { properties?: Record<string, unknown> })
+      .properties;
+    assert.ok(props && "license" in props);
+    assert.ok(props && "statistics" in props);
+    assert.ok(props && "with_custom_attributes" in props);
+  });
+
   it("should apply strict project allowlist filtering on search_repositories, list_projects, and list_group_projects", async () => {
     configure();
     reset();

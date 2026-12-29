@@ -3,7 +3,7 @@
  * the exposure and approval checks, and the shaping of the result (summary, JMESPath,
  * masking, compaction) around the dispatcher in dispatch.ts.
  */
-import { handleToolCall } from "./dispatch.js";
+import { handleToolCall, ToolCallCancelledError } from "./dispatch.js";
 import {
   GitLabApiError,
   ProjectAccessDeniedError,
@@ -12,6 +12,10 @@ import {
 } from "./gitlab-request.js";
 import {
   ENABLE_STRICT_PROJECT_SCOPE,
+  GITLAB_APPROVAL_MODE,
+  GITLAB_APPROVAL_TIMEOUT_MS,
+  GITLAB_APPROVAL_WEBHOOK_SECRET,
+  GITLAB_APPROVAL_WEBHOOK_URL,
   GITLAB_MCP_OAUTH,
   IS_REMOTE,
   REMOTE_AUTHORIZATION,
@@ -22,6 +26,12 @@ import {
   GITLAB_PROJECT_ID,
 } from "../config.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import {
+  evaluateToolApproval,
+  type ApprovalElicitationDeps,
+  type ApprovalGateConfig,
+  type ApprovalTarget,
+} from "./approval-gate.js";
 import { finalizeToolCallResult, readOwnRecord } from "./compact-mcp-result.js";
 import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./mcp-help.js";
 import {
@@ -56,6 +66,7 @@ import { ToolInputError } from "../utils/tool-input-error.js";
 import { shouldCompactToolResult } from "../utils/compact-tool-allowlist.js";
 import {
   createToolCallAuditor,
+  extractAuditResourceIds,
   readKnownGitLabUserId,
   readKnownGitLabUsername,
 } from "../utils/audit-log.js";
@@ -67,16 +78,23 @@ import type { SessionToolList } from "./session-tool-list.js";
 import type { MaskingPolicyResolver } from "../masking/index.js";
 import type { Logger } from "pino";
 
-export interface ToolCallHandlerDeps {
+export interface ToolCallHandlerDeps extends ApprovalElicitationDeps {
   readonly logger: Logger;
   readonly exposure: ToolExposurePolicy;
   readonly maskingPolicyResolver: MaskingPolicyResolver | undefined;
   readonly toolList: SessionToolList;
+  readonly approvalConfig?: ApprovalGateConfig;
 }
 
 /** The parts of the SDK request context a tool call reads. */
 export interface ToolCallRequestContext {
   readonly sessionId?: string;
+  readonly requestId?: string | number;
+  readonly signal?: AbortSignal;
+  readonly mcpReq?: {
+    readonly id?: string | number;
+    readonly signal?: AbortSignal;
+  };
   readonly http?: { readonly authInfo?: { readonly extra?: Record<string, unknown> } };
 }
 
@@ -85,7 +103,16 @@ export function createToolCallHandler({
   exposure,
   maskingPolicyResolver,
   toolList,
+  approvalConfig,
+  getClientCapabilities,
+  elicitInput,
 }: ToolCallHandlerDeps): (request: any, ctx: ToolCallRequestContext) => Promise<CallToolResult> {
+  const effectiveApprovalConfig: ApprovalGateConfig = approvalConfig ?? {
+    mode: GITLAB_APPROVAL_MODE,
+    webhookUrl: GITLAB_APPROVAL_WEBHOOK_URL,
+    webhookSecret: GITLAB_APPROVAL_WEBHOOK_SECRET,
+    timeoutMs: GITLAB_APPROVAL_TIMEOUT_MS,
+  };
   return async (request, ctx) => {
     // Manually retrieve the session context using the session ID passed in the request.
     // This is a robust workaround for AsyncLocalStorage context loss.
@@ -236,29 +263,81 @@ export function createToolCallHandler({
         );
       }
 
-      // Check approve policy: tool is exposed but requires explicit confirmation
-      if (exposure.approveToolNames.has(toolName)) {
-        const confirmed = request.params.arguments?._confirmed === true;
-        if (!confirmed) {
+      const requestSignal = ctx.mcpReq?.signal ?? ctx.signal;
+      const requiresApproval = exposure.approveToolNames.has(toolName);
+      const recordCancelledApproval = (): CallToolResult => {
+        const cancelledDecision = {
+          mode: effectiveApprovalConfig.mode,
+          status: "cancelled" as const,
+        };
+        auditor.setApprovalDecision(cancelledDecision);
+        logger.info(
+          {
+            tool: toolName,
+            event: "tool_call_approval_required",
+            approvalMode: cancelledDecision.mode,
+            approvalStatus: cancelledDecision.status,
+          },
+          `Approval cancelled: ${toolName}`
+        );
+        return logCompletion(
+          {
+            content: [
+              {
+                type: "text",
+                text: `Approval for "${toolName}" was cancelled before execution.`,
+              },
+            ],
+            isError: true,
+          },
+          { skipJmespath: true }
+        );
+      };
+
+      // Check approve policy: tool is exposed but requires explicit confirmation/approval
+      if (requiresApproval) {
+        const approvalArgs = readOwnRecord(request.params.arguments);
+        const resolveTarget = () => resolveEffectiveApprovalTarget(toolName, approvalArgs);
+        const approvalTarget = sessionContext
+          ? sessionAuthStore.run(sessionContext, resolveTarget)
+          : resolveTarget();
+        const approvalOutcome = await evaluateToolApproval(
+          {
+            config: effectiveApprovalConfig,
+            toolName,
+            args: approvalArgs,
+            actor: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
+            maskingEngine,
+            relatedRequestId: ctx.mcpReq?.id ?? ctx.requestId,
+            signal: requestSignal,
+            target: approvalTarget,
+          },
+          { getClientCapabilities, elicitInput }
+        );
+        if (!approvalOutcome.approved) {
+          auditor.setApprovalDecision(approvalOutcome.decision);
           logger.info(
-            { tool: toolName, event: "tool_call_approval_required" },
-            `Approval required: ${toolName}`
+            {
+              tool: toolName,
+              event: "tool_call_approval_required",
+              approvalMode: approvalOutcome.decision.mode,
+              approvalStatus: approvalOutcome.decision.status,
+            },
+            `Approval ${approvalOutcome.decision.status}: ${toolName}`
           );
           return logCompletion(
             {
-              content: [
-                {
-                  type: "text",
-                  text: `Tool "${toolName}" requires confirmation. This tool is marked as requiring approval before execution. Re-call with _confirmed: true to proceed.`,
-                },
-              ],
+              content: [{ type: "text", text: approvalOutcome.message }],
+              ...(approvalOutcome.isError ? { isError: true } : {}),
             },
             { skipJmespath: true }
           );
         }
-        // Strip _confirmed from args before forwarding to handler
-        const { _confirmed, ...cleanArgs } = request.params.arguments || {};
-        request.params.arguments = cleanArgs;
+        if (requestSignal?.aborted) {
+          return recordCancelledApproval();
+        }
+        auditor.setApprovalDecision(approvalOutcome.decision);
+        request.params.arguments = approvalOutcome.cleanedArgs;
       }
 
       const ownedArguments = readOwnRecord(request.params.arguments);
@@ -270,18 +349,34 @@ export function createToolCallHandler({
         request.params.arguments = cleanedArguments;
       }
 
-      const toolCallContext = toolCallContextFor(maskingEngine);
-      if (sessionContext) {
-        // Policy selection and the tool handler must use the same request-local
-        // API URL and project allowlist.
-        const result = await sessionAuthStore.run(sessionContext, () =>
-          handleToolCall(request.params, toolCallContext)
-        );
+      const toolCallContext = toolCallContextFor(maskingEngine, requestSignal);
+      try {
+        if (sessionContext) {
+          // Policy selection and the tool handler must use the same request-local
+          // API URL and project allowlist.
+          const result = await sessionAuthStore.run(sessionContext, () =>
+            handleToolCall(request.params, toolCallContext)
+          );
+          return logCompletion(result);
+        }
+        // Fallback for non-remote-auth mode or if session is not found
+        const result = await handleToolCall(request.params, toolCallContext);
         return logCompletion(result);
+      } catch (dispatchError) {
+        if (dispatchError instanceof ToolCallCancelledError) {
+          if (requiresApproval) {
+            return recordCancelledApproval();
+          }
+          return logCompletion(
+            {
+              content: [{ type: "text", text: dispatchError.message }],
+              isError: true,
+            },
+            { skipJmespath: true }
+          );
+        }
+        throw dispatchError;
       }
-      // Fallback for non-remote-auth mode or if session is not found
-      const result = await handleToolCall(request.params, toolCallContext);
-      return logCompletion(result);
     } catch (error) {
       const isRecoverableToolError =
         error instanceof GitLabApiError ||
@@ -353,6 +448,49 @@ export function selectToolMaskingEngine(
     getDefaultProjectId: () => getEffectiveProjectId(""),
     getGitLabInstance: getEffectiveApiUrl,
   });
+}
+
+export function resolveEffectiveApprovalTarget(
+  toolName: string,
+  args: Record<string, unknown> | undefined
+): ApprovalTarget {
+  const resources = extractAuditResourceIds(args);
+  if (resources.projectId) {
+    return {
+      projectId: resources.projectId,
+      groupId: resources.groupId,
+    };
+  }
+  const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+  const properties = inputSchema?.properties as Record<string, unknown> | undefined;
+  const projectIsRequired = inputSchema?.required?.includes("project_id") ?? false;
+  // A dual-scope tool (e.g. download_attachment) declares optional project_id and
+  // group_id as alternatives: do not inject the default project when group_id was chosen.
+  const hasDeclaredAlternativeGroupScope =
+    !projectIsRequired &&
+    resources.groupId !== undefined &&
+    properties !== undefined &&
+    Object.prototype.hasOwnProperty.call(properties, "group_id");
+  if (hasDeclaredAlternativeGroupScope) {
+    return { groupId: resources.groupId };
+  }
+  const usesDefault = toolUsesDefaultProject(toolName, inputSchema, {
+    hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+    hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+    strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+  });
+  if (!usesDefault) {
+    return resources.groupId ? { groupId: resources.groupId } : {};
+  }
+  try {
+    const defaultProjectId = getEffectiveProjectId("");
+    return {
+      ...(defaultProjectId ? { projectId: defaultProjectId } : {}),
+      ...(resources.groupId ? { groupId: resources.groupId } : {}),
+    };
+  } catch {
+    return resources.groupId ? { groupId: resources.groupId } : {};
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

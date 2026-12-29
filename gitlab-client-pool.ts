@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AgentConnectOpts } from "agent-base";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import { Agent, Dispatcher, ProxyAgent, buildConnector } from "undici";
+import { loadMtlsCredentials, type MtlsCredentials } from "./config-mtls.js";
 
 export type ParsedNoProxyRule =
   | { kind: "wildcard" }
@@ -105,21 +106,35 @@ function shouldBypassProxy(url: string, rules: readonly ParsedNoProxyRule[]): bo
 type TlsConnectOptions = {
   rejectUnauthorized?: boolean;
   ca?: Buffer;
+  cert?: Buffer;
+  key?: Buffer;
+  passphrase?: string;
 };
 
 class ProtocolDispatcher extends Dispatcher {
   private readonly noProxyRules: readonly ParsedNoProxyRule[];
+  private readonly unauthenticatedDispatcher: Dispatcher | undefined;
 
   constructor(
     private readonly httpDirect: Dispatcher,
     private readonly httpsDirect: Dispatcher,
     private readonly httpProxyDispatcher: Dispatcher,
     private readonly httpsProxyDispatcher: Dispatcher,
-    noProxy: string | readonly ParsedNoProxyRule[] | undefined
+    noProxy: string | readonly ParsedNoProxyRule[] | undefined,
+    unauthenticatedDispatcher?: Dispatcher
   ) {
     super();
     this.noProxyRules =
       typeof noProxy === "string" || noProxy === undefined ? parseNoProxy(noProxy) : noProxy;
+    this.unauthenticatedDispatcher = unauthenticatedDispatcher;
+  }
+
+  /**
+   * Returns a dispatcher that preserves CA and proxy/NO_PROXY rules while omitting
+   * mTLS client credentials. Used by safe-redirect-fetch on untrusted redirect hops.
+   */
+  withoutClientCredentials(): Dispatcher {
+    return this.unauthenticatedDispatcher ?? this;
   }
 
   dispatcherForOrigin(originText: string): Dispatcher {
@@ -138,6 +153,49 @@ class ProtocolDispatcher extends Dispatcher {
     const origin = options.origin;
     const originText = origin instanceof URL ? origin.href : String(origin ?? "");
     return this.dispatcherForOrigin(originText).dispatch(options, handler);
+  }
+
+  override close(): Promise<void>;
+  override close(callback: () => void): void;
+  override close(callback?: () => void): Promise<void> | void {
+    const unique = new Set<Dispatcher>([
+      this.httpDirect,
+      this.httpsDirect,
+      this.httpProxyDispatcher,
+      this.httpsProxyDispatcher,
+      ...(this.unauthenticatedDispatcher ? [this.unauthenticatedDispatcher] : []),
+    ]);
+    const done = Promise.all([...unique].map(d => d.close())).then(() => undefined);
+    if (callback) {
+      void done.then(() => callback());
+      return;
+    }
+    return done;
+  }
+
+  override destroy(): Promise<void>;
+  override destroy(err: Error | null): Promise<void>;
+  override destroy(callback: () => void): void;
+  override destroy(err: Error | null, callback: () => void): void;
+  override destroy(
+    errOrCallback?: Error | null | (() => void),
+    callback?: () => void
+  ): Promise<void> | void {
+    const cb = typeof errOrCallback === "function" ? errOrCallback : callback;
+    const err = typeof errOrCallback === "function" ? null : (errOrCallback ?? null);
+    const unique = new Set<Dispatcher>([
+      this.httpDirect,
+      this.httpsDirect,
+      this.httpProxyDispatcher,
+      this.httpsProxyDispatcher,
+      ...(this.unauthenticatedDispatcher ? [this.unauthenticatedDispatcher] : []),
+    ]);
+    const done = Promise.all([...unique].map(d => d.destroy(err))).then(() => undefined);
+    if (cb) {
+      void done.then(() => cb());
+      return;
+    }
+    return done;
   }
 }
 
@@ -178,6 +236,9 @@ function createSocksConnect(proxyUrl: string, tls: TlsConnectOptions): buildConn
         servername: options.servername,
         rejectUnauthorized: tls.rejectUnauthorized,
         ca: tls.ca,
+        cert: tls.cert,
+        key: tls.key,
+        passphrase: tls.passphrase,
       });
       return;
     }
@@ -191,7 +252,11 @@ function createSocksConnect(proxyUrl: string, tls: TlsConnectOptions): buildConn
 }
 
 function createDispatcher(proxyUrl: string | undefined, tls: TlsConnectOptions): Dispatcher {
-  const hasTls = tls.rejectUnauthorized === false || tls.ca !== undefined;
+  const hasTls =
+    tls.rejectUnauthorized === false ||
+    tls.ca !== undefined ||
+    tls.cert !== undefined ||
+    tls.key !== undefined;
 
   if (proxyUrl?.startsWith("socks")) {
     return new Agent({ connect: createSocksConnect(proxyUrl, tls) });
@@ -218,6 +283,10 @@ export interface GitLabClientPoolOptions {
   noProxy?: string;
   rejectUnauthorized?: boolean;
   caCertPath?: string;
+  clientCertPath?: string;
+  clientKeyPath?: string;
+  clientKeyPassphrase?: string;
+  onWarning?: (message: string) => void;
   poolMaxSize?: number;
 }
 
@@ -225,6 +294,8 @@ export interface ClientDispatchers {
   httpDispatcher: Dispatcher;
   httpsDispatcher: Dispatcher;
   dispatcher: Dispatcher;
+  /** Dispatcher preserving CA and proxy rules without mTLS client cert/key. */
+  unauthenticatedDispatcher: Dispatcher;
 }
 
 /**
@@ -236,24 +307,42 @@ export class GitLabClientPool {
   private clients: Map<string, ClientDispatchers> = new Map();
   private options: GitLabClientPoolOptions;
   private readonly noProxyRules: readonly ParsedNoProxyRule[];
+  private readonly mtlsCredentials: MtlsCredentials | undefined;
 
   constructor(options: GitLabClientPoolOptions) {
     this.options = options;
     this.noProxyRules = parseNoProxy(options.noProxy);
+    this.mtlsCredentials = loadMtlsCredentials(
+      {
+        certPath: options.clientCertPath,
+        keyPath: options.clientKeyPath,
+        passphrase: options.clientKeyPassphrase,
+      },
+      { warn: options.onWarning }
+    );
   }
 
   private createDispatchersForUrl(apiUrl: string): ClientDispatchers {
     const { httpProxy, httpsProxy, rejectUnauthorized, caCertPath } = this.options;
 
-    const tls: TlsConnectOptions = {};
+    const baseTls: TlsConnectOptions = {};
     if (rejectUnauthorized === false) {
-      tls.rejectUnauthorized = false;
+      baseTls.rejectUnauthorized = false;
     } else if (caCertPath) {
       try {
-        tls.ca = fs.readFileSync(caCertPath);
+        baseTls.ca = fs.readFileSync(caCertPath);
       } catch (error) {
         console.error(`Failed to read CA certificate from ${caCertPath}:`, error);
         throw new Error(`Failed to read CA certificate: ${caCertPath}`);
+      }
+    }
+
+    const tls: TlsConnectOptions = { ...baseTls };
+    if (this.mtlsCredentials) {
+      tls.cert = this.mtlsCredentials.cert;
+      tls.key = this.mtlsCredentials.key;
+      if (this.mtlsCredentials.passphrase !== undefined) {
+        tls.passphrase = this.mtlsCredentials.passphrase;
       }
     }
 
@@ -263,16 +352,30 @@ export class GitLabClientPool {
     const httpsProxyDispatcher = createDispatcher(httpsProxy, tls);
     const bypassProxy = shouldBypassProxy(apiUrl, this.noProxyRules);
 
+    const unauthenticatedDispatcher: ProtocolDispatcher | undefined = this.mtlsCredentials
+      ? new ProtocolDispatcher(
+          createDispatcher(undefined, baseTls),
+          createDispatcher(undefined, baseTls),
+          createDispatcher(httpProxy, baseTls),
+          createDispatcher(httpsProxy, baseTls),
+          this.noProxyRules
+        )
+      : undefined;
+
+    const dispatcher = new ProtocolDispatcher(
+      httpDirect,
+      httpsDirect,
+      httpProxyDispatcher,
+      httpsProxyDispatcher,
+      this.noProxyRules,
+      unauthenticatedDispatcher
+    );
+
     return {
       httpDispatcher: bypassProxy ? httpDirect : httpProxyDispatcher,
       httpsDispatcher: bypassProxy ? httpsDirect : httpsProxyDispatcher,
-      dispatcher: new ProtocolDispatcher(
-        httpDirect,
-        httpsDirect,
-        httpProxyDispatcher,
-        httpsProxyDispatcher,
-        this.noProxyRules
-      ),
+      dispatcher,
+      unauthenticatedDispatcher: unauthenticatedDispatcher ?? dispatcher,
     };
   }
 
@@ -292,6 +395,14 @@ export class GitLabClientPool {
    */
   public getDispatcherForUrl(apiUrl: string): Dispatcher {
     return this.getOrCreateDispatchersForUrl(apiUrl).dispatcher;
+  }
+
+  /**
+   * Returns a dispatcher with the same CA and proxy/NO_PROXY rules as
+   * getDispatcherForUrl(), but without mTLS client certificate credentials.
+   */
+  public getUnauthenticatedDispatcherForUrl(apiUrl: string): Dispatcher {
+    return this.getOrCreateDispatchersForUrl(apiUrl).unauthenticatedDispatcher;
   }
 
   /**
@@ -350,9 +461,18 @@ export class GitLabClientPool {
   }
 
   public closeAll(): void {
+    const seen = new Set<Dispatcher>();
+    const destroyOnce = (d: Dispatcher | undefined) => {
+      if (d && !seen.has(d)) {
+        seen.add(d);
+        void d.destroy();
+      }
+    };
     for (const [, dispatchers] of this.clients) {
-      void dispatchers.httpDispatcher.destroy();
-      void dispatchers.httpsDispatcher.destroy();
+      destroyOnce(dispatchers.httpDispatcher);
+      destroyOnce(dispatchers.httpsDispatcher);
+      destroyOnce(dispatchers.dispatcher);
+      destroyOnce(dispatchers.unauthenticatedDispatcher);
     }
     this.clients.clear();
   }

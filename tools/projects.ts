@@ -423,19 +423,18 @@ export async function handleProjectToolCall(
 
     case "get_project": {
       const args = GetProjectSchema.parse(params.arguments);
-      const options = params.arguments as {
-        license?: boolean;
-        statistics?: boolean;
-        with_custom_attributes?: boolean;
-      };
       const effectiveProjectId = getEffectiveProjectId(args.project_id);
       const url = new URL(
         `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(effectiveProjectId)}`
       );
 
-      if (options.license) url.searchParams.append("license", "true");
-      if (options.statistics) url.searchParams.append("statistics", "true");
-      if (options.with_custom_attributes) url.searchParams.append("with_custom_attributes", "true");
+      if (args.license !== undefined) url.searchParams.append("license", String(args.license));
+      if (args.statistics !== undefined) {
+        url.searchParams.append("statistics", String(args.statistics));
+      }
+      if (args.with_custom_attributes !== undefined) {
+        url.searchParams.append("with_custom_attributes", String(args.with_custom_attributes));
+      }
 
       const response = await fetch(url.toString(), {
         ...getFetchConfig(),

@@ -47,6 +47,13 @@ const ENV_KEYS = [
   "ENABLE_DYNAMIC_API_URL",
   "ENABLE_DYNAMIC_PROJECT_SCOPE",
   "GITLAB_GRAPHQL_URL",
+  "GITLAB_APPROVAL_MODE",
+  "GITLAB_APPROVAL_WEBHOOK_URL",
+  "GITLAB_APPROVAL_TIMEOUT_MS",
+  "GITLAB_CLIENT_CERT_PATH",
+  "GITLAB_CLIENT_KEY_PATH",
+  "GITLAB_CLIENT_KEY_PASSPHRASE",
+  "GITLAB_CLIENT_KEY_PASSPHRASE_FILE",
 ];
 
 const saved = new Map<string, string | undefined>();
@@ -240,6 +247,38 @@ describe("validateConfiguration", () => {
     const allowed = runValidation();
     assert.equal(allowed.exitCode, undefined);
     assert.deepEqual(allowed.info, ["Configuration validation passed"]);
+  });
+
+  it("validates GITLAB_APPROVAL_MODE, webhook URL, timeout, and mTLS pair", () => {
+    process.env.GITLAB_APPROVAL_MODE = "webhook";
+    const missingUrl = runValidation();
+    assert.equal(missingUrl.exitCode, 1);
+    assert.ok(
+      missingUrl.error.some(line => line.includes("GITLAB_APPROVAL_WEBHOOK_URL is required"))
+    );
+
+    process.env.GITLAB_APPROVAL_WEBHOOK_URL = "http://approvals.example.com/hook";
+    const insecureUrl = runValidation();
+    assert.equal(insecureUrl.exitCode, 1);
+    assert.ok(insecureUrl.error.some(line => line.includes("must use https://")));
+
+    process.env.GITLAB_APPROVAL_WEBHOOK_URL = "http://127.0.0.1:9000/approve";
+    process.env.GITLAB_APPROVAL_TIMEOUT_MS = "100";
+    const badTimeout = runValidation();
+    assert.equal(badTimeout.exitCode, 1);
+    assert.ok(badTimeout.error.some(line => line.includes("GITLAB_APPROVAL_TIMEOUT_MS")));
+
+    process.env.GITLAB_APPROVAL_TIMEOUT_MS = "15000";
+    assert.equal(runValidation().exitCode, undefined);
+
+    process.env.GITLAB_CLIENT_CERT_PATH = "/tmp/only-cert.pem";
+    const incompleteMtls = runValidation();
+    assert.equal(incompleteMtls.exitCode, 1);
+    assert.ok(
+      incompleteMtls.error.some(line =>
+        line.includes("GITLAB_CLIENT_CERT_PATH and GITLAB_CLIENT_KEY_PATH must both be set")
+      )
+    );
   });
 });
 

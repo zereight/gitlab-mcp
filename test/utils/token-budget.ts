@@ -22,7 +22,7 @@ export const TOKENIZER_PROBES: readonly { readonly text: string; readonly tokens
   { text: "GitLab merge_request_iid=123 프로젝트", tokens: 13 },
 ];
 
-export const PROFILE_IDS = ["default", "slim", "readonly", "all"] as const;
+export const PROFILE_IDS = ["default", "slim", "micro", "readonly", "all"] as const;
 export type ProfileId = (typeof PROFILE_IDS)[number];
 
 export const UPDATE_ENV = "UPDATE_TOKEN_BUDGET";

@@ -53,6 +53,7 @@ import type { OAuthRegisteredClientsStore, AuthorizationParams, OAuthServerProvi
 import type { Response } from "express";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import type { Request } from "express";
+import { fetch as undiciFetch, type Dispatcher, type Response as UndiciResponse } from "undici";
 
 import {
   looksLikeStatelessClientId,
@@ -289,6 +290,8 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
   // refresh_token grant is rejected, so the client re-runs the browser
   // authorization once the GitLab access token expires.
   private readonly _disableRefreshToken: boolean;
+  // Optional undici dispatcher carrying mTLS client credentials, custom CA, and proxy config.
+  private readonly _dispatcher: Dispatcher | undefined;
 
   constructor(
     gitlabBaseUrl: string,
@@ -302,7 +305,8 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     stateless: StatelessOAuthOptions | null = null,
     allowedRedirectUris: readonly string[] = DEFAULT_ALLOWED_REDIRECT_URIS,
     disableRefreshToken = false,
-    issuer?: string
+    issuer?: string,
+    dispatcher?: Dispatcher
   ) {
     this._gitlabBaseUrl = gitlabBaseUrl;
     this._gitlabAppId = gitlabAppId;
@@ -319,6 +323,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     this._issuer = issuer;
     this._stateless = stateless;
     this._disableRefreshToken = disableRefreshToken;
+    this._dispatcher = dispatcher;
 
     if (callbackProxyEnabled && !callbackUrl) {
       throw new Error("callbackUrl is required when callbackProxyEnabled is true");
@@ -353,6 +358,28 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
           "clients must re-authorize in the browser when the GitLab access token expires"
       );
     }
+  }
+
+  private _fetchGitLab(
+    url: string,
+    init?: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      redirect?: "manual" | "follow" | "error";
+    }
+  ): Promise<globalThis.Response | UndiciResponse> {
+    const redirect = init?.redirect ?? "manual";
+    if (this._dispatcher) {
+      return undiciFetch(url, {
+        method: init?.method,
+        headers: init?.headers,
+        body: init?.body,
+        redirect,
+        dispatcher: this._dispatcher,
+      });
+    }
+    return fetch(url, { ...init, redirect });
   }
 
   // ---- Client store (local DCR) ------------------------------------------
@@ -745,7 +772,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
         if (redirectUri) params.append("redirect_uri", redirectUri);
         if (resource) params.append("resource", resource.href);
 
-        const response = await fetch(`${this._gitlabBaseUrl}/oauth/token`, {
+        const response = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/token`, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: params.toString(),
@@ -831,15 +858,22 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     let page = 1;
 
     while (true) {
-      const res = await fetch(`${this._gitlabBaseUrl}/api/v4/groups?min_access_level=10&per_page=100&page=${page}`, { 
-        headers: { Authorization: `Bearer ${token}` } 
-      });
+      const res = await this._fetchGitLab(
+        `${this._gitlabBaseUrl}/api/v4/groups?min_access_level=10&per_page=100&page=${page}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          redirect: "manual",
+        }
+      );
 
-      if (res.status >= 500 || res.status === 429) {
+      if ((res.status >= 300 && res.status < 400) || res.status >= 500 || res.status === 429) {
         await res.body?.cancel();
         throw new ServerError(`Group membership lookup failed: ${res.status}`);
       }
-      if (!res.ok) break;
+      if (!res.ok) {
+        await res.body?.cancel();
+        break;
+      }
 
       const groups = (await res.json()) as Array<{ full_path: string }>;
 
@@ -886,9 +920,9 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     if (scopes?.length) params.set("scope", scopes.join(" "));
     if (resource) params.set("resource", resource.href);
 
-    let response: globalThis.Response;
+    let response: globalThis.Response | UndiciResponse;
     try {
-      response = await fetch(`${this._gitlabBaseUrl}/oauth/token`, {
+      response = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/token`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: params.toString(),
@@ -932,19 +966,30 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
   // ---- Verify access token -----------------------------------------------
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
-    let res = await fetch(`${this._gitlabBaseUrl}/oauth/token/info`, {
+    let res = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/token/info`, {
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
     });
 
     if (res.status === 401) {
+      await res.body?.cancel();
       // Some GitLab instances sit behind an edge cache that strips the
       // Authorization header on /oauth/* paths (observed on
       // git.drupalcode.org, fronted by Varnish), so a valid token 401s
       // here while working fine against /api/v4. Doorkeeper also accepts
       // the RFC 6750 access_token query parameter — retry with that form
       // before rejecting the token.
-      res = await fetch(
-        `${this._gitlabBaseUrl}/oauth/token/info?access_token=${encodeURIComponent(token)}`
+      res = await this._fetchGitLab(
+        `${this._gitlabBaseUrl}/oauth/token/info?access_token=${encodeURIComponent(token)}`,
+        { redirect: "manual" }
+      );
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
+      throw new OAuthError(
+        OAuthErrorCode.ServerError,
+        `Unexpected redirect during GitLab OAuth token verification (${res.status})`
       );
     }
 
@@ -953,6 +998,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     // paths below still run on the frozen server-legacy router and keep its
     // error classes.
     if (!res.ok) {
+      await res.body?.cancel();
       throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid or expired GitLab OAuth token");
     }
 
@@ -1085,7 +1131,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
         code_verifier: pending.proxyCodeVerifier,
       });
 
-      const tokenResponse = await fetch(`${this._gitlabBaseUrl}/oauth/token`, {
+      const tokenResponse = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/token`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: tokenParams.toString(),
@@ -1167,7 +1213,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       params.set("token_type_hint", request.token_type_hint);
     }
 
-    const response = await fetch(`${this._gitlabBaseUrl}/oauth/revoke`, {
+    const response = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/revoke`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: params.toString(),
@@ -1225,7 +1271,8 @@ export function createGitLabOAuthProvider(
   stateless: StatelessOAuthOptions | null = null,
   allowedRedirectUris: readonly string[] = DEFAULT_ALLOWED_REDIRECT_URIS,
   disableRefreshToken = false,
-  issuer?: string
+  issuer?: string,
+  dispatcher?: Dispatcher
 ): GitLabOAuthServerProvider {
   return new GitLabOAuthServerProvider(
     gitlabBaseUrl,
@@ -1239,6 +1286,7 @@ export function createGitLabOAuthProvider(
     stateless,
     allowedRedirectUris,
     disableRefreshToken,
-    issuer
+    issuer,
+    dispatcher
   );
 }

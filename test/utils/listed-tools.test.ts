@@ -146,6 +146,93 @@ describe("When decorating a tool for tools/list", () => {
     });
   });
 
+  describe("with compactSchemas enabled (micro profile)", () => {
+    it("should not split descriptions on abbreviations such as e.g. inside parentheses", () => {
+      const listedDiscover = decorateToolForList(
+        schemaTool("discover_tools", {
+          category: {
+            type: "string",
+            description:
+              "Toolset to activate (e.g. pipelines, wiki). Omit to list. Prefer a category over GITLAB_TOOLSETS=all.",
+          },
+        }),
+        { ...CONTEXT, compactSchemas: true }
+      );
+      const discoverProps = listedDiscover.inputSchema?.properties as Record<
+        string,
+        { description?: string }
+      >;
+      assert.equal(
+        discoverProps.category.description,
+        "Toolset to activate (e.g. pipelines, wiki)."
+      );
+
+      const listedDiff = decorateToolForList(
+        schemaTool("get_merge_request_file_diff", {
+          file_paths: {
+            type: "array",
+            description:
+              "List of file paths to retrieve diffs for (e.g. ['src/api/users.ts', 'src/repo/user.go']). Call list_merge_request_changed_files first.",
+          },
+        }),
+        { ...CONTEXT, compactSchemas: true }
+      );
+      const diffProps = listedDiff.inputSchema?.properties as Record<
+        string,
+        { description?: string }
+      >;
+      assert.equal(diffProps.file_paths.description?.includes("(e.g."), false);
+      assert.match(
+        diffProps.file_paths.description ?? "",
+        /^List of file paths to retrieve diffs for/
+      );
+    });
+
+    it("should preserve the effective summary default distinction when listSummaryDefault toggles", () => {
+      const defaultFalse = decorateToolForList(
+        schemaTool("list_issues", { project_id: { type: "string" } }),
+        { ...CONTEXT, listSummaryDefault: false, compactSchemas: true }
+      );
+      const defaultTrue = decorateToolForList(
+        schemaTool("list_issues", { project_id: { type: "string" } }),
+        { ...CONTEXT, listSummaryDefault: true, compactSchemas: true }
+      );
+
+      assert.notEqual(summaryDescription(defaultFalse), summaryDescription(defaultTrue));
+      assert.match(String(summaryDescription(defaultFalse)), /default false/i);
+      assert.match(String(summaryDescription(defaultTrue)), /default true/i);
+    });
+
+    it("should preserve get_pipeline_job_output.pattern and limit rules in compact mode", () => {
+      const listed = decorateToolForList(
+        schemaTool("get_pipeline_job_output", {
+          limit: {
+            type: "number",
+            description:
+              "Maximum number of lines to return from the end of the log (default/max: 1000). Ignored when pattern is set.",
+          },
+          pattern: {
+            type: "string",
+            description:
+              "Substring to search for in the full job log. When set, the full log (only its last 10,000,000 characters when longer) is searched and limit and offset are ignored. Empty is treated as omitted. Maximum 500 characters.",
+          },
+        }),
+        { ...CONTEXT, compactSchemas: true }
+      );
+      const props = listed.inputSchema?.properties as Record<string, { description?: string }>;
+      const limitDesc = props.limit.description ?? "";
+      assert.match(limitDesc, /default\/max 1000/i);
+      assert.ok(
+        limitDesc.length <= 60,
+        `Expected compact limit description <= 60 chars, got ${limitDesc.length}`
+      );
+      const desc = props.pattern.description ?? "";
+      assert.match(desc, /10M/i);
+      assert.match(desc, /ignores limit\/offset/i);
+      assert.ok(desc.length <= 60, `Expected compact description <= 60 chars, got ${desc.length}`);
+    });
+  });
+
   describe("with list_webhook_events", () => {
     it("should keep the native summary field", () => {
       const listed = decorateToolForList(

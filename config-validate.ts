@@ -8,6 +8,12 @@
  */
 
 import { getConfig, GITLAB_PERSONAL_ACCESS_TOKEN } from "./config.js";
+import {
+  parseApprovalMode,
+  parseApprovalTimeoutMs,
+  validateApprovalWebhookUrl,
+} from "./config-approval.js";
+import { loadMtlsCredentials, readMtlsSecretFile, resolveMtlsPassphrase } from "./config-mtls.js";
 import { unexpandedPlaceholderError } from "./config-personal-access-token.js";
 import { RedirectUriPolicy, parseAllowedRedirectUris } from "./config-redirect-uris.js";
 import type { createLogger } from "./utils/logger.js";
@@ -288,6 +294,58 @@ export function validateConfiguration({
     getConfig("enable-dynamic-project-scope", "ENABLE_DYNAMIC_PROJECT_SCOPE") === "true";
   if (enableDynamicProjectScope && !remoteAuth) {
     errors.push("ENABLE_DYNAMIC_PROJECT_SCOPE=true requires REMOTE_AUTHORIZATION=true");
+  }
+
+  // Validate approval gate configuration
+  const approvalModeRaw = getConfig("approval-mode", "GITLAB_APPROVAL_MODE");
+  let parsedApprovalMode: ReturnType<typeof parseApprovalMode> = "self-confirm";
+  try {
+    parsedApprovalMode = parseApprovalMode(approvalModeRaw);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
+  const approvalTimeoutRaw = getConfig("approval-timeout-ms", "GITLAB_APPROVAL_TIMEOUT_MS");
+  try {
+    parseApprovalTimeoutMs(approvalTimeoutRaw);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
+  const approvalWebhookUrl = getConfig("approval-webhook-url", "GITLAB_APPROVAL_WEBHOOK_URL");
+  if (parsedApprovalMode === "webhook") {
+    if (!approvalWebhookUrl) {
+      errors.push("GITLAB_APPROVAL_WEBHOOK_URL is required when GITLAB_APPROVAL_MODE=webhook");
+    } else {
+      const webhookUrlError = validateApprovalWebhookUrl(approvalWebhookUrl);
+      if (webhookUrlError) {
+        errors.push(webhookUrlError);
+      }
+    }
+  } else if (approvalWebhookUrl) {
+    const webhookUrlError = validateApprovalWebhookUrl(approvalWebhookUrl);
+    if (webhookUrlError) {
+      errors.push(webhookUrlError);
+    }
+  }
+
+  // Validate mTLS client certificate configuration
+  try {
+    const mtlsPassphrase = resolveMtlsPassphrase({
+      cliPassphrase: undefined,
+      envPassphrase: getConfig("client-key-passphrase", "GITLAB_CLIENT_KEY_PASSPHRASE"),
+      filePath: getConfig("client-key-passphrase-file", "GITLAB_CLIENT_KEY_PASSPHRASE_FILE"),
+      readFile: readMtlsSecretFile,
+      warn: msg => logger.warn(msg),
+    });
+    loadMtlsCredentials(
+      {
+        certPath: getConfig("client-cert-path", "GITLAB_CLIENT_CERT_PATH"),
+        keyPath: getConfig("client-key-path", "GITLAB_CLIENT_KEY_PATH"),
+        passphrase: mtlsPassphrase,
+      },
+      { warn: msg => logger.warn(msg) }
+    );
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
   }
 
   if (errors.length > 0) {

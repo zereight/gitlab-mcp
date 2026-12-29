@@ -57,6 +57,7 @@ const PROFILES: readonly {
 }[] = [
   { id: "default", label: "the default configuration", env: {} },
   { id: "slim", label: "GITLAB_TOOL_PROFILE=slim", env: { GITLAB_TOOL_PROFILE: "slim" } },
+  { id: "micro", label: "GITLAB_TOOL_PROFILE=micro", env: { GITLAB_TOOL_PROFILE: "micro" } },
   {
     id: "readonly",
     label: "GITLAB_PERMISSION_MODE=readonly",

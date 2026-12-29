@@ -105,7 +105,14 @@ export function createMcpServer({
   );
   mcpServer.server.setRequestHandler(
     "tools/call",
-    createToolCallHandler({ logger, exposure, maskingPolicyResolver, toolList })
+    createToolCallHandler({
+      logger,
+      exposure,
+      maskingPolicyResolver,
+      toolList,
+      getClientCapabilities: () => mcpServer.server.getClientCapabilities(),
+      elicitInput: (params, options) => mcpServer.server.elicitInput(params, options),
+    })
   );
 
   return mcpServer;

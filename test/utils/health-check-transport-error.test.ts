@@ -362,6 +362,37 @@ describe("When describeFetchTransportError runs", () => {
       assert.match(message ?? "", /unable to verify the first certificate/);
       assert.match(message ?? "", /NODE_EXTRA_CA_CERTS or GITLAB_CA_CERT_PATH/);
     });
+
+    test("should add the mTLS hint when the server requires a client certificate", () => {
+      const classified = classifyHealthCheckTransportError({
+        message: "SSL routines:ssl3_read_bytes:tlsv13 alert certificate required",
+        code: "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED",
+      });
+      assert.equal(classified.kind, "tls");
+      assert.match(classified.hint ?? "", /GITLAB_CLIENT_CERT_PATH/);
+      assert.match(classified.hint ?? "", /GITLAB_CLIENT_KEY_PATH/);
+      assert.match(classified.hint ?? "", /GITLAB_CLIENT_KEY_PASSPHRASE/);
+
+      const message = describeFetchTransportError(
+        undiciFetchFailure(
+          Object.assign(new Error("sslv3 alert bad certificate"), {
+            code: "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
+          })
+        )
+      );
+      assert.match(message ?? "", /GITLAB_CLIENT_CERT_PATH/);
+    });
+
+    test("should redact PEM private keys and passphrases in transport errors", () => {
+      const classified = classifyHealthCheckTransportError({
+        code: "ERR_TLS_CERT_ALTNAME_INVALID",
+        message:
+          "passphrase=my-secret-pass -----BEGIN PRIVATE KEY-----\nMIIE_RAW_KEY\n-----END PRIVATE KEY-----",
+      });
+      assert.equal(classified.message.includes("my-secret-pass"), false);
+      assert.equal(classified.message.includes("MIIE_RAW_KEY"), false);
+      assert.match(classified.message, /\[REDACTED PRIVATE KEY\]/);
+    });
   });
 
   describe("with a cause that has no code", () => {
