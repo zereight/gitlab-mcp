@@ -159,13 +159,16 @@ function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
   if (!Object.prototype.hasOwnProperty.call(record, "value")) {
     return false;
   }
-  if (record.masked === true) {
+  if (
+    (Object.prototype.hasOwnProperty.call(record, "masked") && record.masked === true) ||
+    (Object.prototype.hasOwnProperty.call(record, "hidden") && record.hidden === true)
+  ) {
     return true;
   }
   const variableName =
-    typeof record.key === "string"
+    Object.prototype.hasOwnProperty.call(record, "key") && typeof record.key === "string"
       ? record.key
-      : typeof record.name === "string"
+      : Object.prototype.hasOwnProperty.call(record, "name") && typeof record.name === "string"
         ? record.name
         : undefined;
   return variableName !== undefined && SENSITIVE_VARIABLE_NAME.test(variableName);
@@ -173,6 +176,18 @@ function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
 
 interface PreviewWorkBudget {
   remaining: number;
+}
+
+interface PreviewTruncationMeta {
+  readonly skippedKeys?: number;
+  readonly skippedItems?: number;
+  readonly redactedValueField?: boolean;
+  readonly children?: Map<string | number, PreviewTruncationMeta>;
+}
+
+interface BoundedPreviewResult {
+  readonly value: unknown;
+  readonly meta?: PreviewTruncationMeta;
 }
 
 function uniquePreviewKey(
@@ -194,15 +209,17 @@ function uniquePreviewKey(
 /**
  * Bounds object entry counts, array lengths, nesting depth, and total visited nodes
  * before MaskingEngine or preview scrubbing runs so huge/adversarial argument payloads
- * cannot block the event loop. Leaves strings intact so masking runs before truncation.
+ * cannot block the event loop. Classifies sensitive variable records before dropping
+ * excess keys and keeps truncation counts out-of-band so caller-supplied `_truncated_keys`
+ * fields are never exempted from sanitization.
  */
 function boundApprovalPreviewInput(
   value: unknown,
   depth: number,
   budget: PreviewWorkBudget
-): unknown {
+): BoundedPreviewResult {
   if (depth > 4 || budget.remaining <= 0) {
-    return "[TRUNCATED]";
+    return { value: "[TRUNCATED]" };
   }
   budget.remaining -= 1;
   if (
@@ -211,22 +228,37 @@ function boundApprovalPreviewInput(
     typeof value === "boolean" ||
     value === null
   ) {
-    return value;
+    return { value };
   }
   if (Array.isArray(value)) {
-    const items = value
-      .slice(0, 10)
-      .map(item => boundApprovalPreviewInput(item, depth + 1, budget));
-    if (value.length > 10) {
-      items.push(`... (+${value.length - 10} more)`);
+    const keptItems = value.slice(0, 10);
+    const items: unknown[] = [];
+    let children: Map<string | number, PreviewTruncationMeta> | undefined;
+    for (let i = 0; i < keptItems.length; i += 1) {
+      const boundedItem = boundApprovalPreviewInput(keptItems[i], depth + 1, budget);
+      items.push(boundedItem.value);
+      if (boundedItem.meta) {
+        children ??= new Map();
+        children.set(i, boundedItem.meta);
+      }
     }
-    return items;
+    const skippedItems = value.length > 10 ? value.length - 10 : 0;
+    const meta: PreviewTruncationMeta | undefined =
+      skippedItems > 0 || children
+        ? {
+            ...(skippedItems > 0 ? { skippedItems } : {}),
+            ...(children ? { children } : {}),
+          }
+        : undefined;
+    return { value: items, meta };
   }
   if (typeof value === "object") {
     const record = value as Record<string, unknown>;
+    const redactValueField = isSensitiveVariableRecord(record);
     const out: Record<string, unknown> = {};
+    let children: Map<string | number, PreviewTruncationMeta> | undefined;
     let kept = 0;
-    let skipped = 0;
+    let skippedKeys = 0;
     for (const rawKey in record) {
       if (!Object.prototype.hasOwnProperty.call(record, rawKey)) {
         continue;
@@ -235,34 +267,46 @@ function boundApprovalPreviewInput(
         continue;
       }
       if (kept >= MAX_OBJECT_PREVIEW_ENTRIES || budget.remaining <= 0) {
-        skipped += 1;
+        skippedKeys += 1;
         continue;
       }
       kept += 1;
+      let childValue: unknown;
+      if (SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")) {
+        childValue = "[REDACTED]";
+      } else {
+        const boundedChild = boundApprovalPreviewInput(record[rawKey], depth + 1, budget);
+        childValue = boundedChild.value;
+        if (boundedChild.meta) {
+          children ??= new Map();
+          children.set(rawKey, boundedChild.meta);
+        }
+      }
       Object.defineProperty(out, rawKey, {
-        value: boundApprovalPreviewInput(record[rawKey], depth + 1, budget),
+        value: childValue,
         enumerable: true,
         writable: true,
         configurable: true,
       });
     }
-    if (skipped > 0) {
-      Object.defineProperty(out, "_truncated_keys", {
-        value: `... (+${skipped} more keys)`,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return out;
+    const meta: PreviewTruncationMeta | undefined =
+      skippedKeys > 0 || redactValueField || children
+        ? {
+            ...(skippedKeys > 0 ? { skippedKeys } : {}),
+            ...(redactValueField ? { redactedValueField: true } : {}),
+            ...(children ? { children } : {}),
+          }
+        : undefined;
+    return { value: out, meta };
   }
-  return String(value);
+  return { value: String(value) };
 }
 
 function sanitizeValueForApprovalPreview(
   value: unknown,
   depth: number,
-  budget: PreviewWorkBudget
+  budget: PreviewWorkBudget,
+  meta?: PreviewTruncationMeta
 ): unknown {
   if (depth > 4 || budget.remaining <= 0) {
     return "[TRUNCATED]";
@@ -280,30 +324,24 @@ function sanitizeValueForApprovalPreview(
   if (Array.isArray(value)) {
     const items = value
       .slice(0, 10)
-      .map(item => sanitizeValueForApprovalPreview(item, depth + 1, budget));
-    if (value.length > 10) {
-      items.push(`... (+${value.length - 10} more)`);
+      .map((item, index) =>
+        sanitizeValueForApprovalPreview(item, depth + 1, budget, meta?.children?.get(index))
+      );
+    const totalSkippedItems = (meta?.skippedItems ?? 0) + Math.max(0, value.length - 10);
+    if (totalSkippedItems > 0) {
+      items.push(`... (+${totalSkippedItems} more)`);
     }
     return items;
   }
   if (typeof value === "object") {
     const record = value as Record<string, unknown>;
-    const redactValueField = isSensitiveVariableRecord(record);
+    const redactValueField = meta?.redactedValueField === true || isSensitiveVariableRecord(record);
     const result: Record<string, unknown> = {};
     const nextSuffixByKey = new Map<string, number>();
     let kept = 0;
     let skipped = 0;
     for (const rawKey in record) {
       if (!Object.prototype.hasOwnProperty.call(record, rawKey)) {
-        continue;
-      }
-      if (rawKey === "_truncated_keys") {
-        Object.defineProperty(result, rawKey, {
-          value: record[rawKey],
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
         continue;
       }
       if (kept >= MAX_OBJECT_PREVIEW_ENTRIES || budget.remaining <= 0) {
@@ -316,7 +354,12 @@ function sanitizeValueForApprovalPreview(
       const safeValue =
         SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")
           ? "[REDACTED]"
-          : sanitizeValueForApprovalPreview(record[rawKey], depth + 1, budget);
+          : sanitizeValueForApprovalPreview(
+              record[rawKey],
+              depth + 1,
+              budget,
+              meta?.children?.get(rawKey)
+            );
       Object.defineProperty(result, finalKey, {
         value: safeValue,
         enumerable: true,
@@ -324,9 +367,11 @@ function sanitizeValueForApprovalPreview(
         configurable: true,
       });
     }
-    if (skipped > 0 && !Object.prototype.hasOwnProperty.call(result, "_truncated_keys")) {
-      Object.defineProperty(result, "_truncated_keys", {
-        value: `... (+${skipped} more keys)`,
+    const totalSkippedKeys = (meta?.skippedKeys ?? 0) + skipped;
+    if (totalSkippedKeys > 0) {
+      const truncatedKey = uniquePreviewKey(result, "_truncated_keys", nextSuffixByKey);
+      Object.defineProperty(result, truncatedKey, {
+        value: `... (+${totalSkippedKeys} more keys)`,
         enumerable: true,
         writable: true,
         configurable: true,
@@ -350,13 +395,18 @@ export function buildMaskedApprovalArgs(
   }
   const bounded = boundApprovalPreviewInput(args, 0, {
     remaining: MAX_PREVIEW_NODES,
-  }) as Record<string, unknown>;
+  });
   const masked = maskingEngine
-    ? (maskingEngine.maskValue(bounded) as Record<string, unknown>)
-    : bounded;
-  return sanitizeValueForApprovalPreview(masked, 0, {
-    remaining: MAX_PREVIEW_NODES,
-  }) as Record<string, unknown>;
+    ? (maskingEngine.maskValue(bounded.value) as Record<string, unknown>)
+    : (bounded.value as Record<string, unknown>);
+  return sanitizeValueForApprovalPreview(
+    masked,
+    0,
+    {
+      remaining: MAX_PREVIEW_NODES,
+    },
+    bounded.meta
+  ) as Record<string, unknown>;
 }
 
 function maskApprovalTargetValue(

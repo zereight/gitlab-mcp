@@ -81,6 +81,13 @@ const LIST_SUMMARY_COMPACT_DEFAULT_FALSE_DESCRIPTION =
 const LIST_SUMMARY_COMPACT_DEFAULT_TRUE_DESCRIPTION =
   "Compact fields (default true; pass false for full JSON).";
 const JMESPATH_COMPACT_DESCRIPTION = "Optional JMESPath expression to filter JSON output.";
+const MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  get_pipeline_job_output: {
+    pattern: "Search log tail (max 10M chars); ignores limit/offset.",
+  },
+};
 const NON_SENTENCE_ABBREVIATIONS = new Set(["e.g.", "i.e.", "etc.", "vs.", "mr.", "ms.", "dr."]);
 
 function withJmespathArgument(
@@ -201,19 +208,31 @@ function compactDescriptionText(text: string, maxChars: number): string {
   return `${cut.replace(/[\s,;:-]+$/, "")}…`;
 }
 
-function compactInputSchemaDescriptions(schema: Record<string, unknown>): Record<string, unknown> {
+function compactInputSchemaDescriptions(
+  schema: Record<string, unknown>,
+  toolName: string
+): Record<string, unknown> {
   if (!isRecord(schema.properties)) {
     return schema;
   }
+  const overrides = Object.prototype.hasOwnProperty.call(
+    MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES,
+    toolName
+  )
+    ? MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES[toolName]
+    : undefined;
   const compactedProperties: Record<string, unknown> = {};
   for (const [key, propValue] of Object.entries(schema.properties)) {
     if (isRecord(propValue) && typeof propValue.description === "string") {
+      const override =
+        overrides !== undefined && Object.prototype.hasOwnProperty.call(overrides, key)
+          ? overrides[key]
+          : undefined;
       compactedProperties[key] = {
         ...propValue,
-        description: compactDescriptionText(
-          propValue.description,
-          MICRO_MAX_PROPERTY_DESCRIPTION_CHARS
-        ),
+        description:
+          override ??
+          compactDescriptionText(propValue.description, MICRO_MAX_PROPERTY_DESCRIPTION_CHARS),
       };
     } else {
       compactedProperties[key] = propValue;
@@ -238,7 +257,7 @@ function decorateInputSchema(
     toolName,
     context
   );
-  return context.compactSchemas ? compactInputSchemaDescriptions(decorated) : decorated;
+  return context.compactSchemas ? compactInputSchemaDescriptions(decorated, toolName) : decorated;
 }
 
 export function decorateToolForList<

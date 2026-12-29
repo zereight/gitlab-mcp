@@ -206,6 +206,81 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     assert.equal(masked["[REDACTED_TOKEN]#2"], "v");
     assert.match(String(masked._truncated_keys), /\+4950 more keys/);
   });
+
+  it("should classify sensitive variable records before dropping keys past the 50-key preview bound", () => {
+    const lateMasked: Record<string, unknown> = {
+      project_id: "1",
+      issue_iid: 2,
+      value: "late-masked-secret-val",
+    };
+    for (let i = 0; i < 47; i += 1) {
+      lateMasked[`pad_${i}`] = i;
+    }
+    lateMasked.masked = true;
+
+    const lateHidden: Record<string, unknown> = {
+      value: "late-hidden-secret-val",
+    };
+    for (let i = 0; i < 49; i += 1) {
+      lateHidden[`pad_${i}`] = i;
+    }
+    lateHidden.hidden = true;
+
+    const lateSensitiveKey: Record<string, unknown> = {
+      value: "late-key-secret-val",
+    };
+    for (let i = 0; i < 49; i += 1) {
+      lateSensitiveKey[`pad_${i}`] = i;
+    }
+    lateSensitiveKey.key = "DEPLOY_PASSWORD";
+
+    const outMasked = buildMaskedApprovalArgs(lateMasked);
+    const outHidden = buildMaskedApprovalArgs(lateHidden);
+    const outKey = buildMaskedApprovalArgs(lateSensitiveKey);
+
+    assert.equal(outMasked.value, "[REDACTED]");
+    assert.equal(outMasked._truncated_keys, "... (+1 more keys)");
+    assert.equal(outHidden.value, "[REDACTED]");
+    assert.equal(outKey.value, "[REDACTED]");
+
+    const serialized = JSON.stringify({ outMasked, outHidden, outKey });
+    assert.equal(serialized.includes("late-masked-secret-val"), false);
+    assert.equal(serialized.includes("late-hidden-secret-val"), false);
+    assert.equal(serialized.includes("late-key-secret-val"), false);
+  });
+
+  it("should sanitize caller-supplied _truncated_keys values and preserve array truncation counts", () => {
+    const rawPat = ["glpat", "-", "0123456789abcdef1234"].join("");
+    const sampleSecret = ["caller", "secret", "value"].join("-");
+    const objArgs = buildMaskedApprovalArgs({
+      _truncated_keys: { password: sampleSecret, note: `leak ${rawPat}` },
+      items: Array.from({ length: 25 }, (_, i) => i),
+    });
+    assert.deepEqual(objArgs._truncated_keys, {
+      password: "[REDACTED]",
+      note: "leak [REDACTED_TOKEN]",
+    });
+    assert.equal((objArgs.items as unknown[]).at(-1), "... (+15 more)");
+
+    const strArgs = buildMaskedApprovalArgs({
+      _truncated_keys: `token ${rawPat}`,
+    });
+    assert.equal(strArgs._truncated_keys, "token [REDACTED_TOKEN]");
+
+    const collidingArgs: Record<string, unknown> = {
+      _truncated_keys: `token ${rawPat}`,
+    };
+    for (let i = 0; i < 55; i += 1) {
+      collidingArgs[`field_${i}`] = i;
+    }
+    const outColliding = buildMaskedApprovalArgs(collidingArgs);
+    assert.equal(outColliding._truncated_keys, "token [REDACTED_TOKEN]");
+    assert.equal(outColliding["_truncated_keys#2"], "... (+6 more keys)");
+
+    const serialized = JSON.stringify({ objArgs, strArgs, outColliding });
+    assert.equal(serialized.includes(sampleSecret), false);
+    assert.equal(serialized.includes(rawPat), false);
+  });
 });
 
 describe("When evaluating tool approval across modes", () => {

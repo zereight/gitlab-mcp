@@ -52,15 +52,15 @@
       "measured": {
         "date": "2026-12-29",
         "toolCount": 12,
-        "toolsListBytes": 13145,
+        "toolsListBytes": 13155,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 2799,
+          "toolsList": 2804,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 3420
+          "total": 3425
         }
       },
       "ceiling": {

@@ -202,6 +202,24 @@ describe("When decorating a tool for tools/list", () => {
       assert.match(String(summaryDescription(defaultFalse)), /default false/i);
       assert.match(String(summaryDescription(defaultTrue)), /default true/i);
     });
+
+    it("should preserve get_pipeline_job_output.pattern search scope and limit/offset override rules", () => {
+      const listed = decorateToolForList(
+        schemaTool("get_pipeline_job_output", {
+          pattern: {
+            type: "string",
+            description:
+              "Substring to search for in the full job log. When set, the full log (only its last 10,000,000 characters when longer) is searched and limit and offset are ignored. Empty is treated as omitted. Maximum 500 characters.",
+          },
+        }),
+        { ...CONTEXT, compactSchemas: true }
+      );
+      const props = listed.inputSchema?.properties as Record<string, { description?: string }>;
+      const desc = props.pattern.description ?? "";
+      assert.match(desc, /10M/i);
+      assert.match(desc, /ignores limit\/offset/i);
+      assert.ok(desc.length <= 60, `Expected compact description <= 60 chars, got ${desc.length}`);
+    });
   });
 
   describe("with list_webhook_events", () => {

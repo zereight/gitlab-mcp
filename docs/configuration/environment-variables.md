@@ -1186,7 +1186,7 @@ Optional initial tool list. Default `full` keeps today's default toolsets.
   `help`, `get_project`, `list_merge_requests`, `get_merge_request`,
   `list_merge_request_changed_files`, `get_merge_request_file_diff`,
   `create_merge_request_note`, `list_issues`, `get_issue`, `list_pipelines`,
-  `get_pipeline_job_output`) for small-context local LLMs (`2,799` `tools/list`
+  `get_pipeline_job_output`) for small-context local LLMs (`2,804` `tools/list`
   tokens with compacted schema descriptions, enforced ceiling `<= 3,200`). Under `GITLAB_PERMISSION_MODE=readonly`, `create_merge_request_note`
   is omitted (11 tools). Unlike `slim`, `discover_tools` can still activate
   additional categories on demand. Ignored when `GITLAB_TOOLSETS` is set.
