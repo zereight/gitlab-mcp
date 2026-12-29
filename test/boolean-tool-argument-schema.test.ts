@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -203,20 +203,28 @@ describe("When guarding tool input schemas against z.coerce.boolean", () => {
   });
 
   test("should only use z.coerce.boolean in GitLab response schemas in schemas.ts", () => {
-    const lines = readFileSync(join(REPO_ROOT, "schemas.ts"), "utf8").split("\n");
+    const schemaFiles = [
+      "schemas.ts",
+      ...readdirSync(join(REPO_ROOT, "schemas"))
+        .filter(name => name.endsWith(".ts"))
+        .map(name => `schemas/${name}`),
+    ];
     const offenders: string[] = [];
-    let current = "";
-    lines.forEach((line, index) => {
-      const declaration = line.match(/^(?:export )?const (\w+)/);
-      if (declaration) current = declaration[1];
-      if (line.trim().startsWith("//")) return;
-      const usesCoerceBoolean =
-        line.includes("z.coerce.boolean") ||
-        (/z\.coerce\s*$/.test(line) && /^\s*\.boolean\(/.test(lines[index + 1] ?? ""));
-      if (usesCoerceBoolean && !current.startsWith("GitLab")) {
-        offenders.push(`schemas.ts:${index + 1} (${current})`);
-      }
-    });
+    for (const relativePath of schemaFiles) {
+      const lines = readFileSync(join(REPO_ROOT, relativePath), "utf8").split("\n");
+      let current = "";
+      lines.forEach((line, index) => {
+        const declaration = line.match(/^(?:export )?const (\w+)/);
+        if (declaration) current = declaration[1];
+        if (line.trim().startsWith("//")) return;
+        const usesCoerceBoolean =
+          line.includes("z.coerce.boolean") ||
+          (/z\.coerce\s*$/.test(line) && /^\s*\.boolean\(/.test(lines[index + 1] ?? ""));
+        if (usesCoerceBoolean && !current.startsWith("GitLab")) {
+          offenders.push(`${relativePath}:${index + 1} (${current})`);
+        }
+      });
+    }
 
     assert.deepEqual(
       offenders,
