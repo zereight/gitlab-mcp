@@ -8,6 +8,14 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { signApprovalWebhookPayload } from "../tools/approval-gate.js";
 import { findMockServerPort, MockGitLabServer } from "./utils/mock-gitlab-server.js";
+import {
+  cleanupServers,
+  findAvailablePort,
+  HOST,
+  launchServer,
+  TransportMode,
+  type ServerInstance,
+} from "./utils/server-launcher.js";
 
 const SERVER_PATH = path.resolve("build/index.js");
 const MOCK_TOKEN = "mock-approval-gate-token";
@@ -106,6 +114,7 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
   });
 
   it("should fail closed in elicitation mode when the client lacks form elicitation, even if _confirmed: true is passed", async () => {
+    mockGitLab.resetIssuePutCount();
     const auditFile = path.join(tempDir, "audit-unsupported.ndjson");
     const { client, transport } = await connectStdioServer({
       GITLAB_API_URL: mockGitLabApiUrl,
@@ -128,6 +137,7 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
       assert.equal((result as { isError?: boolean }).isError, true);
       assert.match(text, /GITLAB_APPROVAL_MODE=elicitation/);
       assert.match(text, /--yes/);
+      assert.equal(mockGitLab.getIssuePutCount(), 0);
 
       const auditLines = readAuditLines(auditFile);
       assert.equal(auditLines.length, 1);
@@ -139,7 +149,8 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
     }
   });
 
-  it("should enforce MCP form elicitation accept/decline and record approver in audit log", async () => {
+  it("should enforce MCP form elicitation accept/decline, resolve default project target, and record approver in audit log", async () => {
+    mockGitLab.resetIssuePutCount();
     const auditFile = path.join(tempDir, "audit-elicitation.ndjson");
     const seenMessages: string[] = [];
     let allowNext = false;
@@ -147,6 +158,7 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
     const { client, transport } = await connectStdioServer(
       {
         GITLAB_API_URL: mockGitLabApiUrl,
+        GITLAB_PROJECT_ID: "123",
         GITLAB_APPROVAL_MODE: "elicitation",
         GITLAB_AUDIT_LOG: "true",
         GITLAB_AUDIT_LOG_FILE: auditFile,
@@ -166,18 +178,21 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
     try {
       const denied = await client.callTool({
         name: "update_issue",
-        arguments: { project_id: "123", issue_iid: 1, title: "Denied via UI", _confirmed: true },
+        arguments: { project_id: "", issue_iid: 1, title: "Denied via UI", _confirmed: true },
       });
       assert.equal((denied as { isError?: boolean }).isError, true);
       assert.match(readResultText(denied), /denied via MCP elicitation/i);
+      assert.equal(mockGitLab.getIssuePutCount(), 0);
+      assert.match(seenMessages[0], /project=123/);
 
       allowNext = true;
       const accepted = await client.callTool({
         name: "update_issue",
-        arguments: { project_id: "123", issue_iid: 1, title: "Approved via UI", _confirmed: true },
+        arguments: { project_id: "", issue_iid: 1, title: "Approved via UI", _confirmed: true },
       });
       assert.notEqual((accepted as { isError?: boolean }).isError, true);
       assert.match(readResultText(accepted), /Approved via UI/);
+      assert.equal(mockGitLab.getIssuePutCount(), 1);
       assert.equal(seenMessages.length, 2);
       assert.match(seenMessages[0], /update_issue/);
 
@@ -195,16 +210,19 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
   });
 
   it("should enforce HMAC-SHA256 signed webhook approval over HTTP and record approver in audit log", async () => {
+    mockGitLab.resetIssuePutCount();
     const webhookSecret = "e2e-webhook-hmac-key";
     const auditFile = path.join(tempDir, "audit-webhook.ndjson");
     let allowWebhook = false;
     let verifiedSignatures = 0;
+    const webhookPayloads: Array<Record<string, unknown>> = [];
 
     const webhookServer = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", chunk => chunks.push(Buffer.from(chunk)));
       req.on("end", () => {
         const rawBody = Buffer.concat(chunks).toString("utf8");
+        webhookPayloads.push(JSON.parse(rawBody) as Record<string, unknown>);
         const timestamp = String(req.headers["x-gitlab-mcp-timestamp"] ?? "");
         const signature = String(req.headers["x-gitlab-mcp-signature"] ?? "");
         const expected = signApprovalWebhookPayload(webhookSecret, timestamp, rawBody);
@@ -223,54 +241,220 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
     });
 
     await new Promise<void>(resolve => webhookServer.listen(0, "127.0.0.1", () => resolve()));
-    const address = webhookServer.address();
-    assert.ok(address && typeof address === "object");
-    const webhookUrl = `http://127.0.0.1:${address.port}/approve`;
-
-    const { client, transport } = await connectStdioServer({
-      GITLAB_API_URL: mockGitLabApiUrl,
-      GITLAB_APPROVAL_MODE: "webhook",
-      GITLAB_APPROVAL_WEBHOOK_URL: webhookUrl,
-      GITLAB_APPROVAL_WEBHOOK_SECRET: webhookSecret,
-      GITLAB_APPROVAL_TIMEOUT_MS: "10000",
-      GITLAB_AUDIT_LOG: "true",
-      GITLAB_AUDIT_LOG_FILE: auditFile,
-    });
-
     try {
-      const denied = await client.callTool({
-        name: "update_issue",
-        arguments: {
-          project_id: "123",
-          issue_iid: 1,
-          title: "Blocked by webhook",
-          _confirmed: true,
+      const address = webhookServer.address();
+      assert.ok(address && typeof address === "object");
+      const webhookUrl = `http://127.0.0.1:${address.port}/approve`;
+
+      const { client, transport } = await connectStdioServer({
+        GITLAB_API_URL: mockGitLabApiUrl,
+        GITLAB_PROJECT_ID: "123",
+        GITLAB_APPROVAL_MODE: "webhook",
+        GITLAB_APPROVAL_WEBHOOK_URL: webhookUrl,
+        GITLAB_APPROVAL_WEBHOOK_SECRET: webhookSecret,
+        GITLAB_APPROVAL_TIMEOUT_MS: "10000",
+        GITLAB_AUDIT_LOG: "true",
+        GITLAB_AUDIT_LOG_FILE: auditFile,
+      });
+
+      try {
+        const denied = await client.callTool({
+          name: "update_issue",
+          arguments: {
+            project_id: "",
+            issue_iid: 1,
+            title: "Blocked by webhook",
+            _confirmed: true,
+          },
+        });
+        assert.equal((denied as { isError?: boolean }).isError, true);
+        assert.match(readResultText(denied), /change freeze/);
+        assert.equal(mockGitLab.getIssuePutCount(), 0);
+        assert.equal(webhookPayloads[0]?.project_id, "123");
+
+        allowWebhook = true;
+        const approved = await client.callTool({
+          name: "update_issue",
+          arguments: { project_id: "", issue_iid: 1, title: "Allowed by webhook" },
+        });
+        assert.notEqual((approved as { isError?: boolean }).isError, true);
+        assert.match(readResultText(approved), /Allowed by webhook/);
+        assert.equal(mockGitLab.getIssuePutCount(), 1);
+        assert.equal(verifiedSignatures, 2);
+
+        const auditLines = readAuditLines(auditFile);
+        assert.equal(auditLines.length, 2);
+        assert.equal(auditLines[0].approvalMode, "webhook");
+        assert.equal(auditLines[0].approvalStatus, "denied");
+        assert.equal(auditLines[0].approver, "sec-bob");
+        assert.equal(auditLines[1].approvalMode, "webhook");
+        assert.equal(auditLines[1].approvalStatus, "approved");
+        assert.equal(auditLines[1].approver, "sec-bob");
+        assert.equal(auditLines[1].outcome, "success");
+      } finally {
+        await transport.close();
+      }
+    } finally {
+      await new Promise<void>(resolve => webhookServer.close(() => resolve()));
+    }
+  });
+
+  it("should route Streamable HTTP elicitation onto the originating POST response stream without a standalone GET stream", async () => {
+    mockGitLab.resetIssuePutCount();
+    const port = await findAvailablePort(3760);
+    let httpServer: ServerInstance | null = null;
+    try {
+      httpServer = await launchServer({
+        mode: TransportMode.STREAMABLE_HTTP,
+        port,
+        timeout: 10_000,
+        env: {
+          STREAMABLE_HTTP: "true",
+          REMOTE_AUTHORIZATION: "true",
+          GITLAB_API_URL: mockGitLabApiUrl,
+          GITLAB_PROJECT_ID: "123",
+          GITLAB_TOOLSETS: "issues",
+          GITLAB_TOOL_POLICY_APPROVE: "update_issue",
+          GITLAB_APPROVAL_MODE: "elicitation",
+          GITLAB_APPROVAL_TIMEOUT_MS: "10000",
         },
       });
-      assert.equal((denied as { isError?: boolean }).isError, true);
-      assert.match(readResultText(denied), /change freeze/);
+      const mcpUrl = `http://${HOST}:${port}/mcp`;
+      const authHeaders = { Authorization: `Bearer ${MOCK_TOKEN}` };
 
-      allowWebhook = true;
-      const approved = await client.callTool({
-        name: "update_issue",
-        arguments: { project_id: "123", issue_iid: 1, title: "Allowed by webhook" },
+      // 1. Initialize without opening a standalone GET /mcp stream
+      const initRes = await fetch(mcpUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: { elicitation: { form: {} } },
+            clientInfo: { name: "http-elicit-test", version: "1.0.0" },
+          },
+        }),
       });
-      assert.notEqual((approved as { isError?: boolean }).isError, true);
-      assert.match(readResultText(approved), /Allowed by webhook/);
-      assert.equal(verifiedSignatures, 2);
+      assert.equal(initRes.status, 200);
+      const rawSessionId = initRes.headers.get("mcp-session-id");
+      assert.ok(rawSessionId, "Expected mcp-session-id header");
+      const sessionId: string = rawSessionId;
+      await initRes.text();
 
-      const auditLines = readAuditLines(auditFile);
-      assert.equal(auditLines.length, 2);
-      assert.equal(auditLines[0].approvalMode, "webhook");
-      assert.equal(auditLines[0].approvalStatus, "denied");
-      assert.equal(auditLines[0].approver, "sec-bob");
-      assert.equal(auditLines[1].approvalMode, "webhook");
-      assert.equal(auditLines[1].approvalStatus, "approved");
-      assert.equal(auditLines[1].approver, "sec-bob");
-      assert.equal(auditLines[1].outcome, "success");
+      const notifyRes = await fetch(mcpUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "mcp-session-id": sessionId,
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        }),
+      });
+      assert.equal(notifyRes.status, 202);
+      await notifyRes.text();
+
+      // Helper to run a POST tools/call and answer elicitation/create delivered on that same POST SSE stream
+      async function callWithPostStreamElicitation(
+        rpcId: number,
+        title: string,
+        reply:
+          | { action: "accept"; content: { approve: boolean; approver?: string } }
+          | { action: "decline" }
+      ): Promise<{ result?: Record<string, unknown>; elicitMessage: string }> {
+        const callRes = await fetch(mcpUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            "mcp-session-id": sessionId,
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpcId,
+            method: "tools/call",
+            params: {
+              name: "update_issue",
+              arguments: { project_id: "", issue_iid: 1, title },
+            },
+          }),
+        });
+        assert.equal(callRes.status, 200);
+        assert.match(callRes.headers.get("content-type") ?? "", /text\/event-stream/);
+        assert.ok(callRes.body);
+
+        const reader = callRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let elicitMessage = "";
+        let toolResult: Record<string, unknown> | undefined;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const payload = line.slice(6).trim();
+            if (!payload) continue;
+            const msg = JSON.parse(payload) as Record<string, unknown>;
+            if (msg.method === "elicitation/create") {
+              elicitMessage = String((msg.params as { message?: string })?.message ?? "");
+              const replyRes = await fetch(mcpUrl, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Accept: "application/json, text/event-stream",
+                  "mcp-session-id": sessionId,
+                  ...authHeaders,
+                },
+                body: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  result: reply,
+                }),
+              });
+              assert.equal(replyRes.status, 202);
+              await replyRes.text();
+            } else if (msg.id === rpcId && "result" in msg) {
+              toolResult = msg.result as Record<string, unknown>;
+            }
+          }
+        }
+        return { result: toolResult, elicitMessage };
+      }
+
+      // 2. Decline via POST stream elicitation -> zero GitLab PUT requests
+      const declined = await callWithPostStreamElicitation(2, "HTTP denied", { action: "decline" });
+      assert.match(declined.elicitMessage, /project=123/);
+      assert.equal((declined.result as { isError?: boolean })?.isError, true);
+      assert.equal(mockGitLab.getIssuePutCount(), 0);
+
+      // 3. Approve via POST stream elicitation -> exactly one GitLab PUT request
+      const accepted = await callWithPostStreamElicitation(3, "HTTP approved", {
+        action: "accept",
+        content: { approve: true, approver: "http-alice" },
+      });
+      assert.match(accepted.elicitMessage, /update_issue/);
+      assert.notEqual((accepted.result as { isError?: boolean })?.isError, true);
+      assert.match(readResultText(accepted.result), /HTTP approved/);
+      assert.equal(mockGitLab.getIssuePutCount(), 1);
     } finally {
-      await transport.close();
-      await new Promise<void>(resolve => webhookServer.close(() => resolve()));
+      if (httpServer) {
+        await cleanupServers([httpServer]);
+      }
     }
   });
 });

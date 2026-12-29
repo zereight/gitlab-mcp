@@ -52,23 +52,23 @@
       "measured": {
         "date": "2026-12-29",
         "toolCount": 12,
-        "toolsListBytes": 17987,
+        "toolsListBytes": 13408,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 3882,
+          "toolsList": 2888,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 4503
+          "total": 3509
         }
       },
       "ceiling": {
         "toolCountMin": 10,
         "toolCountMax": 14,
-        "toolsListBytes": 20500,
-        "toolsListTokens": 4400,
-        "totalTokens": 5100
+        "toolsListBytes": 14500,
+        "toolsListTokens": 3200,
+        "totalTokens": 3900
       }
     },
     "readonly": {

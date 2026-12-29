@@ -477,7 +477,8 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       statelessOptions,
       parseAllowedRedirectUris(GITLAB_OAUTH_ALLOWED_REDIRECT_URIS_RAW),
       OAUTH_DISABLE_REFRESH_TOKEN,
-      issuer
+      issuer,
+      clientPool.getDispatcherForUrl(GITLAB_API_URL)
     );
     const scopesSupported = GITLAB_OAUTH_SCOPES ?? ["api", "read_api", "read_user"];
     const grantTypesSupported = OAUTH_DISABLE_REFRESH_TOKEN

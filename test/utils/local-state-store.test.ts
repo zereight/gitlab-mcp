@@ -183,4 +183,105 @@ describe("When using LocalStateStore", () => {
     assert.equal(onDisk.includes("[REDACTED_TOKEN]"), true);
     assert.equal(onDisk.includes("[REDACTED PRIVATE KEY]"), true);
   });
+
+  it("should preserve __proto__ as an own JSON property in both JSON and NDJSON writes", () => {
+    const rootDir = path.join(makeTempDir(), "proto-root");
+    const store = createLocalStateStore({ rootDir });
+    const parsedInput = JSON.parse('{"__proto__":{"kept":1},"ok":2}') as Record<string, unknown>;
+
+    store.writeJson("forensics", "proto-json", parsedInput);
+    store.appendNdjson("forensics", "proto-ndjson", parsedInput);
+
+    const jsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "proto-json.json"),
+      "utf8"
+    );
+    const ndjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "proto-ndjson.ndjson"),
+      "utf8"
+    );
+
+    assert.equal(jsonRaw.includes('"__proto__"'), true);
+    assert.equal(jsonRaw.includes('"kept": 1'), true);
+    assert.equal(ndjsonRaw.includes('"__proto__"'), true);
+    assert.equal(ndjsonRaw.includes('"kept":1'), true);
+  });
+
+  it("should scrub secret-shaped object property names without overwriting colliding keys", () => {
+    const rootDir = path.join(makeTempDir(), "secret-keys-root");
+    const store = createLocalStateStore({ rootDir });
+    const keyA = "glpat-aaaaaaaaaaaaaaaaaaaa";
+    const keyB = "glpat-bbbbbbbbbbbbbbbbbbbb";
+
+    store.writeJson("forensics", "secret-keys", {
+      [keyA]: "first-entry",
+      [keyB]: "second-entry",
+    });
+
+    const onDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "secret-keys.json"),
+      "utf8"
+    );
+    assert.equal(onDisk.includes(keyA), false);
+    assert.equal(onDisk.includes(keyB), false);
+
+    const readBack = store.readJson<Record<string, string>>("forensics", "secret-keys");
+    assert.ok(readBack);
+    assert.equal(readBack.data["[REDACTED_TOKEN]"], "first-entry");
+    assert.equal(readBack.data["[REDACTED_TOKEN]#2"], "second-entry");
+  });
+
+  it("should reject symlinked state root, namespace directory, and state files before mkdir/chmod/read/write", () => {
+    if (process.platform === "win32") {
+      return;
+    }
+    const baseDir = makeTempDir();
+    const outsideDir = path.join(baseDir, "outside-target");
+    fs.mkdirSync(outsideDir, { mode: 0o755 });
+    const outsideFile = path.join(outsideDir, "secret.json");
+    fs.writeFileSync(
+      outsideFile,
+      JSON.stringify({
+        schemaVersion: STATE_SCHEMA_VERSION,
+        updatedAt: "2026-12-29T00:00:00.000Z",
+        data: { ok: true },
+      })
+    );
+
+    // 1. Symlinked namespace directory inside state root
+    const rootDir = path.join(baseDir, "state-root");
+    const v1Dir = path.join(rootDir, `v${STATE_SCHEMA_VERSION}`);
+    fs.mkdirSync(v1Dir, { recursive: true, mode: 0o700 });
+    fs.symlinkSync(outsideDir, path.join(v1Dir, "linkedns"));
+
+    const store = createLocalStateStore({ rootDir });
+    assert.throws(() => store.writeJson("linkedns", "item", { a: 1 }), /Symbolic links/);
+    assert.throws(() => store.appendNdjson("linkedns", "log", { a: 1 }), /Symbolic links/);
+    assert.throws(() => store.readJson("linkedns", "secret"), /Symbolic links/);
+    assert.throws(() => store.readNdjson("linkedns", "secret"), /Symbolic links/);
+    assert.throws(() => store.listKeys("linkedns"), /Symbolic links/);
+    assert.throws(() => store.deleteKey("linkedns", "secret"), /Symbolic links/);
+
+    // Outside directory was neither written to nor chmodded to 0700
+    assert.equal(fs.existsSync(path.join(outsideDir, "item.json")), false);
+    assert.equal(fs.statSync(outsideDir).mode & 0o777, 0o755);
+
+    // 2. Symlinked file inside a real namespace directory
+    const realNsDir = path.join(v1Dir, "realns");
+    fs.mkdirSync(realNsDir, { mode: 0o700 });
+    fs.symlinkSync(outsideFile, path.join(realNsDir, "linkedfile.json"));
+    assert.throws(() => store.readJson("realns", "linkedfile"), /Symbolic links/);
+    assert.throws(
+      () => store.writeJson("realns", "linkedfile", { overwrite: true }),
+      /Symbolic links/
+    );
+    assert.throws(() => store.deleteKey("realns", "linkedfile"), /Symbolic links/);
+    assert.deepEqual(store.listKeys("realns"), []);
+
+    // 3. Symlinked state root itself
+    const linkedRoot = path.join(baseDir, "linked-root");
+    fs.symlinkSync(outsideDir, linkedRoot);
+    const linkedRootStore = createLocalStateStore({ rootDir: linkedRoot });
+    assert.throws(() => linkedRootStore.writeJson("ns", "k", { a: 1 }), /Symbolic links/);
+  });
 });

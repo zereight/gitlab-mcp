@@ -137,6 +137,43 @@ describe("When masking arguments for approval prompts and webhooks", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("should scrub masked CI variable values and built-in secret patterns even when MaskingEngine is off", () => {
+    const rawPat = "glpat-1234567890abcdefghij";
+    const masked = buildMaskedApprovalArgs({
+      project_id: "123",
+      key: "DEPLOY_TOKEN",
+      value: "fake-deployment-secret",
+      masked: true,
+      nested_var: { key: "NORMAL_NAME", value: "also-masked-secret", masked: true },
+      unmasked_var: { key: "DB_PASSWORD", value: "unmasked-but-sensitive-name", masked: false },
+      plain_var: { key: "ENVIRONMENT", value: "staging", masked: false },
+      note: `prefix ${"x".repeat(130)} ${rawPat} Bearer secretbearer1234`,
+    });
+
+    assert.equal(masked.value, "[REDACTED]");
+    assert.deepEqual(masked.nested_var, {
+      key: "NORMAL_NAME",
+      value: "[REDACTED]",
+      masked: true,
+    });
+    assert.deepEqual(masked.unmasked_var, {
+      key: "DB_PASSWORD",
+      value: "[REDACTED]",
+      masked: false,
+    });
+    assert.deepEqual(masked.plain_var, {
+      key: "ENVIRONMENT",
+      value: "staging",
+      masked: false,
+    });
+    const serialized = JSON.stringify(masked);
+    assert.equal(serialized.includes("fake-deployment-secret"), false);
+    assert.equal(serialized.includes("also-masked-secret"), false);
+    assert.equal(serialized.includes("unmasked-but-sensitive-name"), false);
+    assert.equal(serialized.includes(rawPat), false);
+    assert.equal(serialized.includes("secretbearer1234"), false);
+  });
 });
 
 describe("When evaluating tool approval across modes", () => {
@@ -341,6 +378,84 @@ describe("When evaluating tool approval across modes", () => {
     );
     assert.equal(timedOut.approved, false);
     assert.equal(timedOut.decision.status, "timeout");
+
+    // Timeout while streaming/reading the response body must stay "timeout", not "error"
+    const bodyTimedOut = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 5_000,
+        },
+        toolName: "merge_merge_request",
+        args: { project_id: "org/app" },
+      },
+      {
+        fetchWebhook: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => {
+            const err = new Error("The operation was aborted due to timeout");
+            err.name = "TimeoutError";
+            throw err;
+          },
+        }),
+      }
+    );
+    assert.equal(bodyTimedOut.approved, false);
+    assert.equal(bodyTimedOut.decision.status, "timeout");
+  });
+
+  it("should forward relatedRequestId and resolved effective target to elicitation and webhook", async () => {
+    let seenRelatedRequestId: string | number | undefined;
+    let seenMessage = "";
+    const elicitOutcome = await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 10_000 },
+        toolName: "delete_issue",
+        args: { project_id: "", issue_iid: 1 },
+        relatedRequestId: "req-42",
+        target: { projectId: "123" },
+      },
+      {
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async (params, options) => {
+          seenMessage = params.message;
+          seenRelatedRequestId = options?.relatedRequestId;
+          return { action: "accept", content: { approve: true } };
+        },
+      }
+    );
+    assert.equal(elicitOutcome.approved, true);
+    assert.equal(seenRelatedRequestId, "req-42");
+    assert.match(seenMessage, /project=123/);
+
+    let webhookBody = "";
+    const webhookOutcome = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 10_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "", issue_iid: 1 },
+        target: { projectId: "123" },
+      },
+      {
+        fetchWebhook: async (_url, init) => {
+          webhookBody = init.body;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ status: "approved", approver: "ops" }),
+          };
+        },
+      }
+    );
+    assert.equal(webhookOutcome.approved, true);
+    const parsed = JSON.parse(webhookBody) as Record<string, unknown>;
+    assert.equal(parsed.project_id, "123");
   });
 });
 

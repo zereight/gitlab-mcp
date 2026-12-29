@@ -34,21 +34,45 @@ const BUILTIN_SECRET_PATTERNS: readonly {
   },
 ];
 
+function scrubSecretString(text: string): string {
+  let scrubbed = text;
+  for (const rule of BUILTIN_SECRET_PATTERNS) {
+    scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
+  }
+  return scrubbed;
+}
+
+function uniqueScrubbedKey(target: Record<string, unknown>, baseKey: string): string {
+  if (!Object.prototype.hasOwnProperty.call(target, baseKey)) {
+    return baseKey;
+  }
+  let suffix = 2;
+  while (Object.prototype.hasOwnProperty.call(target, `${baseKey}#${suffix}`)) {
+    suffix += 1;
+  }
+  return `${baseKey}#${suffix}`;
+}
+
 function scrubBuiltinSecrets(value: unknown): unknown {
   if (typeof value === "string") {
-    let scrubbed = value;
-    for (const rule of BUILTIN_SECRET_PATTERNS) {
-      scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
-    }
-    return scrubbed;
+    return scrubSecretString(value);
   }
   if (Array.isArray(value)) {
     return value.map(item => scrubBuiltinSecrets(item));
   }
   if (typeof value === "object" && value !== null) {
+    // Explicit own-property definition preserves "__proto__" as an own JSON
+    // property without invoking Object.prototype's setter while keeping a plain object.
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = scrubBuiltinSecrets(v);
+    for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
+      const scrubbedKey = scrubSecretString(rawKey);
+      const finalKey = uniqueScrubbedKey(out, scrubbedKey);
+      Object.defineProperty(out, finalKey, {
+        value: scrubBuiltinSecrets(v),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }
@@ -124,6 +148,24 @@ function validateSegment(label: string, segment: string): string {
   return segment;
 }
 
+const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
+function lstatIfExists(targetPath: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function isContainedRealPath(baseReal: string, candidateReal: string): boolean {
+  const relative = path.relative(baseReal, candidateReal);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 function assertContained(rootDir: string, targetPath: string): string {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedTarget = path.resolve(targetPath);
@@ -134,16 +176,142 @@ function assertContained(rootDir: string, targetPath: string): string {
   return resolvedTarget;
 }
 
-function ensurePrivateDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    fs.chmodSync(dirPath, 0o700);
+/**
+ * Verifies that `rootDir` itself (if present) and every existing path component
+ * under `rootDir` up to `targetPath` is not a symbolic link, and that existing
+ * real paths remain inside the real `rootDir`.
+ */
+function assertNoSymlinkStatePath(rootDir: string, targetPath: string): void {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("Resolved state path escapes GITLAB_MCP_STATE_DIR");
+  }
+
+  const rootStat = lstatIfExists(resolvedRoot);
+  if (rootStat?.isSymbolicLink()) {
+    throw new Error("Symbolic links are not allowed for GITLAB_MCP_STATE_DIR");
+  }
+  if (!rootStat) {
+    return;
+  }
+  if (
+    process.platform !== "win32" &&
+    typeof process.getuid === "function" &&
+    rootStat.uid !== process.getuid()
+  ) {
+    throw new Error("GITLAB_MCP_STATE_DIR must be owned by the current user");
+  }
+
+  const baseReal = fs.realpathSync(resolvedRoot);
+  if (relative === "") {
+    return;
+  }
+
+  const parts = relative.split(path.sep).filter(part => part.length > 0 && part !== ".");
+  let current = resolvedRoot;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const st = lstatIfExists(current);
+    if (!st) {
+      return;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error("Symbolic links are not allowed inside GITLAB_MCP_STATE_DIR");
+    }
+    const currentReal = fs.realpathSync(current);
+    if (!isContainedRealPath(baseReal, currentReal)) {
+      throw new Error("Resolved state path escapes GITLAB_MCP_STATE_DIR");
+    }
   }
 }
 
-function writeFileAtomicPrivate(filePath: string, content: string): void {
+function ensurePrivateDir(rootDir: string, dirPath: string): void {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedDir = path.resolve(dirPath);
+  assertNoSymlinkStatePath(resolvedRoot, resolvedDir);
+
+  const rootStat = lstatIfExists(resolvedRoot);
+  if (!rootStat) {
+    fs.mkdirSync(resolvedRoot, { recursive: true, mode: 0o700 });
+  } else if (!rootStat.isDirectory()) {
+    throw new Error("GITLAB_MCP_STATE_DIR must be a directory");
+  }
+  if (process.platform !== "win32") {
+    const postRootStat = lstatIfExists(resolvedRoot);
+    if (postRootStat?.isSymbolicLink()) {
+      throw new Error("Symbolic links are not allowed for GITLAB_MCP_STATE_DIR");
+    }
+    fs.chmodSync(resolvedRoot, 0o700);
+  }
+
+  const baseReal = fs.realpathSync(resolvedRoot);
+  const relative = path.relative(resolvedRoot, resolvedDir);
+  if (relative === "") {
+    return;
+  }
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("Resolved state path escapes GITLAB_MCP_STATE_DIR");
+  }
+
+  const parts = relative.split(path.sep).filter(part => part.length > 0 && part !== ".");
+  let current = resolvedRoot;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const existing = lstatIfExists(current);
+    if (existing) {
+      if (existing.isSymbolicLink()) {
+        throw new Error("Symbolic links are not allowed inside GITLAB_MCP_STATE_DIR");
+      }
+      if (!existing.isDirectory()) {
+        throw new Error("State directory path component is not a directory");
+      }
+    } else {
+      fs.mkdirSync(current, { mode: 0o700 });
+    }
+    const verified = lstatIfExists(current);
+    if (!verified || verified.isSymbolicLink() || !verified.isDirectory()) {
+      throw new Error("Symbolic links are not allowed inside GITLAB_MCP_STATE_DIR");
+    }
+    if (!isContainedRealPath(baseReal, fs.realpathSync(current))) {
+      throw new Error("Resolved state path escapes GITLAB_MCP_STATE_DIR");
+    }
+    if (process.platform !== "win32") {
+      fs.chmodSync(current, 0o700);
+    }
+  }
+}
+
+function readStateFileNoFollow(rootDir: string, filePath: string): string | undefined {
+  assertNoSymlinkStatePath(rootDir, filePath);
+  const st = lstatIfExists(filePath);
+  if (!st) {
+    return undefined;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error("Symbolic links are not allowed inside GITLAB_MCP_STATE_DIR");
+  }
+  const fd = fs.openSync(filePath, READ_NOFOLLOW_FLAGS);
+  try {
+    const fstat = fs.fstatSync(fd);
+    if (fstat.isSymbolicLink() || !fstat.isFile()) {
+      throw new Error("State file must be a regular file");
+    }
+    const baseReal = fs.realpathSync(path.resolve(rootDir));
+    if (!isContainedRealPath(baseReal, fs.realpathSync(filePath))) {
+      throw new Error("Resolved state path escapes GITLAB_MCP_STATE_DIR");
+    }
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function writeFileAtomicPrivate(rootDir: string, filePath: string, content: string): void {
+  assertNoSymlinkStatePath(rootDir, filePath);
   const dirPath = path.dirname(filePath);
-  ensurePrivateDir(dirPath);
+  ensurePrivateDir(rootDir, dirPath);
   const tempName = `${path.basename(filePath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
   const tempPath = path.join(dirPath, tempName);
   try {
@@ -151,6 +319,7 @@ function writeFileAtomicPrivate(filePath: string, content: string): void {
     if (process.platform !== "win32") {
       fs.chmodSync(tempPath, 0o600);
     }
+    assertNoSymlinkStatePath(rootDir, filePath);
     fs.renameSync(tempPath, filePath);
   } catch (error) {
     try {
@@ -207,24 +376,22 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
 
     readJson<T>(namespace: string, key: string): StateEnvelope<T> | undefined {
       const target = entryPath(namespace, key, ".json");
-      if (!fs.existsSync(target)) {
+      const text = readStateFileNoFollow(rootDir, target);
+      if (text === undefined) {
         return undefined;
       }
-      const text = fs.readFileSync(target, "utf8");
       const parsed: unknown = JSON.parse(text);
       return parseEnvelope<T>(parsed);
     },
 
     writeJson<T>(namespace: string, key: string, data: T): StateEnvelope<T> {
       const target = entryPath(namespace, key, ".json");
-      ensurePrivateDir(rootDir);
-      ensurePrivateDir(versionedRoot);
       const envelope: StateEnvelope<T> = {
         schemaVersion: STATE_SCHEMA_VERSION,
         updatedAt: now().toISOString(),
         data: prepareData(data),
       };
-      writeFileAtomicPrivate(target, `${JSON.stringify(envelope, null, 2)}\n`);
+      writeFileAtomicPrivate(rootDir, target, `${JSON.stringify(envelope, null, 2)}\n`);
       return envelope;
     },
 
@@ -232,7 +399,9 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
       let deleted = false;
       for (const ext of [".json", ".ndjson"] as const) {
         const target = entryPath(namespace, key, ext);
-        if (fs.existsSync(target)) {
+        assertNoSymlinkStatePath(rootDir, target);
+        const st = lstatIfExists(target);
+        if (st && st.isFile()) {
           fs.rmSync(target, { force: true });
           deleted = true;
         }
@@ -242,12 +411,14 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
 
     listKeys(namespace: string): string[] {
       const dir = namespaceDir(namespace);
-      if (!fs.existsSync(dir)) {
+      assertNoSymlinkStatePath(rootDir, dir);
+      const st = lstatIfExists(dir);
+      if (!st || !st.isDirectory()) {
         return [];
       }
       const keys = new Set<string>();
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile()) {
+        if (!entry.isFile() || entry.isSymbolicLink()) {
           continue;
         }
         if (entry.name.endsWith(".json")) {
@@ -266,36 +437,34 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
       appendOptions: AppendNdjsonOptions = {}
     ): StateEnvelope<T> {
       const target = entryPath(namespace, key, ".ndjson");
-      ensurePrivateDir(rootDir);
-      ensurePrivateDir(versionedRoot);
       const envelope: StateEnvelope<T> = {
         schemaVersion: STATE_SCHEMA_VERSION,
         updatedAt: now().toISOString(),
         data: prepareData(record),
       };
-      const existingLines = fs.existsSync(target)
-        ? fs
-            .readFileSync(target, "utf8")
-            .split("\n")
-            .filter(line => line.trim().length > 0)
-        : [];
+      const existingText = readStateFileNoFollow(rootDir, target);
+      const existingLines =
+        existingText !== undefined
+          ? existingText.split("\n").filter(line => line.trim().length > 0)
+          : [];
       existingLines.push(JSON.stringify(envelope));
       const maxEntries = appendOptions.maxEntries;
       const trimmed =
         maxEntries !== undefined && Number.isInteger(maxEntries) && maxEntries > 0
           ? existingLines.slice(-maxEntries)
           : existingLines;
-      writeFileAtomicPrivate(target, `${trimmed.join("\n")}\n`);
+      writeFileAtomicPrivate(rootDir, target, `${trimmed.join("\n")}\n`);
       return envelope;
     },
 
     readNdjson<T>(namespace: string, key: string): StateEnvelope<T>[] {
       const target = entryPath(namespace, key, ".ndjson");
-      if (!fs.existsSync(target)) {
+      const text = readStateFileNoFollow(rootDir, target);
+      if (text === undefined) {
         return [];
       }
       const results: StateEnvelope<T>[] = [];
-      for (const line of fs.readFileSync(target, "utf8").split("\n")) {
+      for (const line of text.split("\n")) {
         const trimmed = line.trim();
         if (trimmed.length === 0) {
           continue;

@@ -288,6 +288,12 @@ export type ValidatedRedirectFetch = (
 export interface FetchWithValidatedRedirectsOptions {
   headers: Record<string, string>;
   dispatcher?: Dispatcher;
+  /**
+   * Dispatcher used for hops whose credentials have been withheld (omitting mTLS
+   * client certificates while preserving CA and proxy behavior). When omitted, if
+   * `dispatcher` exposes `withoutClientCredentials()`, that dispatcher is used.
+   */
+  unauthenticatedDispatcher?: Dispatcher;
   signal?: AbortSignal;
   method?: string;
   body?: UndiciRequestInit["body"];
@@ -452,6 +458,20 @@ function methodAfterRedirect(
  * outbound request stays otherwise unrestricted towards public addresses, which
  * GitLab object storage requires.
  */
+function resolveUnauthenticatedDispatcher(
+  options: FetchWithValidatedRedirectsOptions
+): Dispatcher | undefined {
+  if (options.unauthenticatedDispatcher) {
+    return options.unauthenticatedDispatcher;
+  }
+  const candidate = options.dispatcher as
+    (Dispatcher & { withoutClientCredentials?: () => Dispatcher }) | undefined;
+  if (candidate && typeof candidate.withoutClientCredentials === "function") {
+    return candidate.withoutClientCredentials();
+  }
+  return options.dispatcher;
+}
+
 export async function fetchWithValidatedRedirects(
   url: string,
   options: FetchWithValidatedRedirectsOptions
@@ -460,6 +480,7 @@ export async function fetchWithValidatedRedirects(
   // Not `authenticatedFetch`: a caller that passes a client able to add credentials —
   // and forgets this option — must not hand it a hop with the credentials stripped.
   const unauthenticatedFetch = options.unauthenticatedFetchImpl ?? undiciFetch;
+  const unauthenticatedDispatcher = resolveUnauthenticatedDispatcher(options);
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   const initialOrigin = new URL(url).origin;
 
@@ -473,13 +494,14 @@ export async function fetchWithValidatedRedirects(
   let credentialsWithheld = false;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    // A stripped hop must not go through a client that can add credentials again.
+    // A stripped hop must not go through a client or TLS dispatcher that attaches credentials.
     const hopFetch = credentialsWithheld ? unauthenticatedFetch : authenticatedFetch;
+    const hopDispatcher = credentialsWithheld ? unauthenticatedDispatcher : options.dispatcher;
     const response = await hopFetch(currentUrl, {
       method: currentMethod,
       headers: currentHeaders,
       ...(currentBody === undefined ? {} : { body: currentBody }),
-      dispatcher: options.dispatcher,
+      dispatcher: hopDispatcher,
       signal: options.signal,
       redirect: "manual",
     });

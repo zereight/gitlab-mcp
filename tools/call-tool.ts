@@ -30,6 +30,7 @@ import {
   evaluateToolApproval,
   type ApprovalElicitationDeps,
   type ApprovalGateConfig,
+  type ApprovalTarget,
 } from "./approval-gate.js";
 import { finalizeToolCallResult, readOwnRecord } from "./compact-mcp-result.js";
 import { formatUnknownHelpTopic, getWorkflowGuide, readHelpTopic } from "./mcp-help.js";
@@ -65,6 +66,7 @@ import { ToolInputError } from "../utils/tool-input-error.js";
 import { shouldCompactToolResult } from "../utils/compact-tool-allowlist.js";
 import {
   createToolCallAuditor,
+  extractAuditResourceIds,
   readKnownGitLabUserId,
   readKnownGitLabUsername,
 } from "../utils/audit-log.js";
@@ -87,6 +89,8 @@ export interface ToolCallHandlerDeps extends ApprovalElicitationDeps {
 /** The parts of the SDK request context a tool call reads. */
 export interface ToolCallRequestContext {
   readonly sessionId?: string;
+  readonly requestId?: string | number;
+  readonly mcpReq?: { readonly id?: string | number };
   readonly http?: { readonly authInfo?: { readonly extra?: Record<string, unknown> } };
 }
 
@@ -257,13 +261,20 @@ export function createToolCallHandler({
 
       // Check approve policy: tool is exposed but requires explicit confirmation/approval
       if (exposure.approveToolNames.has(toolName)) {
+        const approvalArgs = readOwnRecord(request.params.arguments);
+        const resolveTarget = () => resolveEffectiveApprovalTarget(toolName, approvalArgs);
+        const approvalTarget = sessionContext
+          ? sessionAuthStore.run(sessionContext, resolveTarget)
+          : resolveTarget();
         const approvalOutcome = await evaluateToolApproval(
           {
             config: effectiveApprovalConfig,
             toolName,
-            args: readOwnRecord(request.params.arguments),
+            args: approvalArgs,
             actor: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
             maskingEngine,
+            relatedRequestId: ctx.mcpReq?.id ?? ctx.requestId,
+            target: approvalTarget,
           },
           { getClientCapabilities, elicitInput }
         );
@@ -381,6 +392,34 @@ export function selectToolMaskingEngine(
     getDefaultProjectId: () => getEffectiveProjectId(""),
     getGitLabInstance: getEffectiveApiUrl,
   });
+}
+
+function resolveEffectiveApprovalTarget(
+  toolName: string,
+  args: Record<string, unknown> | undefined
+): ApprovalTarget {
+  const resources = extractAuditResourceIds(args);
+  if (resources.projectId || resources.groupId) {
+    return {
+      projectId: resources.projectId,
+      groupId: resources.groupId,
+    };
+  }
+  const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+  const usesDefault = toolUsesDefaultProject(toolName, inputSchema, {
+    hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
+    hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
+    strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
+  });
+  if (!usesDefault) {
+    return {};
+  }
+  try {
+    const defaultProjectId = getEffectiveProjectId("");
+    return defaultProjectId ? { projectId: defaultProjectId } : {};
+  } catch {
+    return {};
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

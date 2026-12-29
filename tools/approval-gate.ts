@@ -25,7 +25,26 @@ import { extractAuditResourceIds, type AuditApprovalDecision } from "../utils/au
 import { redactUrlSecretsInError } from "../utils/redact-url.js";
 
 const SENSITIVE_ARG_KEY =
-  /(?:token|secret|password|passphrase|private[_-]?key|authorization|cookie|credential)/i;
+  /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|authorization|cookie|credential)/i;
+const SENSITIVE_VARIABLE_NAME =
+  /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|auth|cookie|credential|cert|pem)/i;
+const BUILTIN_PREVIEW_SECRET_PATTERNS: readonly {
+  readonly pattern: RegExp;
+  readonly replacement: string;
+}[] = [
+  {
+    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    replacement: "[REDACTED PRIVATE KEY]",
+  },
+  {
+    pattern: /\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]{10,}/gi,
+    replacement: "[REDACTED_TOKEN]",
+  },
+  {
+    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    replacement: "Bearer [REDACTED]",
+  },
+];
 const MAX_STRING_PREVIEW_CHARS = 120;
 const MAX_SUMMARY_JSON_CHARS = 800;
 
@@ -40,7 +59,10 @@ export interface ApprovalElicitationDeps {
   readonly getClientCapabilities?: () => ClientCapabilities | undefined;
   readonly elicitInput?: (
     params: ElicitRequestFormParams,
-    options?: { readonly timeout?: number }
+    options?: {
+      readonly timeout?: number;
+      readonly relatedRequestId?: string | number;
+    }
   ) => Promise<ElicitResult>;
 }
 
@@ -67,12 +89,21 @@ export interface EvaluateToolApprovalDeps extends ApprovalElicitationDeps {
   readonly randomUuid?: () => string;
 }
 
+export interface ApprovalTarget {
+  readonly projectId?: string;
+  readonly groupId?: string;
+}
+
 export interface EvaluateToolApprovalInput {
   readonly config: ApprovalGateConfig;
   readonly toolName: string;
   readonly args: Record<string, unknown> | undefined;
   readonly actor?: string;
   readonly maskingEngine?: MaskingEngine;
+  /** Originating JSON-RPC request ID so Streamable HTTP routes elicitation to the POST stream. */
+  readonly relatedRequestId?: string | number;
+  /** Effective execution target resolved from session/default-project context. */
+  readonly target?: ApprovalTarget;
 }
 
 export type ToolApprovalOutcome =
@@ -114,14 +145,39 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
   return copy;
 }
 
+function scrubSecretStringForPreview(text: string): string {
+  let scrubbed = text;
+  for (const rule of BUILTIN_PREVIEW_SECRET_PATTERNS) {
+    scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
+  }
+  return scrubbed;
+}
+
+function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
+  if (!Object.prototype.hasOwnProperty.call(record, "value")) {
+    return false;
+  }
+  if (record.masked === true) {
+    return true;
+  }
+  const variableName =
+    typeof record.key === "string"
+      ? record.key
+      : typeof record.name === "string"
+        ? record.name
+        : undefined;
+  return variableName !== undefined && SENSITIVE_VARIABLE_NAME.test(variableName);
+}
+
 function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown {
   if (depth > 4) {
     return "[TRUNCATED]";
   }
   if (typeof value === "string") {
-    return value.length > MAX_STRING_PREVIEW_CHARS
-      ? `${value.slice(0, MAX_STRING_PREVIEW_CHARS)}... (${value.length} chars)`
-      : value;
+    const scrubbed = scrubSecretStringForPreview(value);
+    return scrubbed.length > MAX_STRING_PREVIEW_CHARS
+      ? `${scrubbed.slice(0, MAX_STRING_PREVIEW_CHARS)}... (${scrubbed.length} chars)`
+      : scrubbed;
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return value;
@@ -134,13 +190,27 @@ function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown
     return items;
   }
   if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const redactValueField = isSensitiveVariableRecord(record);
     const result: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_ARG_KEY.test(key)) {
-        result[key] = "[REDACTED]";
-      } else {
-        result[key] = sanitizeValueForApprovalPreview(entry, depth + 1);
+    for (const [rawKey, entry] of Object.entries(record)) {
+      const safeKey = scrubSecretStringForPreview(rawKey);
+      let finalKey = safeKey;
+      let suffix = 2;
+      while (Object.prototype.hasOwnProperty.call(result, finalKey)) {
+        finalKey = `${safeKey}#${suffix}`;
+        suffix += 1;
       }
+      const safeValue =
+        SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")
+          ? "[REDACTED]"
+          : sanitizeValueForApprovalPreview(entry, depth + 1);
+      Object.defineProperty(result, finalKey, {
+        value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return result;
   }
@@ -252,6 +322,8 @@ export async function evaluateToolApproval(
 
   const maskedArgs = buildMaskedApprovalArgs(args, maskingEngine);
   const resources = extractAuditResourceIds(maskedArgs);
+  const effectiveProjectId = input.target?.projectId ?? resources.projectId;
+  const effectiveGroupId = input.target?.groupId ?? resources.groupId;
   const timeoutMs = config.timeoutMs || APPROVAL_TIMEOUT_DEFAULT_MS;
 
   if (config.mode === "elicitation") {
@@ -261,11 +333,11 @@ export async function evaluateToolApproval(
     }
 
     const targetParts: string[] = [];
-    if (resources.projectId) {
-      targetParts.push(`project=${resources.projectId}`);
+    if (effectiveProjectId) {
+      targetParts.push(`project=${effectiveProjectId}`);
     }
-    if (resources.groupId) {
-      targetParts.push(`group=${resources.groupId}`);
+    if (effectiveGroupId) {
+      targetParts.push(`group=${effectiveGroupId}`);
     }
     const targetSuffix = targetParts.length > 0 ? ` (${targetParts.join(", ")})` : "";
     const message =
@@ -294,7 +366,12 @@ export async function evaluateToolApproval(
             required: ["approve"],
           },
         },
-        { timeout: timeoutMs }
+        {
+          timeout: timeoutMs,
+          ...(input.relatedRequestId !== undefined
+            ? { relatedRequestId: input.relatedRequestId }
+            : {}),
+        }
       );
 
       const approver = readOptionalStringField(result.content, "approver");
@@ -363,8 +440,8 @@ export async function evaluateToolApproval(
     request_id: requestId,
     tool_name: toolName,
     masked_args: maskedArgs,
-    project_id: resources.projectId ?? null,
-    group_id: resources.groupId ?? null,
+    project_id: effectiveProjectId ?? null,
+    group_id: effectiveGroupId ?? null,
     actor: actor ?? null,
     timestamp,
     expires_at: expiresAt,
@@ -405,7 +482,10 @@ export async function evaluateToolApproval(
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (parseError) {
+      if (isTimeoutError(parseError)) {
+        throw parseError;
+      }
       return {
         approved: false,
         isError: true,
