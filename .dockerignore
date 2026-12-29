@@ -9,6 +9,8 @@
 !package-lock.json
 !package.json
 !server
+!state
+!state/**
 !stateless
 !tools
 !cli

@@ -1,5 +1,6 @@
 import { USE_OAUTH } from "../config.js";
 import { createGitLabOAuthClient } from "../oauth.js";
+import { getConfiguredDispatcherForUrl } from "./request-context.js";
 import { setOAuthClient } from "./session-store.js";
 import { isCleartextRemoteUrl } from "../utils/url.js";
 import { CONFIGURED_GITLAB_API_URLS, GITLAB_API_URL } from "../config-api-url.js";
@@ -22,5 +23,6 @@ export function initOAuthClient(): void {
         "Use an https:// GITLAB_API_URL (http:// is only allowed for localhost)."
     );
   }
-  setOAuthClient(createGitLabOAuthClient(GITLAB_API_URL.replace(/\/api\/v4$/, "")));
+  const dispatcher = getConfiguredDispatcherForUrl(GITLAB_API_URL);
+  setOAuthClient(createGitLabOAuthClient(GITLAB_API_URL.replace(/\/api\/v4$/, ""), { dispatcher }));
 }

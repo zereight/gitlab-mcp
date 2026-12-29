@@ -40,6 +40,14 @@ export function configureGitLabRequestContext(next: GitLabRequestContextDeps): v
   deps = next;
 }
 
+/**
+ * Returns the configured pool dispatcher for `apiUrl`, or undefined before
+ * `configureGitLabRequestContext()` has been called (for example in unit tests).
+ */
+export function getConfiguredDispatcherForUrl(apiUrl: string): Dispatcher | undefined {
+  return deps?.getDispatcherForUrl(apiUrl);
+}
+
 function requireDeps(): GitLabRequestContextDeps {
   if (!deps) {
     throw new Error("GitLab request context used before configureGitLabRequestContext()");

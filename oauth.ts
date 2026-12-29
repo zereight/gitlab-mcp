@@ -9,6 +9,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import open from "open";
 import pkceChallenge from "pkce-challenge";
+import { fetch as undiciFetch, type Dispatcher, type Response as UndiciResponse } from "undici";
 import { createLogger } from "./utils/logger.js";
 import { redactUrlSecretsInText } from "./utils/redact-url.js";
 import { OAUTH_FORM_REDIRECT, oauthRedirectNote } from "./utils/oauth-form-redirect.js";
@@ -95,6 +96,8 @@ interface OAuthConfig {
   flowTimeoutMs?: number;
   /** Maximum concurrent pending OAuth requests allowed by the shared server. Defaults to 100. */
   maxPendingAuthRequests?: number;
+  /** Optional undici dispatcher (carries mTLS client certs, custom CA, and proxy settings). */
+  dispatcher?: Dispatcher;
 }
 
 interface SharedOAuthServerState {
@@ -347,6 +350,29 @@ export class GitLabOAuth {
       config.tokenStoragePath || path.join(os.homedir(), ".gitlab-mcp-token.json");
   }
 
+  private fetchGitLab(
+    targetUrl: string,
+    init: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      redirect?: "manual" | "follow" | "error";
+      signal?: AbortSignal;
+    }
+  ): Promise<globalThis.Response | UndiciResponse> {
+    if (this.config.dispatcher) {
+      return undiciFetch(targetUrl, {
+        method: init.method,
+        headers: init.headers,
+        body: init.body,
+        redirect: init.redirect,
+        signal: init.signal,
+        dispatcher: this.config.dispatcher,
+      });
+    }
+    return fetch(targetUrl, init);
+  }
+
   /**
    * Get the authorization URL for OAuth flow
    */
@@ -391,7 +417,7 @@ export class GitLabOAuth {
       params.append("client_secret", this.config.clientSecret);
     }
 
-    const response = await fetch(tokenUrl, {
+    const response = await this.fetchGitLab(tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -445,7 +471,7 @@ export class GitLabOAuth {
       params.append("client_secret", this.config.clientSecret);
     }
 
-    const response = await fetch(tokenUrl, {
+    const response = await this.fetchGitLab(tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -1114,7 +1140,18 @@ export class GitLabOAuth {
       clientId: this.config.clientId,
       clientSecret: this.config.clientSecret,
       scopes: this.config.scopes,
-      fetchImpl: options?.fetchImpl,
+      fetchImpl:
+        options?.fetchImpl ??
+        (this.config.dispatcher
+          ? (input, init) =>
+              this.fetchGitLab(String(input), {
+                method: init?.method,
+                headers: init?.headers as Record<string, string> | undefined,
+                body: typeof init?.body === "string" ? init.body : undefined,
+                redirect: init?.redirect as "manual" | "follow" | "error" | undefined,
+                signal: init?.signal ?? undefined,
+              }) as Promise<globalThis.Response>
+          : undefined),
       sleepAsync: options?.sleepAsync,
       onUserCode: options?.onUserCode,
       now: options?.now,
@@ -1218,7 +1255,10 @@ function parseStoredScopes(value: unknown): string[] | undefined {
  * Does NOT perform any network access — no token is acquired here.
  * Throws if neither GITLAB_OAUTH_CLIENT_ID nor GITLAB_OAUTH_TOKEN_SCRIPT is set.
  */
-export function createGitLabOAuthClient(gitlabUrl: string = "https://gitlab.com"): GitLabOAuth {
+export function createGitLabOAuthClient(
+  gitlabUrl: string = "https://gitlab.com",
+  options?: { readonly dispatcher?: Dispatcher }
+): GitLabOAuth {
   const clientId = process.env.GITLAB_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GITLAB_OAUTH_CLIENT_SECRET;
   const redirectUri = process.env.GITLAB_OAUTH_REDIRECT_URI || "http://127.0.0.1:8888/callback";
@@ -1239,6 +1279,7 @@ export function createGitLabOAuthClient(gitlabUrl: string = "https://gitlab.com"
     scopes: getOAuthScopes(GITLAB_PERMISSION_MODE),
     tokenStoragePath,
     tokenScript,
+    dispatcher: options?.dispatcher,
   });
 }
 

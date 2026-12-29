@@ -6,8 +6,12 @@ import { configureGitLabRequest } from "./tools/gitlab-request.js";
 import {
   GITLAB_AUTH_COOKIE_PATH,
   GITLAB_CA_CERT_PATH,
+  GITLAB_CLIENT_CERT_PATH,
+  GITLAB_CLIENT_KEY_PASSPHRASE,
+  GITLAB_CLIENT_KEY_PATH,
   GITLAB_JOB_TOKEN,
   GITLAB_MCP_OAUTH,
+  GITLAB_MCP_STATE_DIR,
   GITLAB_PERSONAL_ACCESS_TOKEN,
   GITLAB_POOL_MAX_SIZE,
   GITLAB_DISABLE_VERSION_CHECK,
@@ -22,6 +26,7 @@ import {
   GITLAB_AUDIT_LOG_FILE,
   NODE_TLS_REJECT_UNAUTHORIZED,
   NO_PROXY,
+  OAUTH_STATELESS_MODE,
   REMOTE_AUTHORIZATION,
   USE_OAUTH,
   GITLAB_OAUTH_ALLOWED_GROUPS,
@@ -62,6 +67,7 @@ import { configureSessionStore, getOAuthAccessToken } from "./auth/session-store
 import { createMaskingPolicyResolver } from "./masking/index.js";
 import { checkForNewVersion } from "./utils/version-check.js";
 import { setRedirectWarningLogger } from "./utils/safe-redirect-fetch.js";
+import { resolveLocalStateDir } from "./state/store.js";
 import { GitLabClientPool } from "./gitlab-client-pool.js";
 import { allToolNames } from "./tools/registry.js";
 
@@ -108,7 +114,16 @@ const clientPool = new GitLabClientPool({
   noProxy: NO_PROXY,
   rejectUnauthorized: NODE_TLS_REJECT_UNAUTHORIZED !== "0",
   caCertPath: GITLAB_CA_CERT_PATH,
+  clientCertPath: GITLAB_CLIENT_CERT_PATH,
+  clientKeyPath: GITLAB_CLIENT_KEY_PATH,
+  clientKeyPassphrase: GITLAB_CLIENT_KEY_PASSPHRASE,
+  onWarning: message => logger.warn(message),
   poolMaxSize: GITLAB_POOL_MAX_SIZE,
+});
+
+export const EFFECTIVE_LOCAL_STATE_DIR = resolveLocalStateDir({
+  stateDir: GITLAB_MCP_STATE_DIR,
+  statelessMode: OAUTH_STATELESS_MODE,
 });
 
 configureGitLabRequest({ logger });

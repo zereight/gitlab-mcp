@@ -178,6 +178,7 @@ O cliente envia o `tools/list` inteiro ao modelo no início da sessão. Os token
 | ------ | ----------: | ---------: | -------------------: |
 | Padrão (`core` + `discover_tools` + `help`) | 40 | 48.809 | 10.588 |
 | `GITLAB_TOOL_PROFILE=slim` | 39 | 47.801 | 10.371 |
+| `GITLAB_TOOL_PROFILE=micro` | 12 | 13.139 | 2.803 |
 | `GITLAB_TOOLSETS=all` | 291 | 303.566 | 65.561 |
 
 Após alterar descrições ou schemas, meça de novo com `npm run build && npm run test:mock` (`test/tools-list-budget.test.ts`).
@@ -309,7 +310,11 @@ Alguns clientes MCP, como o GitHub Copilot CLI, têm problemas com variáveis de
 - `--enable-mcp-apps=true` - piloto opcional: expõe o visualizador de pipeline MCP Apps (`ui://gitlab-mcp/pipeline-viewer`) e anexa metadados `_meta.ui` em `get_pipeline` (substitui `GITLAB_ENABLE_MCP_APPS`; desativado por padrão)
 - `--audit-log=true` - log de auditoria NDJSON opcional das chamadas de ferramentas MCP para ingestão SIEM (substitui `GITLAB_AUDIT_LOG`; desativado por padrão)
 - `--audit-log-file` - anexa as linhas de auditoria a este arquivo; se omitido, escreve NDJSON em stderr, nunca em stdout (substitui `GITLAB_AUDIT_LOG_FILE`)
-- `--tool-profile` - `full` (padrão) ou `slim`. `slim` remove draft notes, reações com emoji, labels, ferramentas do catálogo de CI e `create_group` da lista inicial. Ignorado apenas quando `GITLAB_TOOLSETS` tem um valor não em branco (substitui `GITLAB_TOOL_PROFILE`)
+- `--tool-profile` - `full` (padrão), `slim` ou `micro`. `slim` remove draft notes, reações com emoji, labels, ferramentas do catálogo de CI e `create_group` da lista inicial; `micro` expõe 12 ferramentas essenciais (`2.803` tokens em `tools/list`, descrições compactadas) para LLMs locais de contexto menor mantendo `discover_tools` ativo. Ignorado apenas quando `GITLAB_TOOLSETS` tem um valor não em branco (substitui `GITLAB_TOOL_PROFILE`)
+- `--approval-mode` - modo de aprovação humana para `GITLAB_TOOL_POLICY_APPROVE`: `self-confirm` (padrão), `elicitation` (elicitação de formulário MCP; bloqueia por padrão se não suportado) ou `webhook` (substitui `GITLAB_APPROVAL_MODE`)
+- `--approval-webhook-url` / `--approval-webhook-secret` / `--approval-timeout-ms` - endpoint HTTPS do webhook de aprovação (HTTP permitido apenas em loopback), segredo HMAC-SHA256 opcional (ou `*_FILE`) e timeout `5000`–`600000` ms (substitui `GITLAB_APPROVAL_WEBHOOK_URL` / `GITLAB_APPROVAL_WEBHOOK_SECRET` / `GITLAB_APPROVAL_TIMEOUT_MS`)
+- `--client-cert-path` / `--client-key-path` / `--client-key-passphrase` - par de certificado/chave cliente mTLS e senha opcional para chave criptografada (ou `*_FILE`) (substitui `GITLAB_CLIENT_CERT_PATH` / `GITLAB_CLIENT_KEY_PATH` / `GITLAB_CLIENT_KEY_PASSPHRASE`)
+- `--state-dir` - diretório local opcional para recursos com estado; desativado por padrão e desabilitado automaticamente em `OAUTH_STATELESS_MODE=true` (substitui `GITLAB_MCP_STATE_DIR`)
 
 Se você já definiu `GITLAB_TOOLSETS` ou `--toolsets`, acrescente `wiki`, `milestones` ou `pipelines` a essa lista em vez de substituí-la. Se você já definiu `GITLAB_TOOLS` ou `--tools`, acrescente `validate_ci_lint` e `validate_project_ci_lint` a essa lista em vez de substituí-la. Uma lista explícita substitui o toolset padrão `core`; ela não é mesclada.
 
