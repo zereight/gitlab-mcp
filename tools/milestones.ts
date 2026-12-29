@@ -32,7 +32,9 @@ import {
   type GitLabMergeRequest,
   GitLabMergeRequestSchema,
   type GitLabMilestones,
+  type GitLabProjectOrGroupMilestone,
   GitLabMilestonesSchema,
+  GitLabProjectOrGroupMilestoneSchema,
   ListGroupMilestonesSchema,
   ListProjectMilestonesSchema,
   PromoteProjectMilestoneSchema,
@@ -93,12 +95,12 @@ export interface MilestoneToolResult {
  * List project milestones in a GitLab project
  * @param {string} projectId - The ID or URL-encoded path of the project
  * @param {Object} options - Options for listing milestones
- * @returns {Promise<GitLabMilestones[]>} List of milestones
+ * @returns {Promise<GitLabProjectOrGroupMilestone[]>} List of milestones
  */
 async function listProjectMilestones(
   projectId: string,
   options: Omit<z.infer<typeof ListProjectMilestonesSchema>, "project_id">
-): Promise<GitLabMilestones[]> {
+): Promise<GitLabProjectOrGroupMilestone[]> {
   projectId = decodeURIComponent(projectId);
   const url = new URL(
     `${getEffectiveApiUrl()}/projects/${encodeGitLabPathSegment(getEffectiveProjectId(projectId))}/milestones`
@@ -126,7 +128,7 @@ async function listProjectMilestones(
   });
   await handleGitLabError(response);
   const data = await response.json();
-  return z.array(GitLabMilestonesSchema).parse(data);
+  return z.array(GitLabProjectOrGroupMilestoneSchema).parse(data);
 }
 
 /**
