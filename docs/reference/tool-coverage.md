@@ -303,7 +303,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="milestones"></a>
 
-- [x] [`list_milestones`](../tools/milestones.md#list_milestones) — `test/test-empty-toolsets.ts`, `test/test-list-milestones.ts`
+- [x] [`list_milestones`](../tools/milestones.md#list_milestones) — `test/release-group-milestones.test.ts`, `test/test-empty-toolsets.ts`, `test/test-list-milestones.ts`
 - [x] [`get_milestone`](../tools/milestones.md#get_milestone) — `test/test-empty-toolsets.ts`
 - [x] [`create_milestone`](../tools/milestones.md#create_milestone) — `test/test-empty-toolsets.ts`
 - [x] [`edit_milestone`](../tools/milestones.md#edit_milestone) — `test/test-empty-toolsets.ts`
@@ -340,7 +340,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 <a id="releases"></a>
 
-- [x] [`list_releases`](../tools/releases.md#list_releases) — `test/test-empty-toolsets.ts`
+- [x] [`list_releases`](../tools/releases.md#list_releases) — `test/release-group-milestones.test.ts`, `test/test-empty-toolsets.ts`
 - [x] [`get_release`](../tools/releases.md#get_release) — `test/live/release-not-found-hint.test.ts`, `test/release-tag-not-found-hint.test.ts`, `test/test-empty-toolsets.ts`
 - [x] [`create_release`](../tools/releases.md#create_release) — `test/test-empty-toolsets.ts`
 - [x] [`update_release`](../tools/releases.md#update_release) — `test/test-empty-toolsets.ts`
