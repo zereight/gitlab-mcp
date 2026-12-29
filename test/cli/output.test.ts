@@ -90,8 +90,9 @@ describe("When formatCliError prints a thrown error", () => {
         "glsoat-accesstoken",
         "glrt-runnertoken",
         "gldt-deploytoken",
-        "glpt-triggertoken",
+        "glptt-triggertoken",
         "glft-feedtoken",
+        "glimt-mailtoken",
         "glagent-agenttoken",
       ];
 

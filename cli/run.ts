@@ -97,8 +97,9 @@ export async function runCliCommand(
       await runAuthCommandAsync();
       process.exit(0);
     } catch (error) {
-      process.stderr.write(formatCliError(error));
-      logger.error({ err: error }, "auth command failed");
+      const message = formatCliError(error).trimEnd();
+      process.stderr.write(`${message}\n`);
+      logger.error({ error: message }, "auth command failed");
       exitAfterFlush(1);
     }
   }
@@ -139,18 +140,13 @@ export async function runCliCommand(
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      if (maskingEngine) {
-        const safeError = maskingEngine.maskError(redactUrlSecretsInError(error));
-        process.stderr.write(formatCliError(safeError));
-        // Not `err`: the stack and the cause still hold the unmasked text.
-        logger.error(
-          { error: safeError instanceof Error ? safeError.message : String(safeError) },
-          "cli command failed"
-        );
-      } else {
-        process.stderr.write(formatCliError(error));
-        logger.error({ err: error }, "cli command failed");
-      }
+      const safeError = maskingEngine
+        ? maskingEngine.maskError(redactUrlSecretsInError(error))
+        : error;
+      const message = formatCliError(safeError).trimEnd();
+      process.stderr.write(`${message}\n`);
+      // Not `err`: the stack and the cause still hold the unmasked text.
+      logger.error({ error: message }, "cli command failed");
       exitAfterFlush(1);
     }
   }

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { pino, stdSerializers, type DestinationStream, type LogFn, type Logger } from "pino";
 import sonicBoom from "sonic-boom";
+import { redactGitLabTokens } from "./redact-sensitive.js";
 import { redactUrlSecretsInError, redactUrlSecretsInLogLine } from "./redact-url.js";
 
 const require = createRequire(import.meta.url);
@@ -263,6 +264,10 @@ function redactLoggedErrors(this: Logger, args: Parameters<LogFn>, method: LogFn
   method.apply(this, args);
 }
 
+function redactLogLine(line: string): string {
+  return redactGitLabTokens(redactUrlSecretsInLogLine(line));
+}
+
 /**
  * Create a pino logger with consistent redaction, level, format, and
  * destination across the entire codebase.
@@ -272,8 +277,9 @@ function redactLoggedErrors(this: Logger, args: Parameters<LogFn>, method: LogFn
  *   to stderr.
  * - Any other value, including unset, keeps human-readable pino-pretty output.
  * - All loggers redact the same set of sensitive fields.
- * - Every line, in either format, has URL userinfo and token query values
- *   redacted, including text from thrown fetch/URL errors and their causes.
+ * - Every line, in either format, has URL userinfo, token query values, and
+ *   GitLab token literals redacted, including text from thrown fetch/URL
+ *   errors and their causes.
  * - A logged error, as the first argument or under `err` or `error`, is
  *   redacted before pino copies its fields or its message.
  */
@@ -291,7 +297,7 @@ export function createLogger(name?: string): Logger {
     },
     hooks: {
       logMethod: redactLoggedErrors,
-      streamWrite: redactUrlSecretsInLogLine,
+      streamWrite: redactLogLine,
     },
   };
   if (isJson) {

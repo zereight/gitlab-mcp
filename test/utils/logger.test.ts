@@ -114,6 +114,21 @@ logger.flush(() => {
 });
 `;
 
+const GITLAB_TOKEN_PROBE_SOURCE = `
+import { createLogger } from "./utils/logger.ts";
+
+const marker = process.env.PROBE_MARKER ?? "";
+const pat = "glpat-routable.01.secretvalue123";
+const trigger = "glptt-trigger.01.secret456";
+const mail = "glimt-mail_secret_789";
+const err = new Error("Rejected " + pat + " and " + trigger);
+const logger = createLogger("probe");
+logger.error({ err, detail: mail }, marker + " " + pat);
+logger.flush(() => {
+  process.exit(0);
+});
+`;
+
 // A password split at a comma, a fetch of a URL cut there, and a credentialed base.
 const INVALID_URL_ERROR_PROBE_SOURCE = `
 import { createLogger } from "./utils/logger.ts";
@@ -360,6 +375,43 @@ describe("When createLogger writes an error with a credentialed URL", () => {
       const probe = await runProbe(undefined, PRETTY_MARKER, URL_ERROR_PROBE_SOURCE);
 
       assert.equal(probe.stderr.includes("http://[REDACTED]@127.0.0.1:9/api/v4/projects/1"), true);
+    });
+  });
+});
+
+describe("When createLogger writes a GitLab token in a message or error", () => {
+  const tokenFragments = [
+    "glpat-routable.01.secretvalue123",
+    "routable.01.secretvalue123",
+    "glptt-trigger.01.secret456",
+    "trigger.01.secret456",
+    "glimt-mail_secret_789",
+    "mail_secret_789",
+  ];
+
+  describe("with LOG_FORMAT=json", () => {
+    it("should redact GitLab tokens while keeping valid JSON", async () => {
+      const probe = await runProbe("json", JSON_MARKER, GITLAB_TOKEN_PROBE_SOURCE);
+
+      assert.equal(probe.code, 0);
+      assert.equal(isJsonLogLine(probe.stderr, JSON_MARKER), true);
+      assert.equal(probe.stderr.includes("[REDACTED]"), true);
+      for (const fragment of tokenFragments) {
+        assert.equal(probe.stderr.includes(fragment), false);
+      }
+    });
+  });
+
+  describe("with LOG_FORMAT unset", () => {
+    it("should redact GitLab tokens in pretty output", async () => {
+      const probe = await runProbe(undefined, PRETTY_MARKER, GITLAB_TOKEN_PROBE_SOURCE);
+
+      assert.equal(probe.code, 0);
+      assert.equal(probe.stderr.includes(PRETTY_MARKER), true);
+      assert.equal(probe.stderr.includes("[REDACTED]"), true);
+      for (const fragment of tokenFragments) {
+        assert.equal(probe.stderr.includes(fragment), false);
+      }
     });
   });
 });
