@@ -26,6 +26,16 @@ export const FILE_NOT_FOUND_HINT =
 export const TAG_NOT_FOUND_HINT =
   "check that the tag exists in this project and that tag_name matches exactly; list_tags lists them.";
 
+// Labels, wiki pages, and CI/CD variables are addressed by name, slug, or key, not by iid.
+// GitLab answers a missing one with "404 Label Not Found", "404 Wiki Page Not Found",
+// "404 Variable Not Found" (project), or "404 GroupVariable Not Found" (group).
+export const LABEL_NOT_FOUND_HINT =
+  "check that the label exists in this project and that label_id (ID or title) matches exactly; list_labels lists them.";
+export const WIKI_PAGE_NOT_FOUND_HINT =
+  "check that the wiki page exists and that slug matches exactly; list_wiki_pages or list_group_wiki_pages lists them.";
+export const VARIABLE_NOT_FOUND_HINT =
+  "check that the variable exists and that key matches exactly, including filter.environment_scope when set; list_project_variables or list_group_variables lists them.";
+
 // A create call whose name or source branch is already taken. GitLab answers 400, 409 or 422
 // with a body such as "Label already exists" or "has already been taken". No single update tool
 // fits every resource (a branch or merge request has none), so the hint names the lookup instead.
@@ -91,6 +101,17 @@ export function recoveryHintFor(message: string): string | undefined {
     }
     if (/404 Tag Not Found/i.test(message)) {
       return TAG_NOT_FOUND_HINT;
+    }
+    // Name-, slug-, and key-addressed lookups: the generic hint would ask for an iid.
+    if (/404 Label Not Found/i.test(message)) {
+      return LABEL_NOT_FOUND_HINT;
+    }
+    if (/404 Wiki Page Not Found/i.test(message)) {
+      return WIKI_PAGE_NOT_FOUND_HINT;
+    }
+    // Project variables use "Variable"; group variables use "GroupVariable" with no space.
+    if (/404 Variable Not Found/i.test(message) || /404 GroupVariable Not Found/i.test(message)) {
+      return VARIABLE_NOT_FOUND_HINT;
     }
     return PROJECT_ID_NOT_FOUND_HINT;
   }
