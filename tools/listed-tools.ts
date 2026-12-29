@@ -74,6 +74,15 @@ function withConfirmedArgument(
   };
 }
 
+const MICRO_MAX_TOOL_DESCRIPTION_CHARS = 140;
+const MICRO_MAX_PROPERTY_DESCRIPTION_CHARS = 60;
+const LIST_SUMMARY_COMPACT_DEFAULT_FALSE_DESCRIPTION =
+  "Compact fields (default false; pass true to summarize).";
+const LIST_SUMMARY_COMPACT_DEFAULT_TRUE_DESCRIPTION =
+  "Compact fields (default true; pass false for full JSON).";
+const JMESPATH_COMPACT_DESCRIPTION = "Optional JMESPath expression to filter JSON output.";
+const NON_SENTENCE_ABBREVIATIONS = new Set(["e.g.", "i.e.", "etc.", "vs.", "mr.", "ms.", "dr."]);
+
 function withJmespathArgument(
   schema: Record<string, unknown>,
   context: ListedToolDecorationContext
@@ -82,9 +91,14 @@ function withJmespathArgument(
   if (context.jmespathArgument in properties) {
     return schema;
   }
+  const description =
+    context.compactSchemas === true &&
+    context.jmespathArgumentDescription.length > MICRO_MAX_PROPERTY_DESCRIPTION_CHARS
+      ? JMESPATH_COMPACT_DESCRIPTION
+      : context.jmespathArgumentDescription;
   properties[context.jmespathArgument] = {
     type: "string",
-    description: context.jmespathArgumentDescription,
+    description,
   };
   return { ...schema, properties };
 }
@@ -100,36 +114,68 @@ function withSummaryArgument(
   if (LIST_SUMMARY_ARGUMENT in schema.properties) {
     return schema;
   }
+  const defaultsToTrue =
+    context.listSummaryDefault === true && toolUsesListSummaryDefault(toolName);
+  const description =
+    context.compactSchemas === true
+      ? defaultsToTrue
+        ? LIST_SUMMARY_COMPACT_DEFAULT_TRUE_DESCRIPTION
+        : LIST_SUMMARY_COMPACT_DEFAULT_FALSE_DESCRIPTION
+      : defaultsToTrue
+        ? LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION
+        : LIST_SUMMARY_ARGUMENT_DESCRIPTION;
   return {
     ...schema,
     properties: {
       ...schema.properties,
       [LIST_SUMMARY_ARGUMENT]: {
         type: "boolean",
-        description:
-          context.listSummaryDefault === true && toolUsesListSummaryDefault(toolName)
-            ? LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION
-            : LIST_SUMMARY_ARGUMENT_DESCRIPTION,
+        description,
       },
     },
   };
 }
 
-const MICRO_MAX_TOOL_DESCRIPTION_CHARS = 140;
-const MICRO_MAX_PROPERTY_DESCRIPTION_CHARS = 60;
+function endsWithAbbreviation(text: string, periodIndex: number): boolean {
+  let start = periodIndex;
+  while (start > 0) {
+    const ch = text[start - 1];
+    if (ch === " " || ch === "(" || ch === "[" || ch === '"' || ch === "'") {
+      break;
+    }
+    start -= 1;
+  }
+  const token = text.slice(start, periodIndex + 1).toLowerCase();
+  return NON_SENTENCE_ABBREVIATIONS.has(token);
+}
 
 function compactDescriptionText(text: string, maxChars: number): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxChars) {
     return normalized;
   }
-  // Linear scan for the first sentence boundary (no backtracking regex).
+  // Linear scan for the first top-level sentence boundary (no backtracking regex),
+  // ignoring periods inside parentheses and common abbreviations like "e.g." / "i.e.".
+  let parenDepth = 0;
   let sentenceEnd = -1;
   for (let i = 0; i < normalized.length; i += 1) {
     const ch = normalized[i];
-    if (ch === "." || ch === "!" || ch === "?") {
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) {
+        parenDepth -= 1;
+      }
+      continue;
+    }
+    if (parenDepth === 0 && (ch === "." || ch === "!" || ch === "?")) {
       const next = normalized[i + 1];
-      if (next === undefined || next === " ") {
+      if (
+        (next === undefined || next === " ") &&
+        !(ch === "." && endsWithAbbreviation(normalized, i))
+      ) {
         sentenceEnd = i + 1;
         break;
       }
@@ -139,7 +185,20 @@ function compactDescriptionText(text: string, maxChars: number): string {
   if (candidate.length <= maxChars) {
     return candidate;
   }
-  return `${candidate.slice(0, maxChars - 1).trimEnd()}…`;
+
+  let cut = candidate.slice(0, maxChars - 1);
+  // Avoid leaving an unclosed parenthetical fragment such as "... (e.g." or "... (default: 0".
+  const lastOpenParen = cut.lastIndexOf("(");
+  const lastCloseParen = cut.lastIndexOf(")");
+  if (lastOpenParen > lastCloseParen && lastOpenParen >= 16) {
+    cut = cut.slice(0, lastOpenParen);
+  } else {
+    const lastSpace = cut.lastIndexOf(" ");
+    if (lastSpace >= Math.floor(maxChars * 0.6)) {
+      cut = cut.slice(0, lastSpace);
+    }
+  }
+  return `${cut.replace(/[\s,;:-]+$/, "")}…`;
 }
 
 function compactInputSchemaDescriptions(schema: Record<string, unknown>): Record<string, unknown> {

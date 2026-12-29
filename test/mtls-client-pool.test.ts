@@ -27,10 +27,15 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
   let clientCertPath: string;
   let clientKeyPath: string;
   let server: https.Server;
-  let optionalCertServer: https.Server;
+  let untrustedHttpsServer: https.Server;
+  let untrustedMtlsServer: https.Server;
+  let untrustedMtlsRequests = 0;
+  let untrustedMtlsTlsErrors = 0;
+  let redirectGroupsToUntrusted = false;
   let serverUrl: string;
   let serverOrigin: string;
-  let optionalCertUrl: string;
+  let untrustedHttpsUrl: string;
+  let untrustedMtlsUrl: string;
 
   before(async () => {
     certDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-mtls-e2e-"));
@@ -192,6 +197,11 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
           return;
         }
         if (req.url?.startsWith("/oauth/token/info")) {
+          if (req.headers.authorization === "Bearer redirect-token") {
+            res.writeHead(302, { Location: untrustedMtlsUrl });
+            res.end();
+            return;
+          }
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
             JSON.stringify({
@@ -204,6 +214,16 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
           );
           return;
         }
+        if (req.url?.startsWith("/api/v4/groups")) {
+          if (redirectGroupsToUntrusted) {
+            res.writeHead(302, { Location: untrustedMtlsUrl });
+            res.end();
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json", "x-total-pages": "1" });
+          res.end(JSON.stringify([{ full_path: "my-org" }]));
+          return;
+        }
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -214,15 +234,27 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
       }
     );
 
-    optionalCertServer = https.createServer(
+    untrustedHttpsServer = https.createServer(
+      {
+        key: fs.readFileSync(serverKeyPath),
+        cert: fs.readFileSync(serverCertPath),
+      },
+      (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      }
+    );
+
+    untrustedMtlsServer = https.createServer(
       {
         key: fs.readFileSync(serverKeyPath),
         cert: fs.readFileSync(serverCertPath),
         ca: fs.readFileSync(caCertPath),
         requestCert: true,
-        rejectUnauthorized: false,
+        rejectUnauthorized: true,
       },
       (req, res) => {
+        untrustedMtlsRequests += 1;
         const socket = req.socket as unknown as {
           authorized?: boolean;
           getPeerCertificate?: () => { subject?: { CN?: string } };
@@ -236,6 +268,9 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
         );
       }
     );
+    untrustedMtlsServer.on("tlsClientError", () => {
+      untrustedMtlsTlsErrors += 1;
+    });
 
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
     const address = server.address();
@@ -243,18 +278,28 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
     serverOrigin = `https://127.0.0.1:${address.port}`;
     serverUrl = `${serverOrigin}/api/v4`;
 
-    await new Promise<void>(resolve => optionalCertServer.listen(0, "127.0.0.1", () => resolve()));
-    const optAddr = optionalCertServer.address();
-    assert.ok(optAddr && typeof optAddr === "object");
-    optionalCertUrl = `https://127.0.0.1:${optAddr.port}/object`;
+    await new Promise<void>(resolve =>
+      untrustedHttpsServer.listen(0, "127.0.0.1", () => resolve())
+    );
+    const httpsAddr = untrustedHttpsServer.address();
+    assert.ok(httpsAddr && typeof httpsAddr === "object");
+    untrustedHttpsUrl = `https://127.0.0.1:${httpsAddr.port}/object`;
+
+    await new Promise<void>(resolve => untrustedMtlsServer.listen(0, "127.0.0.1", () => resolve()));
+    const mtlsAddr = untrustedMtlsServer.address();
+    assert.ok(mtlsAddr && typeof mtlsAddr === "object");
+    untrustedMtlsUrl = `https://127.0.0.1:${mtlsAddr.port}/collector`;
   });
 
   after(async () => {
     if (server) {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
-    if (optionalCertServer) {
-      await new Promise<void>(resolve => optionalCertServer.close(() => resolve()));
+    if (untrustedHttpsServer) {
+      await new Promise<void>(resolve => untrustedHttpsServer.close(() => resolve()));
+    }
+    if (untrustedMtlsServer) {
+      await new Promise<void>(resolve => untrustedMtlsServer.close(() => resolve()));
     }
     if (certDir) {
       fs.rmSync(certDir, { recursive: true, force: true });
@@ -332,19 +377,26 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
       const unauthDispatcher = mtlsPool.getUnauthenticatedDispatcherForUrl(serverUrl);
       assert.notEqual(authDispatcher, unauthDispatcher);
 
-      // Real TLS handshake check: auth dispatcher presents cert, unauth dispatcher keeps custom CA without presenting cert
-      const withCertRes = await undiciFetch(optionalCertUrl, { dispatcher: authDispatcher });
+      // Real TLS handshake check without disabling certificate validation:
+      // 1) authDispatcher presents the client cert and satisfies a strict mTLS server.
+      untrustedMtlsRequests = 0;
+      untrustedMtlsTlsErrors = 0;
+      const withCertRes = await undiciFetch(untrustedMtlsUrl, { dispatcher: authDispatcher });
       const withCertBody = (await withCertRes.json()) as { authorized: boolean; cn: string | null };
       assert.equal(withCertBody.authorized, true);
       assert.equal(withCertBody.cn, "gitlab-mcp-test-client");
+      assert.equal(untrustedMtlsRequests, 1);
 
-      const withoutCertRes = await undiciFetch(optionalCertUrl, { dispatcher: unauthDispatcher });
-      const withoutCertBody = (await withoutCertRes.json()) as {
-        authorized: boolean;
-        cn: string | null;
-      };
-      assert.equal(withoutCertBody.authorized, false);
-      assert.equal(withoutCertBody.cn, null);
+      // 2) unauthDispatcher withholds the client cert, so the strict mTLS server rejects the
+      // handshake and never sees a client certificate or HTTP request.
+      await assert.rejects(undiciFetch(untrustedMtlsUrl, { dispatcher: unauthDispatcher }));
+      assert.equal(untrustedMtlsRequests, 1);
+      assert.ok(untrustedMtlsTlsErrors >= 1);
+
+      // 3) unauthDispatcher still trusts the configured custom CA on a normal HTTPS target.
+      const caVerifiedRes = await undiciFetch(untrustedHttpsUrl, { dispatcher: unauthDispatcher });
+      assert.equal(caVerifiedRes.status, 200);
+      assert.deepEqual(await caVerifiedRes.json(), { ok: true });
 
       // Redirect wrapper switches from authDispatcher to unauthDispatcher once credentialsWithheld becomes true
       const seenDispatchers: Array<Dispatcher | undefined> = [];
@@ -433,6 +485,49 @@ describe("When GitLabClientPool connects to an mTLS-enforcing HTTPS server", () 
         "valid-refresh-token"
       );
       assert.equal(refreshed.access_token, "mtls-refreshed-access-token");
+
+      // OAuth proxy GET calls must not follow redirects with the mTLS client certificate,
+      // and a 3xx on /api/v4/groups must throw rather than caching "not a member".
+      untrustedMtlsRequests = 0;
+      untrustedMtlsTlsErrors = 0;
+      await assert.rejects(
+        provider.verifyAccessToken("redirect-token"),
+        /Unexpected redirect during GitLab OAuth token verification/
+      );
+      assert.equal(untrustedMtlsRequests, 0);
+      assert.equal(untrustedMtlsTlsErrors, 0);
+
+      const groupGuardedProvider = createGitLabOAuthProvider(
+        serverOrigin,
+        "test-app",
+        "GitLab MCP Server",
+        false,
+        undefined,
+        ["my-org"],
+        false,
+        "",
+        null,
+        undefined,
+        false,
+        undefined,
+        dispatcher
+      );
+      redirectGroupsToUntrusted = true;
+      try {
+        await assert.rejects(
+          groupGuardedProvider.verifyAccessToken("groups-redirect-probe-token"),
+          /Group membership lookup failed: 302/
+        );
+        assert.equal(untrustedMtlsRequests, 0);
+        assert.equal(untrustedMtlsTlsErrors, 0);
+      } finally {
+        redirectGroupsToUntrusted = false;
+      }
+      // Retry with the same token after redirect clears succeeds (proves 302 was not cached as non-member)
+      const verifiedAfterRecovery = await groupGuardedProvider.verifyAccessToken(
+        "groups-redirect-probe-token"
+      );
+      assert.equal(verifiedAfterRecovery.clientId, "test-app");
     } finally {
       mtlsPool.closeAll();
     }

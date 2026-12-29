@@ -369,16 +369,17 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       redirect?: "manual" | "follow" | "error";
     }
   ): Promise<globalThis.Response | UndiciResponse> {
+    const redirect = init?.redirect ?? "manual";
     if (this._dispatcher) {
       return undiciFetch(url, {
         method: init?.method,
         headers: init?.headers,
         body: init?.body,
-        redirect: init?.redirect,
+        redirect,
         dispatcher: this._dispatcher,
       });
     }
-    return fetch(url, init);
+    return fetch(url, { ...init, redirect });
   }
 
   // ---- Client store (local DCR) ------------------------------------------
@@ -857,15 +858,22 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     let page = 1;
 
     while (true) {
-      const res = await this._fetchGitLab(`${this._gitlabBaseUrl}/api/v4/groups?min_access_level=10&per_page=100&page=${page}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await this._fetchGitLab(
+        `${this._gitlabBaseUrl}/api/v4/groups?min_access_level=10&per_page=100&page=${page}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          redirect: "manual",
+        }
+      );
 
-      if (res.status >= 500 || res.status === 429) {
+      if ((res.status >= 300 && res.status < 400) || res.status >= 500 || res.status === 429) {
         await res.body?.cancel();
         throw new ServerError(`Group membership lookup failed: ${res.status}`);
       }
-      if (!res.ok) break;
+      if (!res.ok) {
+        await res.body?.cancel();
+        break;
+      }
 
       const groups = (await res.json()) as Array<{ full_path: string }>;
 
@@ -960,9 +968,11 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     let res = await this._fetchGitLab(`${this._gitlabBaseUrl}/oauth/token/info`, {
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
     });
 
     if (res.status === 401) {
+      await res.body?.cancel();
       // Some GitLab instances sit behind an edge cache that strips the
       // Authorization header on /oauth/* paths (observed on
       // git.drupalcode.org, fronted by Varnish), so a valid token 401s
@@ -970,7 +980,16 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
       // the RFC 6750 access_token query parameter — retry with that form
       // before rejecting the token.
       res = await this._fetchGitLab(
-        `${this._gitlabBaseUrl}/oauth/token/info?access_token=${encodeURIComponent(token)}`
+        `${this._gitlabBaseUrl}/oauth/token/info?access_token=${encodeURIComponent(token)}`,
+        { redirect: "manual" }
+      );
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
+      throw new OAuthError(
+        OAuthErrorCode.ServerError,
+        `Unexpected redirect during GitLab OAuth token verification (${res.status})`
       );
     }
 
@@ -979,6 +998,7 @@ class GitLabOAuthServerProvider implements OAuthServerProvider {
     // paths below still run on the frozen server-legacy router and keep its
     // error classes.
     if (!res.ok) {
+      await res.body?.cancel();
       throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid or expired GitLab OAuth token");
     }
 

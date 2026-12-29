@@ -178,7 +178,7 @@ PAT, OAuth, 읽기 전용 모드, 동적 API URL, 원격 인증을 지원하며 
 | ------ | ------: | ----------: | --------------: |
 | 기본값 (`core` + `discover_tools` + `help`) | 40 | 48,809 | 10,588 |
 | `GITLAB_TOOL_PROFILE=slim` | 39 | 47,801 | 10,371 |
-| `GITLAB_TOOL_PROFILE=micro` | 12 | 13,408 | 2,888 |
+| `GITLAB_TOOL_PROFILE=micro` | 12 | 13,145 | 2,799 |
 | `GITLAB_TOOLSETS=all` | 291 | 303,566 | 65,561 |
 
 설명이나 스키마를 바꾼 뒤에는 `npm run build && npm run test:mock` (`test/tools-list-budget.test.ts`)으로 다시 측정하세요.
@@ -310,7 +310,7 @@ v2.3.1 이후의 GitHub 릴리스마다 `gitlab-mcp.mcpb` [MCP Bundle](https://g
 - `--enable-mcp-apps=true` - MCP Apps 파이프라인 뷰어(`ui://gitlab-mcp/pipeline-viewer`)와 `get_pipeline`의 `_meta.ui` 메타데이터를 노출하는 선택형 파일럿 (`GITLAB_ENABLE_MCP_APPS` 대체, 기본 꺼짐)
 - `--audit-log=true` - MCP 도구 호출 SIEM용 NDJSON 감사 로그 (선택, `GITLAB_AUDIT_LOG` 대체, 기본 꺼짐)
 - `--audit-log-file` - 감사 로그 파일 경로. 비우면 stderr NDJSON, stdout에는 쓰지 않음 (`GITLAB_AUDIT_LOG_FILE` 대체)
-- `--tool-profile` - `full`(기본값), `slim`, 또는 `micro`. `slim`은 draft note, 이모지 반응, 라벨, CI 카탈로그 도구와 `create_group`을 초기 목록에서 빼며, `micro`는 소형 로컬 LLM용 핵심 12개 도구(`tools/list` `2,888` 토큰, 설명 축약 적용)만 노출하고 `discover_tools`로 추가 활성화를 허용. `GITLAB_TOOLSETS`에 공백이 아닌 값이 설정된 경우에만 무시됨 (`GITLAB_TOOL_PROFILE` 대체)
+- `--tool-profile` - `full`(기본값), `slim`, 또는 `micro`. `slim`은 draft note, 이모지 반응, 라벨, CI 카탈로그 도구와 `create_group`을 초기 목록에서 빼며, `micro`는 소형 로컬 LLM용 핵심 12개 도구(`tools/list` `2,799` 토큰, 설명 축약 적용)만 노출하고 `discover_tools`로 추가 활성화를 허용. `GITLAB_TOOLSETS`에 공백이 아닌 값이 설정된 경우에만 무시됨 (`GITLAB_TOOL_PROFILE` 대체)
 - `--approval-mode` - `GITLAB_TOOL_POLICY_APPROVE` 승인 방식: `self-confirm`(기본값), `elicitation`(MCP 폼 elicitation, 미지원 클라이언트 차단), `webhook` (`GITLAB_APPROVAL_MODE` 대체)
 - `--approval-webhook-url` / `--approval-webhook-secret` / `--approval-timeout-ms` - 승인 웹훅 주소(루프백 외 HTTPS 필수), HMAC-SHA256 서명 키(`*_FILE` 지원), 대기 시간 `5000`~`600000`ms (`GITLAB_APPROVAL_WEBHOOK_URL` / `GITLAB_APPROVAL_WEBHOOK_SECRET` / `GITLAB_APPROVAL_TIMEOUT_MS` 대체)
 - `--client-cert-path` / `--client-key-path` / `--client-key-passphrase` - mTLS 클라이언트 인증서·개인키 경로와 암호화된 키 암호(`*_FILE` 지원) (`GITLAB_CLIENT_CERT_PATH` / `GITLAB_CLIENT_KEY_PATH` / `GITLAB_CLIENT_KEY_PASSPHRASE` 대체)

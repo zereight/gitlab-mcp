@@ -47,6 +47,8 @@ const BUILTIN_PREVIEW_SECRET_PATTERNS: readonly {
 ];
 const MAX_STRING_PREVIEW_CHARS = 120;
 const MAX_SUMMARY_JSON_CHARS = 800;
+const MAX_OBJECT_PREVIEW_ENTRIES = 50;
+const MAX_PREVIEW_NODES = 200;
 
 export interface ApprovalGateConfig {
   readonly mode: ApprovalMode;
@@ -169,10 +171,103 @@ function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
   return variableName !== undefined && SENSITIVE_VARIABLE_NAME.test(variableName);
 }
 
-function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown {
-  if (depth > 4) {
+interface PreviewWorkBudget {
+  remaining: number;
+}
+
+function uniquePreviewKey(
+  result: Record<string, unknown>,
+  safeKey: string,
+  nextSuffixByKey: Map<string, number>
+): string {
+  if (!Object.prototype.hasOwnProperty.call(result, safeKey)) {
+    return safeKey;
+  }
+  let suffix = nextSuffixByKey.get(safeKey) ?? 2;
+  while (Object.prototype.hasOwnProperty.call(result, `${safeKey}#${suffix}`)) {
+    suffix += 1;
+  }
+  nextSuffixByKey.set(safeKey, suffix + 1);
+  return `${safeKey}#${suffix}`;
+}
+
+/**
+ * Bounds object entry counts, array lengths, nesting depth, and total visited nodes
+ * before MaskingEngine or preview scrubbing runs so huge/adversarial argument payloads
+ * cannot block the event loop. Leaves strings intact so masking runs before truncation.
+ */
+function boundApprovalPreviewInput(
+  value: unknown,
+  depth: number,
+  budget: PreviewWorkBudget
+): unknown {
+  if (depth > 4 || budget.remaining <= 0) {
     return "[TRUNCATED]";
   }
+  budget.remaining -= 1;
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value === null
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value
+      .slice(0, 10)
+      .map(item => boundApprovalPreviewInput(item, depth + 1, budget));
+    if (value.length > 10) {
+      items.push(`... (+${value.length - 10} more)`);
+    }
+    return items;
+  }
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    let kept = 0;
+    let skipped = 0;
+    for (const rawKey in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, rawKey)) {
+        continue;
+      }
+      if (depth === 0 && rawKey === "_confirmed") {
+        continue;
+      }
+      if (kept >= MAX_OBJECT_PREVIEW_ENTRIES || budget.remaining <= 0) {
+        skipped += 1;
+        continue;
+      }
+      kept += 1;
+      Object.defineProperty(out, rawKey, {
+        value: boundApprovalPreviewInput(record[rawKey], depth + 1, budget),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (skipped > 0) {
+      Object.defineProperty(out, "_truncated_keys", {
+        value: `... (+${skipped} more keys)`,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  }
+  return String(value);
+}
+
+function sanitizeValueForApprovalPreview(
+  value: unknown,
+  depth: number,
+  budget: PreviewWorkBudget
+): unknown {
+  if (depth > 4 || budget.remaining <= 0) {
+    return "[TRUNCATED]";
+  }
+  budget.remaining -= 1;
   if (typeof value === "string") {
     const scrubbed = scrubSecretStringForPreview(value);
     return scrubbed.length > MAX_STRING_PREVIEW_CHARS
@@ -183,7 +278,9 @@ function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown
     return value;
   }
   if (Array.isArray(value)) {
-    const items = value.slice(0, 10).map(item => sanitizeValueForApprovalPreview(item, depth + 1));
+    const items = value
+      .slice(0, 10)
+      .map(item => sanitizeValueForApprovalPreview(item, depth + 1, budget));
     if (value.length > 10) {
       items.push(`... (+${value.length - 10} more)`);
     }
@@ -193,20 +290,43 @@ function sanitizeValueForApprovalPreview(value: unknown, depth: number): unknown
     const record = value as Record<string, unknown>;
     const redactValueField = isSensitiveVariableRecord(record);
     const result: Record<string, unknown> = {};
-    for (const [rawKey, entry] of Object.entries(record)) {
-      const safeKey = scrubSecretStringForPreview(rawKey);
-      let finalKey = safeKey;
-      let suffix = 2;
-      while (Object.prototype.hasOwnProperty.call(result, finalKey)) {
-        finalKey = `${safeKey}#${suffix}`;
-        suffix += 1;
+    const nextSuffixByKey = new Map<string, number>();
+    let kept = 0;
+    let skipped = 0;
+    for (const rawKey in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, rawKey)) {
+        continue;
       }
+      if (rawKey === "_truncated_keys") {
+        Object.defineProperty(result, rawKey, {
+          value: record[rawKey],
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        continue;
+      }
+      if (kept >= MAX_OBJECT_PREVIEW_ENTRIES || budget.remaining <= 0) {
+        skipped += 1;
+        continue;
+      }
+      kept += 1;
+      const safeKey = scrubSecretStringForPreview(rawKey);
+      const finalKey = uniquePreviewKey(result, safeKey, nextSuffixByKey);
       const safeValue =
         SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")
           ? "[REDACTED]"
-          : sanitizeValueForApprovalPreview(entry, depth + 1);
+          : sanitizeValueForApprovalPreview(record[rawKey], depth + 1, budget);
       Object.defineProperty(result, finalKey, {
         value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (skipped > 0 && !Object.prototype.hasOwnProperty.call(result, "_truncated_keys")) {
+      Object.defineProperty(result, "_truncated_keys", {
+        value: `... (+${skipped} more keys)`,
         enumerable: true,
         writable: true,
         configurable: true,
@@ -225,11 +345,30 @@ export function buildMaskedApprovalArgs(
   args: Record<string, unknown> | undefined,
   maskingEngine?: MaskingEngine
 ): Record<string, unknown> {
-  const withoutConfirmed = stripConfirmedArg(args);
+  if (!args) {
+    return {};
+  }
+  const bounded = boundApprovalPreviewInput(args, 0, {
+    remaining: MAX_PREVIEW_NODES,
+  }) as Record<string, unknown>;
   const masked = maskingEngine
-    ? (maskingEngine.maskValue(withoutConfirmed) as Record<string, unknown>)
-    : withoutConfirmed;
-  return sanitizeValueForApprovalPreview(masked, 0) as Record<string, unknown>;
+    ? (maskingEngine.maskValue(bounded) as Record<string, unknown>)
+    : bounded;
+  return sanitizeValueForApprovalPreview(masked, 0, {
+    remaining: MAX_PREVIEW_NODES,
+  }) as Record<string, unknown>;
+}
+
+function maskApprovalTargetValue(
+  value: string | undefined,
+  maskingEngine?: MaskingEngine
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const masked = maskingEngine ? maskingEngine.maskValue(value) : value;
+  const text = typeof masked === "string" ? masked : String(masked);
+  return sanitizeValueForApprovalPreview(text, 0, { remaining: 2 }) as string;
 }
 
 function formatArgsPreview(maskedArgs: Record<string, unknown>): string {
@@ -302,7 +441,6 @@ export async function evaluateToolApproval(
   deps: EvaluateToolApprovalDeps = {}
 ): Promise<ToolApprovalOutcome> {
   const { config, toolName, args, actor, maskingEngine } = input;
-  const cleanedArgs = stripConfirmedArg(args);
 
   if (config.mode === "self-confirm") {
     if (args?._confirmed !== true) {
@@ -315,15 +453,11 @@ export async function evaluateToolApproval(
     }
     return {
       approved: true,
-      cleanedArgs,
+      cleanedArgs: stripConfirmedArg(args),
       decision: { mode: "self-confirm", status: "approved" },
     };
   }
 
-  const maskedArgs = buildMaskedApprovalArgs(args, maskingEngine);
-  const resources = extractAuditResourceIds(maskedArgs);
-  const effectiveProjectId = input.target?.projectId ?? resources.projectId;
-  const effectiveGroupId = input.target?.groupId ?? resources.groupId;
   const timeoutMs = config.timeoutMs || APPROVAL_TIMEOUT_DEFAULT_MS;
 
   if (config.mode === "elicitation") {
@@ -331,6 +465,13 @@ export async function evaluateToolApproval(
     if (!deps.elicitInput || !capabilities?.elicitation?.form) {
       return unsupportedElicitationOutcome(toolName);
     }
+
+    const maskedArgs = buildMaskedApprovalArgs(args, maskingEngine);
+    const resources = extractAuditResourceIds(maskedArgs);
+    const effectiveProjectId =
+      maskApprovalTargetValue(input.target?.projectId, maskingEngine) ?? resources.projectId;
+    const effectiveGroupId =
+      maskApprovalTargetValue(input.target?.groupId, maskingEngine) ?? resources.groupId;
 
     const targetParts: string[] = [];
     if (effectiveProjectId) {
@@ -378,7 +519,7 @@ export async function evaluateToolApproval(
       if (result.action === "accept" && result.content?.approve === true) {
         return {
           approved: true,
-          cleanedArgs,
+          cleanedArgs: stripConfirmedArg(args),
           decision: { mode: "elicitation", status: "approved", approver },
         };
       }
@@ -431,6 +572,13 @@ export async function evaluateToolApproval(
       decision: { mode: "webhook", status: "error" },
     };
   }
+
+  const maskedArgs = buildMaskedApprovalArgs(args, maskingEngine);
+  const resources = extractAuditResourceIds(maskedArgs);
+  const effectiveProjectId =
+    maskApprovalTargetValue(input.target?.projectId, maskingEngine) ?? resources.projectId;
+  const effectiveGroupId =
+    maskApprovalTargetValue(input.target?.groupId, maskingEngine) ?? resources.groupId;
 
   const now = (deps.now ?? (() => new Date()))();
   const timestamp = now.toISOString();
@@ -500,7 +648,7 @@ export async function evaluateToolApproval(
     if (status === "approved") {
       return {
         approved: true,
-        cleanedArgs,
+        cleanedArgs: stripConfirmedArg(args),
         decision: { mode: "webhook", status: "approved", approver },
       };
     }

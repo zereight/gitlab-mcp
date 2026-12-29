@@ -42,14 +42,19 @@ function scrubSecretString(text: string): string {
   return scrubbed;
 }
 
-function uniqueScrubbedKey(target: Record<string, unknown>, baseKey: string): string {
+function uniqueScrubbedKey(
+  target: Record<string, unknown>,
+  baseKey: string,
+  nextSuffixByKey: Map<string, number>
+): string {
   if (!Object.prototype.hasOwnProperty.call(target, baseKey)) {
     return baseKey;
   }
-  let suffix = 2;
+  let suffix = nextSuffixByKey.get(baseKey) ?? 2;
   while (Object.prototype.hasOwnProperty.call(target, `${baseKey}#${suffix}`)) {
     suffix += 1;
   }
+  nextSuffixByKey.set(baseKey, suffix + 1);
   return `${baseKey}#${suffix}`;
 }
 
@@ -64,9 +69,10 @@ function scrubBuiltinSecrets(value: unknown): unknown {
     // Explicit own-property definition preserves "__proto__" as an own JSON
     // property without invoking Object.prototype's setter while keeping a plain object.
     const out: Record<string, unknown> = {};
+    const nextSuffixByKey = new Map<string, number>();
     for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
       const scrubbedKey = scrubSecretString(rawKey);
-      const finalKey = uniqueScrubbedKey(out, scrubbedKey);
+      const finalKey = uniqueScrubbedKey(out, scrubbedKey, nextSuffixByKey);
       Object.defineProperty(out, finalKey, {
         value: scrubBuiltinSecrets(v),
         enumerable: true,

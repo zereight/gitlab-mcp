@@ -139,7 +139,12 @@ describe("When masking arguments for approval prompts and webhooks", () => {
   });
 
   it("should scrub masked CI variable values and built-in secret patterns even when MaskingEngine is off", () => {
-    const rawPat = "glpat-1234567890abcdefghij";
+    const rawPat = ["glpat", "-", "0123456789abcdef1234"].join("");
+    const rawPem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIE_FAKE_KEY",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
     const masked = buildMaskedApprovalArgs({
       project_id: "123",
       key: "DEPLOY_TOKEN",
@@ -148,7 +153,12 @@ describe("When masking arguments for approval prompts and webhooks", () => {
       nested_var: { key: "NORMAL_NAME", value: "also-masked-secret", masked: true },
       unmasked_var: { key: "DB_PASSWORD", value: "unmasked-but-sensitive-name", masked: false },
       plain_var: { key: "ENVIRONMENT", value: "staging", masked: false },
-      note: `prefix ${"x".repeat(130)} ${rawPat} Bearer secretbearer1234`,
+      // Short strings (<120 chars) prove scrubbing itself redacts secrets before truncation can hide them
+      short_pat: `use ${rawPat} now`,
+      short_bearer: "auth Bearer secretbearer1234 ok",
+      short_pem: rawPem,
+      // Separate long string checks preview truncation after scrubbing
+      long_note: `start ${rawPat} ${"x".repeat(130)}`,
     });
 
     assert.equal(masked.value, "[REDACTED]");
@@ -167,12 +177,34 @@ describe("When masking arguments for approval prompts and webhooks", () => {
       value: "staging",
       masked: false,
     });
+    assert.equal(masked.short_pat, "use [REDACTED_TOKEN] now");
+    assert.equal(masked.short_bearer, "auth Bearer [REDACTED] ok");
+    assert.equal(masked.short_pem, "[REDACTED PRIVATE KEY]");
+    assert.match(String(masked.long_note), /^start \[REDACTED_TOKEN\] x+\.\.\. \(\d+ chars\)$/);
+
     const serialized = JSON.stringify(masked);
     assert.equal(serialized.includes("fake-deployment-secret"), false);
     assert.equal(serialized.includes("also-masked-secret"), false);
     assert.equal(serialized.includes("unmasked-but-sensitive-name"), false);
     assert.equal(serialized.includes(rawPat), false);
     assert.equal(serialized.includes("secretbearer1234"), false);
+    assert.equal(serialized.includes("MIIE_FAKE_KEY"), false);
+  });
+
+  it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
+    const hugeArgs: Record<string, unknown> = {};
+    for (let i = 0; i < 5000; i += 1) {
+      const key = ["glpat", "-", String(i).padStart(20, "0")].join("");
+      hugeArgs[key] = "v";
+    }
+    const startMs = Date.now();
+    const masked = buildMaskedApprovalArgs(hugeArgs);
+    const elapsedMs = Date.now() - startMs;
+
+    assert.ok(elapsedMs < 250, `Expected bounded preview sanitization <250ms, got ${elapsedMs}ms`);
+    assert.equal(masked["[REDACTED_TOKEN]"], "v");
+    assert.equal(masked["[REDACTED_TOKEN]#2"], "v");
+    assert.match(String(masked._truncated_keys), /\+4950 more keys/);
   });
 });
 
@@ -456,6 +488,145 @@ describe("When evaluating tool approval across modes", () => {
     assert.equal(webhookOutcome.approved, true);
     const parsed = JSON.parse(webhookBody) as Record<string, unknown>;
     assert.equal(parsed.project_id, "123");
+  });
+
+  it("should mask resolved targets in elicitation prompts and webhooks while keeping execution args unchanged", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-approval-target-mask-"));
+    try {
+      const cfgPath = path.join(dir, ".gitlab-mcp-mask.json");
+      fs.writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          version: 1,
+          rules: [
+            {
+              id: "account",
+              type: "regex",
+              pattern: "ACCT-\\d{4}",
+              replacement: "[MASKED_ACCT]",
+            },
+          ],
+        })
+      );
+      const engine = createMaskingEngine({ enabled: true, configPath: cfgPath, workspaceDir: dir });
+      assert.ok(engine);
+      const rawPat = ["glpat", "-", "9876543210fedcba9876"].join("");
+
+      let seenMessage = "";
+      const elicitOutcome = await evaluateToolApproval(
+        {
+          config: { mode: "elicitation", timeoutMs: 10_000 },
+          toolName: "delete_issue",
+          args: { project_id: "ACCT-1234/app", group_id: `grp-${rawPat}`, issue_iid: 5 },
+          target: { projectId: "ACCT-1234/app", groupId: `grp-${rawPat}` },
+          maskingEngine: engine,
+        },
+        {
+          getClientCapabilities: () => ({ elicitation: { form: {} } }),
+          elicitInput: async params => {
+            seenMessage = params.message;
+            return { action: "accept", content: { approve: true } };
+          },
+        }
+      );
+      assert.equal(elicitOutcome.approved, true);
+      assert.equal(seenMessage.includes("ACCT-1234"), false);
+      assert.equal(seenMessage.includes(rawPat), false);
+      assert.match(seenMessage, /project=\[MASKED_ACCT\]\/app/);
+      assert.match(seenMessage, /group=grp-\[Token masked\]/);
+      assert.equal(elicitOutcome.cleanedArgs?.project_id, "ACCT-1234/app");
+
+      let webhookBody = "";
+      const webhookOutcome = await evaluateToolApproval(
+        {
+          config: {
+            mode: "webhook",
+            webhookUrl: "https://approvals.example.com/decide",
+            timeoutMs: 10_000,
+          },
+          toolName: "delete_issue",
+          args: { project_id: "ACCT-1234/app", issue_iid: 5 },
+          target: { projectId: "ACCT-1234/app", groupId: `grp-${rawPat}` },
+          maskingEngine: engine,
+        },
+        {
+          fetchWebhook: async (_url, init) => {
+            webhookBody = init.body;
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ status: "approved", approver: "ops" }),
+            };
+          },
+        }
+      );
+      assert.equal(webhookOutcome.approved, true);
+      assert.equal(webhookBody.includes("ACCT-1234"), false);
+      assert.equal(webhookBody.includes(rawPat), false);
+      const parsed = JSON.parse(webhookBody) as Record<string, unknown>;
+      assert.equal(parsed.project_id, "[MASKED_ACCT]/app");
+      assert.equal(parsed.group_id, "grp-[Token masked]");
+      assert.equal(webhookOutcome.cleanedArgs?.project_id, "ACCT-1234/app");
+
+      // Built-in target scrubbing must also hold when MaskingEngine is disabled
+      let unmaskedEngineWebhookBody = "";
+      const noEngineOutcome = await evaluateToolApproval(
+        {
+          config: {
+            mode: "webhook",
+            webhookUrl: "https://approvals.example.com/decide",
+            timeoutMs: 10_000,
+          },
+          toolName: "delete_issue",
+          args: { project_id: `proj-${rawPat}`, issue_iid: 5 },
+          target: { projectId: `proj-${rawPat}` },
+        },
+        {
+          fetchWebhook: async (_url, init) => {
+            unmaskedEngineWebhookBody = init.body;
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ status: "approved", approver: "ops" }),
+            };
+          },
+        }
+      );
+      assert.equal(noEngineOutcome.approved, true);
+      assert.equal(unmaskedEngineWebhookBody.includes(rawPat), false);
+      assert.equal(
+        (JSON.parse(unmaskedEngineWebhookBody) as Record<string, unknown>).project_id,
+        "proj-[REDACTED_TOKEN]"
+      );
+      assert.equal(noEngineOutcome.cleanedArgs?.project_id, `proj-${rawPat}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should fail closed before running preview sanitization when elicitation is unsupported", async () => {
+    const hugeArgs: Record<string, unknown> = {};
+    for (let i = 0; i < 6400; i += 1) {
+      const key = ["glpat", "-", String(i).padStart(20, "0")].join("");
+      hugeArgs[key] = "v";
+    }
+    const startMs = Date.now();
+    const outcome = await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 10_000 },
+        toolName: "delete_issue",
+        args: hugeArgs,
+      },
+      {
+        getClientCapabilities: () => ({}),
+        elicitInput: async () => ({ action: "accept", content: { approve: true } }),
+      }
+    );
+    const elapsedMs = Date.now() - startMs;
+
+    assert.equal(outcome.approved, false);
+    assert.equal(outcome.decision.status, "unsupported");
+    assert.ok(elapsedMs < 100, `Expected fast fail-closed <100ms, got ${elapsedMs}ms`);
   });
 });
 

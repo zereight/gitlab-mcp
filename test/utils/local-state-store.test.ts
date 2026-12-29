@@ -207,13 +207,14 @@ describe("When using LocalStateStore", () => {
     assert.equal(ndjsonRaw.includes('"kept":1'), true);
   });
 
-  it("should scrub secret-shaped object property names without overwriting colliding keys", () => {
+  it("should scrub secret-shaped object property names without overwriting colliding keys in linear time", () => {
     const rootDir = path.join(makeTempDir(), "secret-keys-root");
     const store = createLocalStateStore({ rootDir });
-    const keyA = "glpat-aaaaaaaaaaaaaaaaaaaa";
-    const keyB = "glpat-bbbbbbbbbbbbbbbbbbbb";
+    const keyA = ["glpat", "-", "aaaaaaaaaaaaaaaaaaaa"].join("");
+    const keyB = ["glpat", "-", "bbbbbbbbbbbbbbbbbbbb"].join("");
 
     store.writeJson("forensics", "secret-keys", {
+      "[REDACTED_TOKEN]#2": "pre-existing-suffixed",
       [keyA]: "first-entry",
       [keyB]: "second-entry",
     });
@@ -227,8 +228,22 @@ describe("When using LocalStateStore", () => {
 
     const readBack = store.readJson<Record<string, string>>("forensics", "secret-keys");
     assert.ok(readBack);
+    assert.equal(readBack.data["[REDACTED_TOKEN]#2"], "pre-existing-suffixed");
     assert.equal(readBack.data["[REDACTED_TOKEN]"], "first-entry");
-    assert.equal(readBack.data["[REDACTED_TOKEN]#2"], "second-entry");
+    assert.equal(readBack.data["[REDACTED_TOKEN]#3"], "second-entry");
+
+    // 2,000 colliding secret-shaped keys must complete quickly without quadratic blowup
+    const many: Record<string, string> = {};
+    for (let i = 0; i < 2000; i += 1) {
+      many[["glpat", "-", String(i).padStart(20, "0")].join("")] = `v${i}`;
+    }
+    const startMs = Date.now();
+    store.writeJson("forensics", "many-secret-keys", many);
+    const elapsedMs = Date.now() - startMs;
+    assert.ok(elapsedMs < 500, `Expected linear-time key scrubbing <500ms, got ${elapsedMs}ms`);
+    const readMany = store.readJson<Record<string, string>>("forensics", "many-secret-keys");
+    assert.ok(readMany);
+    assert.equal(Object.keys(readMany.data).length, 2000);
   });
 
   it("should reject symlinked state root, namespace directory, and state files before mkdir/chmod/read/write", () => {
