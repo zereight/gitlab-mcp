@@ -16,6 +16,8 @@
 !cli
 !cli/**
 !downloads
+!schemas
+!schemas/**
 !tsconfig.json
 !tsconfig.build.json
 !utils
