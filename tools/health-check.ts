@@ -10,6 +10,7 @@ import {
   classifyHealthCheckTransportError,
   redactGitLabUrlCredentials,
 } from "../utils/health-check-transport-error.js";
+import { runWithoutTransientRetry } from "../utils/transient-retry.js";
 import {
   authenticateWithJobTokenFallbackAsync,
   fetchGitLabVersionMetadata,
@@ -46,43 +47,45 @@ export async function handleHealthCheckToolCall(params: { name: string; argument
   switch (params.name) {
     case "health_check": {
       HealthCheckSchema.parse(params.arguments ?? {});
-      const url = new URL(`${getEffectiveApiUrl()}/user`);
-      const fetchConfig = getFetchConfig();
-      let response: UndiciResponse;
-      try {
-        response = await fetch(url.toString(), fetchConfig);
-      } catch (error: unknown) {
-        return healthCheckTransportErrorResult(error);
-      }
-      let jobAuthenticated: boolean;
-      try {
-        jobAuthenticated = await authenticateWithJobTokenFallbackAsync(response);
-      } catch (error: unknown) {
-        return healthCheckTransportErrorResult(error);
-      }
-      // insufficient_scope and insufficient_granular_scope mean the token was accepted
-      // but User API scope is missing.
-      // Rate-limit and authentication-ban 403s stay unauthenticated.
-      const insufficientUserScope =
-        !jobAuthenticated && (await isInsufficientUserScopeForbiddenAsync(response));
-      const authenticated = response.ok || jobAuthenticated || insufficientUserScope;
-      const versionMetadata =
-        authenticated && !insufficientUserScope ? await fetchGitLabVersionMetadata() : null;
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              status: authenticated ? "ok" : "error",
-              authenticated,
-              gitlab_url: redactGitLabUrlCredentials(getEffectiveApiUrl()),
-              mcp_server_version: SERVER_VERSION,
-              ...(insufficientUserScope ? { user_api_warning: USER_API_HEALTH_WARNING } : {}),
-              ...(versionMetadata ?? {}),
-            }),
-          },
-        ],
-      };
+      return runWithoutTransientRetry(async () => {
+        const url = new URL(`${getEffectiveApiUrl()}/user`);
+        const fetchConfig = getFetchConfig();
+        let response: UndiciResponse;
+        try {
+          response = await fetch(url.toString(), fetchConfig);
+        } catch (error: unknown) {
+          return healthCheckTransportErrorResult(error);
+        }
+        let jobAuthenticated: boolean;
+        try {
+          jobAuthenticated = await authenticateWithJobTokenFallbackAsync(response);
+        } catch (error: unknown) {
+          return healthCheckTransportErrorResult(error);
+        }
+        // insufficient_scope and insufficient_granular_scope mean the token was accepted
+        // but User API scope is missing.
+        // Rate-limit and authentication-ban 403s stay unauthenticated.
+        const insufficientUserScope =
+          !jobAuthenticated && (await isInsufficientUserScopeForbiddenAsync(response));
+        const authenticated = response.ok || jobAuthenticated || insufficientUserScope;
+        const versionMetadata =
+          authenticated && !insufficientUserScope ? await fetchGitLabVersionMetadata() : null;
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                status: authenticated ? "ok" : "error",
+                authenticated,
+                gitlab_url: redactGitLabUrlCredentials(getEffectiveApiUrl()),
+                mcp_server_version: SERVER_VERSION,
+                ...(insufficientUserScope ? { user_api_warning: USER_API_HEALTH_WARNING } : {}),
+                ...(versionMetadata ?? {}),
+              }),
+            },
+          ],
+        };
+      });
     }
 
     default:

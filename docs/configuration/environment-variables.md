@@ -1622,6 +1622,47 @@ transports, so orchestrator health checks stop routing new work to the instance.
 Use `/health` as a readiness probe, not a liveness probe — a liveness restart at
 capacity drops every open session.
 
+## Upstream retries and remote auth timeout
+
+Idempotent upstream requests (`GET`, `HEAD`, `OPTIONS`) through the shared fetch
+client automatically retry transient `429`, `502`, `503`, and `504` responses
+and transient network errors with exponential backoff and jitter (honoring
+`Retry-After`). Credential-withheld redirect hops (such as redirects to
+untrusted object-storage hosts) are not retried.
+
+### `GITLAB_RETRY_MAX_ATTEMPTS`
+
+Maximum number of retries after the initial request for transient upstream
+errors on idempotent requests (for example, `3` allows up to 4 total
+requests per retry cycle; an OAuth 401 refresh starts a new cycle). Set to `0`
+to disable retries.
+
+Default: `3` (valid range: `0`–`20`).
+
+### `GITLAB_RETRY_BASE_DELAY_MS`
+
+Base backoff delay in milliseconds before the first retry.
+
+Default: `1000` (valid range: `0`–`2147483647`).
+
+### `GITLAB_RETRY_MAX_DELAY_MS`
+
+Maximum single backoff or `Retry-After` delay in milliseconds. If an upstream
+`Retry-After` header exceeds this cap, the response is returned immediately
+without retrying early.
+
+Default: `5000` (valid range: `0`–`2147483647`).
+
+### `GITLAB_REMOTE_AUTH_TIMEOUT_MS`
+
+Timeout in milliseconds for validating incoming header-auth tokens
+(`Private-Token`, `JOB-TOKEN`, or `Authorization: Bearer`) against GitLab
+(`/user`, falling back to `/job` on non-OK responses for `JOB-TOKEN`) in
+`REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH` mode. Transient retries are
+bypassed for this check.
+
+Default: `15000` (valid range: `100`–`2147483647`).
+
 ## Download tokens
 
 Remote downloads mint an encrypted token. These settings are read from the

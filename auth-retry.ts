@@ -7,8 +7,10 @@
  */
 
 import { fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
+import { isNonReplayableBody } from "./utils/transient-retry.js";
 
 export type FetchFn = typeof undiciFetch;
+export { isNonReplayableBody };
 
 function isTupleArray(headers: unknown): headers is [string, string][] {
   if (!Array.isArray(headers)) return false;
@@ -52,20 +54,7 @@ export function headersToPlainObject(headers: unknown): Record<string, string> {
   return {};
 }
 
-/**
- * Detect request bodies that cannot be replayed (streams).
- */
-function hasCallableMethod(body: object, name: string): boolean {
-  return name in body && typeof Reflect.get(body, name) === "function";
-}
-
-export function isNonReplayableBody(body: unknown): boolean {
-  if (!body || typeof body !== "object") return false;
-  if (hasCallableMethod(body, "pipe")) return true;
-  if (hasCallableMethod(body, "read")) return true;
-  if (hasCallableMethod(body, "getReader")) return true;
-  return false;
-}
+// isNonReplayableBody is imported from ./utils/transient-retry.js and re-exported above.
 
 export interface AuthRetryConfig {
   isOAuthEnabled: () => boolean;
