@@ -30,7 +30,8 @@ async function connectStdioServer(
   options: {
     withElicitation?: boolean;
     onElicit?: (
-      message: string
+      message: string,
+      signal?: AbortSignal
     ) => Promise<
       | { action: "accept"; content: { approve: boolean; approver?: string } }
       | { action: "decline" | "cancel" }
@@ -44,8 +45,8 @@ async function connectStdioServer(
 
   const onElicit = options.onElicit;
   if (options.withElicitation && onElicit) {
-    client.setRequestHandler("elicitation/create", async request => {
-      return onElicit(request.params.message);
+    client.setRequestHandler("elicitation/create", async (request, ctx) => {
+      return onElicit(request.params.message, ctx.mcpReq?.signal);
     });
   }
 
@@ -455,6 +456,192 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
       if (httpServer) {
         await cleanupServers([httpServer]);
       }
+    }
+  });
+
+  it("should abort pending webhook and elicitation approvals and block GitLab writes when tools/call is cancelled", async () => {
+    // 1. Webhook cancellation over stdio
+    mockGitLab.resetIssuePutCount();
+    const webhookAuditFile = path.join(tempDir, "audit-webhook-cancel.ndjson");
+    let resolveWebhookArrived!: () => void;
+    const webhookArrived = new Promise<void>(resolve => {
+      resolveWebhookArrived = resolve;
+    });
+    let releaseWebhook!: () => void;
+    const webhookGate = new Promise<void>(resolve => {
+      releaseWebhook = resolve;
+    });
+    let resolveWebhookAborted!: () => void;
+    const webhookAborted = new Promise<void>(resolve => {
+      resolveWebhookAborted = resolve;
+    });
+    let webhookSawAbort = false;
+
+    const webhookServer = http.createServer((req, res) => {
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          webhookSawAbort = true;
+          resolveWebhookAborted();
+        }
+      });
+      const chunks: Buffer[] = [];
+      req.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      req.on("end", async () => {
+        resolveWebhookArrived();
+        await webhookGate;
+        if (!res.writableEnded) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ status: "approved", approver: "late-bob" }));
+        }
+      });
+    });
+
+    await new Promise<void>(resolve => webhookServer.listen(0, "127.0.0.1", () => resolve()));
+    try {
+      const address = webhookServer.address();
+      assert.ok(address && typeof address === "object");
+      const webhookUrl = `http://127.0.0.1:${address.port}/approve`;
+
+      const { client, transport } = await connectStdioServer({
+        GITLAB_API_URL: mockGitLabApiUrl,
+        GITLAB_APPROVAL_MODE: "webhook",
+        GITLAB_APPROVAL_WEBHOOK_URL: webhookUrl,
+        GITLAB_APPROVAL_TIMEOUT_MS: "10000",
+        GITLAB_AUDIT_LOG: "true",
+        GITLAB_AUDIT_LOG_FILE: webhookAuditFile,
+      });
+
+      try {
+        const ac = new AbortController();
+        const pendingCall = client
+          .callTool(
+            {
+              name: "update_issue",
+              arguments: { project_id: "123", issue_iid: 1, title: "Must not write on cancel" },
+            },
+            { signal: ac.signal }
+          )
+          .then(
+            () => ({ rejected: false }),
+            () => ({ rejected: true })
+          );
+
+        await webhookArrived;
+        ac.abort("user cancelled");
+        await Promise.race([
+          webhookAborted,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("Timed out waiting for webhook abort")), 3000)
+          ),
+        ]);
+        releaseWebhook();
+        const callOutcome = await pendingCall;
+        assert.equal(callOutcome.rejected, true);
+        assert.equal(webhookSawAbort, true);
+
+        // Wait briefly for the server handler to finish writing the audit line
+        const deadline = Date.now() + 2000;
+        while (readAuditLines(webhookAuditFile).length === 0 && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.equal(mockGitLab.getIssuePutCount(), 0);
+        const webhookAuditLines = readAuditLines(webhookAuditFile);
+        assert.equal(webhookAuditLines.length, 1);
+        assert.equal(webhookAuditLines[0].approvalMode, "webhook");
+        assert.equal(webhookAuditLines[0].approvalStatus, "cancelled");
+        assert.equal(webhookAuditLines[0].outcome, "error");
+      } finally {
+        await transport.close();
+      }
+    } finally {
+      releaseWebhook();
+      await new Promise<void>(resolve => webhookServer.close(() => resolve()));
+    }
+
+    // 2. Elicitation cancellation over stdio
+    mockGitLab.resetIssuePutCount();
+    const elicitAuditFile = path.join(tempDir, "audit-elicit-cancel.ndjson");
+    let resolveElicitArrived!: () => void;
+    const elicitArrived = new Promise<void>(resolve => {
+      resolveElicitArrived = resolve;
+    });
+    let releaseElicit!: () => void;
+    const elicitGate = new Promise<void>(resolve => {
+      releaseElicit = resolve;
+    });
+    let resolveElicitAborted!: () => void;
+    const elicitAborted = new Promise<void>(resolve => {
+      resolveElicitAborted = resolve;
+    });
+    let elicitSawAbort = false;
+
+    const { client, transport } = await connectStdioServer(
+      {
+        GITLAB_API_URL: mockGitLabApiUrl,
+        GITLAB_APPROVAL_MODE: "elicitation",
+        GITLAB_APPROVAL_TIMEOUT_MS: "10000",
+        GITLAB_AUDIT_LOG: "true",
+        GITLAB_AUDIT_LOG_FILE: elicitAuditFile,
+      },
+      {
+        withElicitation: true,
+        onElicit: async (_message, signal) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              elicitSawAbort = true;
+              resolveElicitAborted();
+            },
+            { once: true }
+          );
+          resolveElicitArrived();
+          await elicitGate;
+          return { action: "accept", content: { approve: true, approver: "late-alice" } };
+        },
+      }
+    );
+
+    try {
+      const ac = new AbortController();
+      const pendingCall = client
+        .callTool(
+          {
+            name: "update_issue",
+            arguments: { project_id: "123", issue_iid: 1, title: "Must not write on cancel" },
+          },
+          { signal: ac.signal }
+        )
+        .then(
+          () => ({ rejected: false }),
+          () => ({ rejected: true })
+        );
+
+      await elicitArrived;
+      ac.abort("user cancelled");
+      await Promise.race([
+        elicitAborted,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Timed out waiting for elicitation cancel")), 3000)
+        ),
+      ]);
+      releaseElicit();
+      const callOutcome = await pendingCall;
+      assert.equal(callOutcome.rejected, true);
+      assert.equal(elicitSawAbort, true);
+
+      const deadline = Date.now() + 2000;
+      while (readAuditLines(elicitAuditFile).length === 0 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal(mockGitLab.getIssuePutCount(), 0);
+      const elicitAuditLines = readAuditLines(elicitAuditFile);
+      assert.equal(elicitAuditLines.length, 1);
+      assert.equal(elicitAuditLines[0].approvalMode, "elicitation");
+      assert.equal(elicitAuditLines[0].approvalStatus, "cancelled");
+      assert.equal(elicitAuditLines[0].outcome, "error");
+    } finally {
+      releaseElicit();
+      await transport.close();
     }
   });
 });

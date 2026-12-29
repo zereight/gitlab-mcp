@@ -703,6 +703,163 @@ describe("When evaluating tool approval across modes", () => {
     assert.equal(outcome.decision.status, "unsupported");
     assert.ok(elapsedMs < 100, `Expected fast fail-closed <100ms, got ${elapsedMs}ms`);
   });
+
+  it("should honor caller signal cancellation in webhook and elicitation modes and cancel non-OK webhook bodies", async () => {
+    // 1. Pre-aborted signal short-circuits without invoking webhook or elicitation
+    const preAborted = new AbortController();
+    preAborted.abort("already cancelled");
+    let fetchCalled = false;
+    const preOutcome = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 10_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+        signal: preAborted.signal,
+      },
+      {
+        fetchWebhook: async () => {
+          fetchCalled = true;
+          return { ok: true, status: 200, json: async () => ({ status: "approved" }) };
+        },
+      }
+    );
+    assert.equal(fetchCalled, false);
+    assert.equal(preOutcome.approved, false);
+    assert.equal(preOutcome.decision.status, "cancelled");
+
+    // 2. Webhook aborts in-flight fetch signal and classifies abort as cancelled (not timeout)
+    const webhookAbort = new AbortController();
+    let seenWebhookSignal: AbortSignal | undefined;
+    const webhookOutcome = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 10_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+        signal: webhookAbort.signal,
+      },
+      {
+        fetchWebhook: async (_url, init) => {
+          seenWebhookSignal = init.signal;
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener("abort", () => {
+              const err = new Error("aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+            webhookAbort.abort("client cancelled");
+          });
+        },
+      }
+    );
+    assert.equal(seenWebhookSignal?.aborted, true);
+    assert.equal(webhookOutcome.approved, false);
+    assert.equal(webhookOutcome.decision.status, "cancelled");
+
+    // 3. Late webhook approval after caller abort still fails closed
+    const lateWebhookAbort = new AbortController();
+    const lateWebhookOutcome = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 10_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+        signal: lateWebhookAbort.signal,
+      },
+      {
+        fetchWebhook: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => {
+            lateWebhookAbort.abort("cancelled while parsing body");
+            return { status: "approved", approver: "late-ops" };
+          },
+        }),
+      }
+    );
+    assert.equal(lateWebhookOutcome.approved, false);
+    assert.equal(lateWebhookOutcome.decision.status, "cancelled");
+
+    // 4. Non-OK webhook response cancels the body stream before returning
+    let bodyCancelled = false;
+    const nonOkOutcome = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 10_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+      },
+      {
+        fetchWebhook: async () => ({
+          ok: false,
+          status: 503,
+          json: async () => ({}),
+          cancel: async () => {
+            bodyCancelled = true;
+          },
+        }),
+      }
+    );
+    assert.equal(bodyCancelled, true);
+    assert.equal(nonOkOutcome.approved, false);
+    assert.equal(nonOkOutcome.decision.status, "error");
+
+    // 5. Elicitation passes signal through and classifies abort-triggered RequestTimeout as cancelled
+    const elicitAbort = new AbortController();
+    let seenElicitSignal: AbortSignal | undefined;
+    const elicitAbortedOutcome = await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 10_000 },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+        signal: elicitAbort.signal,
+      },
+      {
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async (_params, options) => {
+          seenElicitSignal = options?.signal;
+          elicitAbort.abort("client cancelled");
+          throw new Error("Request timed out");
+        },
+      }
+    );
+    assert.equal(seenElicitSignal, elicitAbort.signal);
+    assert.equal(elicitAbortedOutcome.approved, false);
+    assert.equal(elicitAbortedOutcome.decision.status, "cancelled");
+
+    // 6. Late elicitation acceptance after caller abort still fails closed
+    const lateElicitAbort = new AbortController();
+    const lateElicitOutcome = await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 10_000 },
+        toolName: "delete_issue",
+        args: { project_id: "1", issue_iid: 2 },
+        signal: lateElicitAbort.signal,
+      },
+      {
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async () => {
+          lateElicitAbort.abort("client cancelled");
+          return { action: "accept", content: { approve: true, approver: "late-alice" } };
+        },
+      }
+    );
+    assert.equal(lateElicitOutcome.approved, false);
+    assert.equal(lateElicitOutcome.decision.status, "cancelled");
+  });
 });
 
 describe("When recording approval decisions in the audit log", () => {

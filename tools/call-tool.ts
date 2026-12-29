@@ -90,7 +90,11 @@ export interface ToolCallHandlerDeps extends ApprovalElicitationDeps {
 export interface ToolCallRequestContext {
   readonly sessionId?: string;
   readonly requestId?: string | number;
-  readonly mcpReq?: { readonly id?: string | number };
+  readonly signal?: AbortSignal;
+  readonly mcpReq?: {
+    readonly id?: string | number;
+    readonly signal?: AbortSignal;
+  };
   readonly http?: { readonly authInfo?: { readonly extra?: Record<string, unknown> } };
 }
 
@@ -261,6 +265,7 @@ export function createToolCallHandler({
 
       // Check approve policy: tool is exposed but requires explicit confirmation/approval
       if (exposure.approveToolNames.has(toolName)) {
+        const requestSignal = ctx.mcpReq?.signal ?? ctx.signal;
         const approvalArgs = readOwnRecord(request.params.arguments);
         const resolveTarget = () => resolveEffectiveApprovalTarget(toolName, approvalArgs);
         const approvalTarget = sessionContext
@@ -274,12 +279,13 @@ export function createToolCallHandler({
             actor: readKnownGitLabUsername(ctx.http?.authInfo?.extra),
             maskingEngine,
             relatedRequestId: ctx.mcpReq?.id ?? ctx.requestId,
+            signal: requestSignal,
             target: approvalTarget,
           },
           { getClientCapabilities, elicitInput }
         );
-        auditor.setApprovalDecision(approvalOutcome.decision);
         if (!approvalOutcome.approved) {
+          auditor.setApprovalDecision(approvalOutcome.decision);
           logger.info(
             {
               tool: toolName,
@@ -297,6 +303,35 @@ export function createToolCallHandler({
             { skipJmespath: true }
           );
         }
+        if (requestSignal?.aborted) {
+          const cancelledDecision = {
+            mode: effectiveApprovalConfig.mode,
+            status: "cancelled" as const,
+          };
+          auditor.setApprovalDecision(cancelledDecision);
+          logger.info(
+            {
+              tool: toolName,
+              event: "tool_call_approval_required",
+              approvalMode: cancelledDecision.mode,
+              approvalStatus: cancelledDecision.status,
+            },
+            `Approval cancelled: ${toolName}`
+          );
+          return logCompletion(
+            {
+              content: [
+                {
+                  type: "text",
+                  text: `Approval for "${toolName}" was cancelled before execution.`,
+                },
+              ],
+              isError: true,
+            },
+            { skipJmespath: true }
+          );
+        }
+        auditor.setApprovalDecision(approvalOutcome.decision);
         request.params.arguments = approvalOutcome.cleanedArgs;
       }
 

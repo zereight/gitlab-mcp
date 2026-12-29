@@ -53,7 +53,7 @@ export const AUDIT_FIELD_ALLOWLIST: readonly AuditField[] = [
 ];
 export type AuditApprovalMode = "self-confirm" | "elicitation" | "webhook";
 export type AuditApprovalStatus =
-  "required" | "approved" | "denied" | "timeout" | "unsupported" | "error";
+  "required" | "approved" | "denied" | "timeout" | "cancelled" | "unsupported" | "error";
 export interface AuditApprovalDecision {
   readonly mode: AuditApprovalMode;
   readonly status: AuditApprovalStatus;

@@ -183,7 +183,7 @@ A client sends the whole `tools/list` result to the model at session start. Toke
 | ------- | ----: | ---------: | ----------------: |
 | Default (`core` + `discover_tools` + `help`) | 40 | 48,809 | 10,588 |
 | `GITLAB_TOOL_PROFILE=slim` | 39 | 47,801 | 10,371 |
-| `GITLAB_TOOL_PROFILE=micro` | 12 | 13,155 | 2,804 |
+| `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
 | `GITLAB_TOOLSETS=all` | 291 | 303,566 | 65,561 |
 
 Re-measure with `npm run build && npm run test:mock` (`test/tools-list-budget.test.ts`) after description or schema changes.
@@ -315,7 +315,7 @@ Some MCP clients (like GitHub Copilot CLI) have issues with environment variable
 - `--enable-mcp-apps=true` - Opt-in pilot: expose the MCP Apps pipeline viewer (`ui://gitlab-mcp/pipeline-viewer`) and attach `_meta.ui` metadata to `get_pipeline` (replaces `GITLAB_ENABLE_MCP_APPS`; default off)
 - `--audit-log=true` - Opt-in NDJSON audit log of MCP tool calls for SIEM ingestion (replaces `GITLAB_AUDIT_LOG`; default off)
 - `--audit-log-file` - Append audit lines to this file; unset writes NDJSON to stderr, never stdout (replaces `GITLAB_AUDIT_LOG_FILE`)
-- `--tool-profile` - `full` (default), `slim`, or `micro`. `slim` drops draft notes, emoji reactions, labels, CI catalog tools, and `create_group` from the initial list; `micro` exposes 12 essential tools (`2,804` `tools/list` tokens, compacted descriptions) for small-context local LLMs while keeping `discover_tools` active. Ignored when `GITLAB_TOOLSETS` is set (replaces `GITLAB_TOOL_PROFILE`)
+- `--tool-profile` - `full` (default), `slim`, or `micro`. `slim` drops draft notes, emoji reactions, labels, CI catalog tools, and `create_group` from the initial list; `micro` exposes 12 essential tools (`2,803` `tools/list` tokens, compacted descriptions) for small-context local LLMs while keeping `discover_tools` active. Ignored when `GITLAB_TOOLSETS` is set (replaces `GITLAB_TOOL_PROFILE`)
 - `--approval-mode` - Human-in-the-loop approval mode for `GITLAB_TOOL_POLICY_APPROVE`: `self-confirm` (default), `elicitation` (MCP form elicitation; fails closed if unsupported), or `webhook` (replaces `GITLAB_APPROVAL_MODE`)
 - `--approval-webhook-url` / `--approval-webhook-secret` / `--approval-timeout-ms` - Approval webhook endpoint (HTTPS required outside loopback), optional HMAC-SHA256 secret (or `*_FILE`), and wait timeout `5000`–`600000` ms (replaces `GITLAB_APPROVAL_WEBHOOK_URL` / `GITLAB_APPROVAL_WEBHOOK_SECRET` / `GITLAB_APPROVAL_TIMEOUT_MS`)
 - `--client-cert-path` / `--client-key-path` / `--client-key-passphrase` - mTLS client certificate pair and optional encrypted-key passphrase (or `*_FILE`) (replaces `GITLAB_CLIENT_CERT_PATH` / `GITLAB_CLIENT_KEY_PATH` / `GITLAB_CLIENT_KEY_PASSPHRASE`)

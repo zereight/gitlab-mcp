@@ -64,6 +64,7 @@ export interface ApprovalElicitationDeps {
     options?: {
       readonly timeout?: number;
       readonly relatedRequestId?: string | number;
+      readonly signal?: AbortSignal;
     }
   ) => Promise<ElicitResult>;
 }
@@ -72,6 +73,7 @@ export interface ApprovalWebhookFetchResponse {
   readonly ok: boolean;
   readonly status: number;
   json(): Promise<unknown>;
+  cancel?(): Promise<void>;
 }
 
 export type ApprovalWebhookFetch = (
@@ -104,6 +106,8 @@ export interface EvaluateToolApprovalInput {
   readonly maskingEngine?: MaskingEngine;
   /** Originating JSON-RPC request ID so Streamable HTTP routes elicitation to the POST stream. */
   readonly relatedRequestId?: string | number;
+  /** Abort signal from the originating MCP request (e.g. notifications/cancelled). */
+  readonly signal?: AbortSignal;
   /** Effective execution target resolved from session/default-project context. */
   readonly target?: ApprovalTarget;
 }
@@ -474,6 +478,15 @@ function unsupportedElicitationOutcome(toolName: string): ToolApprovalOutcome {
   };
 }
 
+function cancelledApprovalOutcome(mode: ApprovalMode, toolName: string): ToolApprovalOutcome {
+  return {
+    approved: false,
+    isError: true,
+    message: `Approval for "${toolName}" was cancelled before execution.`,
+    decision: { mode, status: "cancelled" },
+  };
+}
+
 async function defaultWebhookFetch(
   url: string,
   init: Parameters<ApprovalWebhookFetch>[1]
@@ -483,6 +496,7 @@ async function defaultWebhookFetch(
     ok: response.ok,
     status: response.status,
     json: () => response.json(),
+    cancel: () => response.body?.cancel() ?? Promise.resolve(),
   };
 }
 
@@ -490,7 +504,11 @@ export async function evaluateToolApproval(
   input: EvaluateToolApprovalInput,
   deps: EvaluateToolApprovalDeps = {}
 ): Promise<ToolApprovalOutcome> {
-  const { config, toolName, args, actor, maskingEngine } = input;
+  const { config, toolName, args, actor, maskingEngine, signal } = input;
+
+  if (signal?.aborted) {
+    return cancelledApprovalOutcome(config.mode, toolName);
+  }
 
   if (config.mode === "self-confirm") {
     if (args?._confirmed !== true) {
@@ -562,8 +580,13 @@ export async function evaluateToolApproval(
           ...(input.relatedRequestId !== undefined
             ? { relatedRequestId: input.relatedRequestId }
             : {}),
+          ...(signal !== undefined ? { signal } : {}),
         }
       );
+
+      if (signal?.aborted) {
+        return cancelledApprovalOutcome("elicitation", toolName);
+      }
 
       const approver = readOptionalStringField(result.content, "approver");
       if (result.action === "accept" && result.content?.approve === true) {
@@ -581,6 +604,9 @@ export async function evaluateToolApproval(
         decision: { mode: "elicitation", status: "denied", approver },
       };
     } catch (error) {
+      if (signal?.aborted) {
+        return cancelledApprovalOutcome("elicitation", toolName);
+      }
       if (isCapabilityUnsupportedError(error)) {
         return unsupportedElicitationOutcome(toolName);
       }
@@ -659,16 +685,45 @@ export async function evaluateToolApproval(
   }
 
   const fetchFn = deps.fetchWebhook ?? defaultWebhookFetch;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    const timeoutError = new Error(`Approval webhook timed out after ${timeoutMs}ms`);
+    timeoutError.name = "TimeoutError";
+    controller.abort(timeoutError);
+  }, timeoutMs);
+  timer.unref?.();
+  const onCallerAbort = () => {
+    controller.abort(signal?.reason);
+  };
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      return cancelledApprovalOutcome("webhook", toolName);
+    }
+    signal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
   try {
     const response = await fetchFn(webhookUrl, {
       method: "POST",
       headers,
       body: rawBody,
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: controller.signal,
     });
 
+    if (signal?.aborted) {
+      await response.cancel?.().catch(() => undefined);
+      return cancelledApprovalOutcome("webhook", toolName);
+    }
+
     if (!response.ok) {
+      await response.cancel?.().catch(() => undefined);
+      if (signal?.aborted) {
+        return cancelledApprovalOutcome("webhook", toolName);
+      }
       return {
         approved: false,
         isError: true,
@@ -681,7 +736,7 @@ export async function evaluateToolApproval(
     try {
       body = await response.json();
     } catch (parseError) {
-      if (isTimeoutError(parseError)) {
+      if (signal?.aborted || timedOut || isTimeoutError(parseError)) {
         throw parseError;
       }
       return {
@@ -690,6 +745,10 @@ export async function evaluateToolApproval(
         message: `Approval webhook returned invalid JSON for "${toolName}". Execution blocked.`,
         decision: { mode: "webhook", status: "error" },
       };
+    }
+
+    if (signal?.aborted) {
+      return cancelledApprovalOutcome("webhook", toolName);
     }
 
     const status = readOptionalStringField(body, "status");
@@ -718,7 +777,10 @@ export async function evaluateToolApproval(
       decision: { mode: "webhook", status: "error", approver },
     };
   } catch (error) {
-    if (isTimeoutError(error)) {
+    if (signal?.aborted) {
+      return cancelledApprovalOutcome("webhook", toolName);
+    }
+    if (timedOut || isTimeoutError(error)) {
       return {
         approved: false,
         isError: true,
@@ -734,5 +796,8 @@ export async function evaluateToolApproval(
       message: `Approval webhook request failed for "${toolName}": ${detail}`,
       decision: { mode: "webhook", status: "error" },
     };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onCallerAbort);
   }
 }

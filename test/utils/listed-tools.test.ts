@@ -203,9 +203,14 @@ describe("When decorating a tool for tools/list", () => {
       assert.match(String(summaryDescription(defaultTrue)), /default true/i);
     });
 
-    it("should preserve get_pipeline_job_output.pattern search scope and limit/offset override rules", () => {
+    it("should preserve get_pipeline_job_output.pattern and limit rules in compact mode", () => {
       const listed = decorateToolForList(
         schemaTool("get_pipeline_job_output", {
+          limit: {
+            type: "number",
+            description:
+              "Maximum number of lines to return from the end of the log (default/max: 1000). Ignored when pattern is set.",
+          },
           pattern: {
             type: "string",
             description:
@@ -215,6 +220,12 @@ describe("When decorating a tool for tools/list", () => {
         { ...CONTEXT, compactSchemas: true }
       );
       const props = listed.inputSchema?.properties as Record<string, { description?: string }>;
+      const limitDesc = props.limit.description ?? "";
+      assert.match(limitDesc, /default\/max 1000/i);
+      assert.ok(
+        limitDesc.length <= 60,
+        `Expected compact limit description <= 60 chars, got ${limitDesc.length}`
+      );
       const desc = props.pattern.description ?? "";
       assert.match(desc, /10M/i);
       assert.match(desc, /ignores limit\/offset/i);

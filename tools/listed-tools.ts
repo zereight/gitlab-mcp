@@ -85,6 +85,7 @@ const MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, string>>>
 > = {
   get_pipeline_job_output: {
+    limit: "Max tail lines to return (default/max 1000).",
     pattern: "Search log tail (max 10M chars); ignores limit/offset.",
   },
 };
