@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import pino from "pino";
+import { configureGitLabRequestContext } from "../../auth/request-context.js";
 import { configureSessionStore, setOAuthClient } from "../../auth/session-store.js";
 import {
   APPROVAL_TIMEOUT_DEFAULT_MS,
@@ -20,7 +21,7 @@ import {
   evaluateToolApproval,
   signApprovalWebhookPayload,
 } from "../../tools/approval-gate.js";
-import { createToolCallHandler } from "../../tools/call-tool.js";
+import { createToolCallHandler, resolveEffectiveApprovalTarget } from "../../tools/call-tool.js";
 import { configureToolDispatch } from "../../tools/dispatch.js";
 import {
   configuredToolExposureSettings,
@@ -982,6 +983,127 @@ describe("When evaluating tool approval across modes", () => {
         },
       });
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should return promptly when cancelled during a slow OAuth refresh without waiting for refresh completion", async () => {
+    const logger = pino({ level: "silent" });
+    let dispatchReached = 0;
+    let releaseRefresh!: () => void;
+    const refreshPending = new Promise<string>(resolve => {
+      releaseRefresh = () => resolve("late-refreshed-token");
+    });
+
+    configureSessionStore({ logger, isTrustedRedirectHost: () => false });
+    configureToolDispatch({
+      logger,
+      assertAllowedByPermissionMode: () => {
+        dispatchReached += 1;
+      },
+    });
+    setOAuthClient({
+      hasValidToken: () => false,
+      getAccessToken: () => refreshPending,
+    } as unknown as GitLabOAuth);
+
+    const ac = new AbortController();
+    try {
+      const exposure = createToolExposurePolicy({
+        settings: {
+          ...configuredToolExposureSettings(),
+          toolsetsRaw: "issues",
+          approveToolsRaw: "update_issue",
+        },
+        knownToolNames: new Set(allTools.map(tool => tool.name)),
+      });
+      const toolList = createSessionToolList({
+        logger,
+        exposure,
+        notifyListChanged: async () => undefined,
+      });
+      const handler = createToolCallHandler({
+        logger,
+        exposure,
+        maskingPolicyResolver: undefined,
+        toolList,
+        approvalConfig: { mode: "elicitation", timeoutMs: 5000 },
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async () => ({
+          action: "accept",
+          content: { approve: true, approver: "ops-alice" },
+        }),
+      });
+
+      const startedAt = Date.now();
+      const abortTimer = setTimeout(() => ac.abort("client cancelled"), 25);
+      try {
+        const result = await handler(
+          {
+            params: {
+              name: "update_issue",
+              arguments: { project_id: "123", issue_iid: 1, title: "Must return fast" },
+            },
+          },
+          { mcpReq: { id: 2, signal: ac.signal } }
+        );
+        const elapsedMs = Date.now() - startedAt;
+        assert.equal(dispatchReached, 0);
+        assert.equal(result.isError, true);
+        assert.ok(elapsedMs < 500, `Expected prompt cancel return (<500ms), got ${elapsedMs}ms`);
+      } finally {
+        clearTimeout(abortTimer);
+      }
+    } finally {
+      releaseRefresh();
+      setOAuthClient(null);
+    }
+  });
+
+  it("should resolve the default project when project_id is blank even if group_id is provided on project tools, while keeping group-only dual-scope tools unscoped to default project", () => {
+    const logger = pino({ level: "silent" });
+    configureGitLabRequestContext({
+      logger,
+      getDefaultApiUrl: () => "https://gitlab.example.com/api/v4",
+      getDefaultAllowedProjectIds: () => ["123"],
+      getDispatcherForUrl: () => {
+        throw new Error("unused");
+      },
+      getOAuthAccessToken: () => null,
+    });
+    try {
+      // Project-required tool with blank project_id and extraneous group_id must still report default project 123
+      assert.deepEqual(
+        resolveEffectiveApprovalTarget("update_issue", {
+          project_id: "",
+          group_id: "456",
+          issue_iid: 1,
+        }),
+        { projectId: "123", groupId: "456" }
+      );
+      // Optional-project tool without declared group_id (create_snippet) also falls back to default project 123
+      assert.deepEqual(resolveEffectiveApprovalTarget("create_snippet", { group_id: "456" }), {
+        projectId: "123",
+        groupId: "456",
+      });
+      // Dual-scope tool declaring optional project_id + group_id (download_attachment) must NOT inject default project when group_id is chosen
+      assert.deepEqual(resolveEffectiveApprovalTarget("download_attachment", { group_id: "456" }), {
+        groupId: "456",
+      });
+      // Webhook tool targeting a group must keep only groupId
+      assert.deepEqual(
+        resolveEffectiveApprovalTarget("delete_webhook", { group_id: "456", hook_id: 9 }),
+        { groupId: "456" }
+      );
+    } finally {
+      configureGitLabRequestContext({
+        logger,
+        getDefaultApiUrl: () => "https://gitlab.example.com/api/v4",
+        getDefaultAllowedProjectIds: () => [],
+        getDispatcherForUrl: () => {
+          throw new Error("unused");
+        },
+        getOAuthAccessToken: () => null,
+      });
     }
   });
 });

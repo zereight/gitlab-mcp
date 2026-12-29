@@ -85,6 +85,41 @@ export class ToolCallCancelledError extends Error {
   }
 }
 
+function awaitOrCancel<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  toolName: string
+): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return Promise.reject(new ToolCallCancelledError(toolName));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.catch(() => undefined);
+      reject(new ToolCallCancelledError(toolName));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          reject(new ToolCallCancelledError(toolName));
+        } else {
+          resolve(value);
+        }
+      },
+      error => {
+        signal.removeEventListener("abort", onAbort);
+        reject(signal.aborted ? new ToolCallCancelledError(toolName) : error);
+      }
+    );
+  });
+}
+
 /** Runs one tool. The MCP server and the CLI both call it. */
 export async function handleToolCall(params: any, context: ToolCallContext) {
   const { logger, assertAllowedByPermissionMode } = requireToolDispatchDeps();
@@ -100,17 +135,11 @@ export async function handleToolCall(params: any, context: ToolCallContext) {
 
     // Ensure session is established for every request if cookie authentication is enabled
     if (GITLAB_AUTH_COOKIE_PATH) {
-      await ensureSessionForRequest();
-      if (context.signal?.aborted) {
-        throw new ToolCallCancelledError(params.name);
-      }
+      await awaitOrCancel(ensureSessionForRequest(), context.signal, params.name);
     }
 
     // Lazy OAuth token refresh: only validate/refresh when a tool is actually called
-    await ensureValidOAuthToken();
-    if (context.signal?.aborted) {
-      throw new ToolCallCancelledError(params.name);
-    }
+    await awaitOrCancel(ensureValidOAuthToken(), context.signal, params.name);
 
     // Normalize common parameter aliases that LLMs send
     const args = params.arguments as Record<string, unknown>;

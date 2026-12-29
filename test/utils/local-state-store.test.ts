@@ -318,4 +318,126 @@ describe("When using LocalStateStore", () => {
     const linkedRootStore = createLocalStateStore({ rootDir: linkedRoot, maskValue: undefined });
     assert.throws(() => linkedRootStore.writeJson("ns", "k", { a: 1 }), /Symbolic links/);
   });
+
+  it("should preserve Date values as ISO strings in returned envelopes and on disk", () => {
+    const rootDir = path.join(makeTempDir(), "date-roundtrip-root");
+    const store = createLocalStateStore({ rootDir, maskValue: undefined });
+    const ts = new Date("2026-12-29T12:34:56.789Z");
+
+    const written = store.writeJson("forensics", "dates", {
+      createdAt: ts,
+      nested: [ts],
+    });
+    assert.deepEqual(written.data, {
+      createdAt: "2026-12-29T12:34:56.789Z",
+      nested: ["2026-12-29T12:34:56.789Z"],
+    });
+
+    const loaded = store.readJson<{ createdAt: string; nested: string[] }>("forensics", "dates");
+    assert.ok(loaded);
+    assert.deepEqual(loaded.data, {
+      createdAt: "2026-12-29T12:34:56.789Z",
+      nested: ["2026-12-29T12:34:56.789Z"],
+    });
+
+    const appended = store.appendNdjson("forensics", "date-log", { observedAt: ts });
+    assert.deepEqual(appended.data, { observedAt: "2026-12-29T12:34:56.789Z" });
+    const history = store.readNdjson<{ observedAt: string }>("forensics", "date-log");
+    assert.equal(history.length, 1);
+    assert.equal(history[0].data.observedAt, "2026-12-29T12:34:56.789Z");
+  });
+
+  it("should normalize own toJSON hooks before masking and built-in scrubbing and reject non-JSON top-level values", () => {
+    const baseDir = makeTempDir();
+    const rootDir = path.join(baseDir, "tojson-scrub-root");
+    const secretToken = ["glpat", "-", "tojsonbypass1234567890"].join("");
+    const customSecret = ["INTERNAL", "-", "SECRET", "-", "999"].join("");
+    const configPath = path.join(baseDir, ".gitlab-mcp-mask.json");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        rules: [
+          {
+            id: "custom",
+            type: "regex",
+            pattern: "INTERNAL-SECRET-\\d+",
+            replacement: "[CUSTOM_MASKED]",
+          },
+        ],
+      })
+    );
+    const engine = createMaskingEngine({ enabled: true, configPath, workspaceDir: baseDir });
+    assert.ok(engine);
+
+    // 1. Identity maskValue: own toJSON hook returning a GitLab token must still be scrubbed
+    const identityStore = createLocalStateStore({ rootDir, maskValue: value => value });
+    const hookPayload = {
+      toJSON() {
+        return {
+          token: secretToken,
+          nested: {
+            toJSON() {
+              return secretToken;
+            },
+          },
+        };
+      },
+    };
+    identityStore.writeJson("forensics", "tojson-identity", hookPayload);
+    identityStore.appendNdjson("forensics", "tojson-identity-log", hookPayload);
+
+    const jsonOnDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tojson-identity.json"),
+      "utf8"
+    );
+    const ndjsonOnDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tojson-identity-log.ndjson"),
+      "utf8"
+    );
+    assert.equal(jsonOnDisk.includes(secretToken), false);
+    assert.equal(jsonOnDisk.includes("[REDACTED_TOKEN]"), true);
+    assert.equal(ndjsonOnDisk.includes(secretToken), false);
+    assert.equal(ndjsonOnDisk.includes("[REDACTED_TOKEN]"), true);
+
+    // 2. Active MaskingEngine: custom rules also run against toJSON output
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "tojson-masked", {
+      toJSON() {
+        return { note: customSecret, token: secretToken };
+      },
+    });
+    const maskedDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tojson-masked.json"),
+      "utf8"
+    );
+    assert.equal(maskedDisk.includes(customSecret), false);
+    assert.equal(maskedDisk.includes(secretToken), false);
+    assert.equal(maskedDisk.includes("glpat-"), false);
+    assert.equal(maskedDisk.includes("[CUSTOM_MASKED]"), true);
+
+    // 3. maskValue itself returning an object with a toJSON hook cannot bypass scrubbing
+    const badMaskStore = createLocalStateStore({
+      rootDir,
+      maskValue: () => ({
+        toJSON() {
+          return { leaked: secretToken };
+        },
+      }),
+    });
+    badMaskStore.writeJson("forensics", "tojson-bad-mask", { ok: true });
+    const badMaskDisk = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tojson-bad-mask.json"),
+      "utf8"
+    );
+    assert.equal(badMaskDisk.includes(secretToken), false);
+    assert.equal(badMaskDisk.includes("[REDACTED_TOKEN]"), true);
+
+    // 4. Non-JSON-serializable top-level payloads fail fast instead of writing corrupt envelopes
+    assert.throws(() => identityStore.writeJson("forensics", "undef", undefined), TypeError);
+    assert.throws(() => identityStore.writeJson("forensics", "fn", () => "nope"), TypeError);
+  });
 });

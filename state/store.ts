@@ -6,7 +6,11 @@
  * - Automatically disabled when OAUTH_STATELESS_MODE=true so multi-pod HPA deployments
  *   never diverge across local disks.
  * - Zero native dependencies: atomic-rename versioned JSON and NDJSON files only.
+ *   Intended for single-writer access per state directory; callers using `appendNdjson`
+ *   should supply `maxEntries` to keep atomic full-file rewrites bounded.
  * - Enforces restrictive permissions (0o700 directories, 0o600 files on POSIX).
+ * - Normalizes payloads to pure JSON before masking/scrubbing so Date values become
+ *   ISO timestamps and custom `toJSON()` hooks cannot bypass secret redaction.
  * - Requires callers to wire the active MaskingEngine (`maskValue`, or explicit
  *   `undefined` when masking is disabled) and unconditionally runs built-in
  *   secret scrubbing before persisting any payload to disk.
@@ -58,6 +62,14 @@ function uniqueScrubbedKey(
   }
   nextSuffixByKey.set(baseKey, suffix + 1);
   return `${baseKey}#${suffix}`;
+}
+
+function normalizeJsonPayload(value: unknown): unknown {
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) {
+    throw new TypeError("LocalStateStore payload must be JSON-serializable");
+  }
+  return JSON.parse(serialized) as unknown;
 }
 
 function scrubBuiltinSecrets(value: unknown): unknown {
@@ -385,7 +397,10 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
   }
 
   function prepareData<T>(data: T): T {
-    const masked = maskValue ? maskValue(data) : data;
+    // Normalize through JSON before both masking passes so Date instances become
+    // ISO timestamps and own toJSON() hooks execute before masking/scrubbing.
+    const normalized = normalizeJsonPayload(data);
+    const masked = maskValue ? normalizeJsonPayload(maskValue(normalized)) : normalized;
     return scrubBuiltinSecrets(masked) as T;
   }
 

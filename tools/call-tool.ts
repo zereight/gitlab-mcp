@@ -450,31 +450,46 @@ export function selectToolMaskingEngine(
   });
 }
 
-function resolveEffectiveApprovalTarget(
+export function resolveEffectiveApprovalTarget(
   toolName: string,
   args: Record<string, unknown> | undefined
 ): ApprovalTarget {
   const resources = extractAuditResourceIds(args);
-  if (resources.projectId || resources.groupId) {
+  if (resources.projectId) {
     return {
       projectId: resources.projectId,
       groupId: resources.groupId,
     };
   }
   const inputSchema = allTools.find(tool => tool.name === toolName)?.inputSchema;
+  const properties = inputSchema?.properties as Record<string, unknown> | undefined;
+  const projectIsRequired = inputSchema?.required?.includes("project_id") ?? false;
+  // A dual-scope tool (e.g. download_attachment) declares optional project_id and
+  // group_id as alternatives: do not inject the default project when group_id was chosen.
+  const hasDeclaredAlternativeGroupScope =
+    !projectIsRequired &&
+    resources.groupId !== undefined &&
+    properties !== undefined &&
+    Object.prototype.hasOwnProperty.call(properties, "group_id");
+  if (hasDeclaredAlternativeGroupScope) {
+    return { groupId: resources.groupId };
+  }
   const usesDefault = toolUsesDefaultProject(toolName, inputSchema, {
     hasDefaultProject: Boolean(GITLAB_PROJECT_ID),
     hasAllowedProjectIds: () => getEffectiveAllowedProjectIds().length > 0,
     strictProjectScope: ENABLE_STRICT_PROJECT_SCOPE,
   });
   if (!usesDefault) {
-    return {};
+    return resources.groupId ? { groupId: resources.groupId } : {};
   }
   try {
     const defaultProjectId = getEffectiveProjectId("");
-    return defaultProjectId ? { projectId: defaultProjectId } : {};
+    return {
+      ...(defaultProjectId ? { projectId: defaultProjectId } : {}),
+      ...(resources.groupId ? { groupId: resources.groupId } : {}),
+    };
   } catch {
-    return {};
+    return resources.groupId ? { groupId: resources.groupId } : {};
   }
 }
 

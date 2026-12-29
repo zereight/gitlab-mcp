@@ -312,6 +312,7 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
           name: "update_issue",
           arguments: {
             project_id: "",
+            group_id: "456",
             issue_iid: 1,
             title: "Blocked by webhook",
             _confirmed: true,
@@ -321,6 +322,7 @@ describe("When running the stdio server with human-in-the-loop approval modes", 
         assert.match(readResultText(denied), /change freeze/);
         assert.equal(mockGitLab.getIssuePutCount(), 0);
         assert.equal(webhookPayloads[0]?.project_id, "123");
+        assert.equal(webhookPayloads[0]?.group_id, "456");
 
         allowWebhook = true;
         const approved = await client.callTool({
