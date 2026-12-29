@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Request, Response } from "undici";
 import {
+  isNonReplayableBody,
   runWithoutTransientRetry,
   wrapWithTransientRetry,
   type FetchFn,
@@ -198,16 +199,22 @@ describe("wrapWithTransientRetry", () => {
   });
 
   it("does not retry permanent errors in catch path", async () => {
+    const tlsErr = Object.assign(new Error("self-signed certificate"), {
+      code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+    });
+    const sslErr = Object.assign(new Error("wrong version number"), {
+      code: "ERR_SSL_WRONG_VERSION_NUMBER",
+    });
     let calls = 0;
     const baseFetch: FetchFn = async () => {
       calls++;
       if (calls === 1) {
         throw new TypeError("Invalid URL");
       }
-      const tlsErr = Object.assign(new Error("self-signed certificate"), {
-        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-      });
-      throw new TypeError("fetch failed", { cause: tlsErr });
+      if (calls === 2) {
+        throw new TypeError("fetch failed", { cause: tlsErr });
+      }
+      throw new TypeError("fetch failed", { cause: sslErr });
     };
     const { delays, sleep } = makeSleepRecorder();
     const fetch = wrapWithTransientRetry(baseFetch, {
@@ -221,6 +228,41 @@ describe("wrapWithTransientRetry", () => {
     assert.equal(calls, 1);
     await assert.rejects(() => fetch("https://gitlab.example/api/v4/user"), /fetch failed/);
     assert.equal(calls, 2);
+    await assert.rejects(() => fetch("https://gitlab.example/api/v4/user"), /fetch failed/);
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, []);
+  });
+
+  it("treats async-iterable bodies as non-replayable", async () => {
+    const asyncIterable = {
+      async *[Symbol.asyncIterator]() {
+        yield "chunk";
+      },
+    };
+    assert.equal(isNonReplayableBody(asyncIterable), true);
+    assert.equal(isNonReplayableBody(Buffer.from("ok")), false);
+    assert.equal(isNonReplayableBody(new URLSearchParams({ a: "1" })), false);
+    assert.equal(isNonReplayableBody(new FormData()), false);
+
+    let calls = 0;
+    const baseFetch: FetchFn = async () => {
+      calls++;
+      return new Response("busy", { status: 503 });
+    };
+    const { delays, sleep } = makeSleepRecorder();
+    const fetch = wrapWithTransientRetry(baseFetch, {
+      getMaxAttempts: () => 3,
+      getBaseDelayMs: () => 100,
+      getMaxDelayMs: () => 1000,
+      sleep,
+    });
+
+    const res = await fetch("https://gitlab.example/api/v4/user", {
+      method: "GET",
+      body: asyncIterable as any,
+    });
+    assert.equal(res.status, 503);
+    assert.equal(calls, 1);
     assert.deepEqual(delays, []);
   });
 
@@ -287,7 +329,7 @@ describe("retry and remote-auth timeout config getters", () => {
         assert.equal(getRemoteAuthTimeoutMs(), 15_000);
         assert.equal(getRetryMaxAttempts(), 3);
         assert.equal(getRetryBaseDelayMs(), 1_000);
-        assert.equal(getRetryMaxDelayMs(), 15_000);
+        assert.equal(getRetryMaxDelayMs(), 5_000);
       }
 
       process.env.GITLAB_RETRY_MAX_ATTEMPTS = "999";

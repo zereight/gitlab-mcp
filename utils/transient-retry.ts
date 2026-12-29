@@ -18,18 +18,19 @@ export function runWithoutTransientRetry<T>(fn: () => T): T {
   return transientRetryDisabledStorage.run(true, fn);
 }
 
-function hasCallableMethod(body: object, name: string): boolean {
+function hasCallableMethod(body: object, name: string | symbol): boolean {
   return name in body && typeof Reflect.get(body, name) === "function";
 }
 
 /**
- * Detect request bodies that cannot be replayed (streams).
+ * Detect request bodies that cannot be replayed (streams and async iterables).
  */
 export function isNonReplayableBody(body: unknown): boolean {
   if (!body || typeof body !== "object") return false;
   if (hasCallableMethod(body, "pipe")) return true;
   if (hasCallableMethod(body, "read")) return true;
   if (hasCallableMethod(body, "getReader")) return true;
+  if (hasCallableMethod(body, Symbol.asyncIterator)) return true;
   return false;
 }
 
@@ -39,14 +40,12 @@ const PERMANENT_ERROR_CODES = new Set([
   "ERR_INVALID_URL",
   "ERR_UNSUPPORTED_PROTOCOL",
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-  "CERT_HAS_EXPIRED",
-  "CERT_NOT_YET_VALID",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
   "UNABLE_TO_GET_ISSUER_CERT",
   "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
 ]);
+const PERMANENT_ERROR_PREFIXES = ["CERT_", "ERR_TLS_", "ERR_SSL_", "ERR_OSSL_"];
 const TRANSIENT_ERROR_CODES = new Set([
   "ECONNRESET",
   "ECONNREFUSED",
@@ -69,11 +68,18 @@ function getErrorCode(err: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
+function isPermanentErrorCode(code: string): boolean {
+  return (
+    PERMANENT_ERROR_CODES.has(code) ||
+    PERMANENT_ERROR_PREFIXES.some(prefix => code.startsWith(prefix))
+  );
+}
+
 function isTransientFetchError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const cause = Reflect.get(error, "cause");
   const code = getErrorCode(error) ?? getErrorCode(cause);
-  if (code && PERMANENT_ERROR_CODES.has(code)) return false;
+  if (code && isPermanentErrorCode(code)) return false;
   if (code && TRANSIENT_ERROR_CODES.has(code)) return true;
   return error instanceof TypeError && error.message.startsWith("fetch failed");
 }

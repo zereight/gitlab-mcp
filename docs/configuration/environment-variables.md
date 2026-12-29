@@ -1599,13 +1599,15 @@ Maximum single backoff or `Retry-After` delay in milliseconds. If an upstream
 `Retry-After` header exceeds this cap, the response is returned immediately
 without retrying early.
 
-Default: `15000` (valid range: `0`–`2147483647`).
+Default: `5000` (valid range: `0`–`2147483647`).
 
 ### `GITLAB_REMOTE_AUTH_TIMEOUT_MS`
 
-Timeout in milliseconds for validating incoming remote-auth tokens against
-GitLab (`/user`, falling back to `/job` on non-OK responses for `JOB-TOKEN`).
-Transient retries are bypassed for this check.
+Timeout in milliseconds for validating incoming header-auth tokens
+(`Private-Token`, `JOB-TOKEN`, or `Authorization: Bearer`) against GitLab
+(`/user`, falling back to `/job` on non-OK responses for `JOB-TOKEN`) in
+`REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH` mode. Transient retries are
+bypassed for this check.
 
 Default: `15000` (valid range: `100`–`2147483647`).
 

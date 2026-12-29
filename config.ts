@@ -391,7 +391,7 @@ export function getRetryBaseDelayMs(): number {
   return parseBoundedIntEnv(process.env.GITLAB_RETRY_BASE_DELAY_MS, 1_000, 0, MAX_TIMEOUT_MS);
 }
 
-/** Maximum single backoff / Retry-After delay in ms (default 15000ms). */
+/** Maximum single backoff / Retry-After delay in ms (default 5000ms). */
 export function getRetryMaxDelayMs(): number {
-  return parseBoundedIntEnv(process.env.GITLAB_RETRY_MAX_DELAY_MS, 15_000, 0, MAX_TIMEOUT_MS);
+  return parseBoundedIntEnv(process.env.GITLAB_RETRY_MAX_DELAY_MS, 5_000, 0, MAX_TIMEOUT_MS);
 }
