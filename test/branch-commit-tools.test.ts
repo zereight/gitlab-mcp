@@ -266,7 +266,7 @@ describe("branch and commit tools", () => {
     });
   });
 
-  test("get_commit asks for stats only when told to", async () => {
+  test("get_commit forwards stats when provided and omits it when unset", async () => {
     const seen = serve("get", `${commitsPath}/${SHA}`, {
       ...COMMIT,
       stats: { additions: 1, deletions: 1, total: 2 },
@@ -276,10 +276,12 @@ describe("branch and commit tools", () => {
     const commit = JSON.parse(
       ok(await callTool("get_commit", { project_id: PROJECT, sha: SHA, stats: true }, env))
     );
+    ok(await callTool("get_commit", { project_id: PROJECT, sha: SHA, stats: false }, env));
 
     assert.equal(commit.stats.total, 2);
     assert.equal(seen[0].url.searchParams.has("stats"), false);
     assert.equal(seen[1].url.searchParams.get("stats"), "true");
+    assert.equal(seen[2].url.searchParams.get("stats"), "false");
   });
 
   test("get_commit_diff makes one unpaged request by default", async () => {
