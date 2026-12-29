@@ -60,6 +60,7 @@ describe("live: get_commit stats", { skip: SKIP_REASON }, () => {
       GITLAB_API_URL,
       GITLAB_TOOLSETS: "branches",
       GITLAB_PERMISSION_MODE: "readonly",
+      GITLAB_DENIED_TOOLS_REGEX: "",
       GITLAB_PROJECT_ID: "",
       GITLAB_ALLOWED_PROJECT_IDS: String(TEST_PROJECT_ID),
       ENABLE_STRICT_PROJECT_SCOPE: "false",
