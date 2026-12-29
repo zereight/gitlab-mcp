@@ -95,6 +95,8 @@ describe("check-module-cycles", () => {
     assert.equal(groupOf("config-tool-profile.ts"), "config");
     assert.equal(groupOf("config-personal-access-token.ts"), "config");
     assert.equal(groupOf("customSchemas.ts"), "schemas");
+    assert.equal(groupOf("schemas.ts"), "schemas");
+    assert.equal(groupOf("schemas/work-items.ts"), "schemas");
     assert.equal(groupOf("tools/registry.ts"), "tools");
     assert.equal(groupOf("utils/logger.ts"), "utils");
     assert.equal(groupOf("cli-command.ts"), "cli-command.ts");

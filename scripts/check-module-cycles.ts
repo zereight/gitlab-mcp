@@ -10,7 +10,7 @@
  *             config.ts, deprecated-env.ts, cli-boolean-flags.ts, removed-config.ts,
  *             config-tool-profile.ts, config-personal-access-token.ts, config-redirect-uris.ts
  *   tools   = tools/
- *   schemas = schemas.ts, customSchemas.ts
+ *   schemas = schemas.ts, customSchemas.ts, schemas/
  *   utils   = utils/
  *   server  = server/
  *   cli     = cli/
@@ -91,7 +91,7 @@ export function groupOf(file: string): string {
   if (file.startsWith("auth/") || file.startsWith("stateless/")) return "auth";
   if (/^(oauth[^/]*|auth-[^/]*)\.ts$/.test(file)) return "auth";
   if (CONFIG_ROOT_FILES.has(file)) return "config";
-  if (SCHEMA_ROOT_FILES.has(file)) return "schemas";
+  if (SCHEMA_ROOT_FILES.has(file) || file.startsWith("schemas/")) return "schemas";
   const [top] = file.split("/");
   if (file.includes("/") && DIRECTORY_GROUPS.has(top)) return top;
   return file;
