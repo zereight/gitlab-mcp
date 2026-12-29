@@ -29,6 +29,7 @@ export class MockGitLabServer {
   private server: Server | null = null;
   private config: MockGitLabConfig;
   private requestCount = 0;
+  private issuePutCount = 0;
   private customRouter: express.Router;
   private customHandlers = new Map<string, Handler>();
   // Root-level dynamic router (for OAuth paths not under /api/v4)
@@ -480,6 +481,7 @@ export class MockGitLabServer {
     this.app.put(
       "/api/v4/projects/:projectId/issues/:issue_iid",
       (req: AuthenticatedRequest, res: Response) => {
+        this.issuePutCount += 1;
         const issueIid = parseInt(req.params.issue_iid);
         const projectId = req.params.projectId;
         const storeKey = `${projectId}:${issueIid}`;
@@ -758,6 +760,14 @@ export class MockGitLabServer {
 
   getRequestCount(): number {
     return this.requestCount;
+  }
+
+  getIssuePutCount(): number {
+    return this.issuePutCount;
+  }
+
+  resetIssuePutCount(): void {
+    this.issuePutCount = 0;
   }
 }
 

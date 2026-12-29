@@ -1,4 +1,4 @@
-import { isExcludedBySlimProfile } from "./tool-profile.js";
+import { isExcludedBySlimProfile, isIncludedInMicroProfile } from "./tool-profile.js";
 
 /** Meta tools re-added after every toolset filter so progressive disclosure stays available. */
 export const ALWAYS_LISTED_META_TOOLS: readonly string[] = ["discover_tools", "help"];
@@ -11,6 +11,8 @@ export interface ExposedToolSelection<T extends { readonly name: string }> {
   readonly deniedToolsRegex: RegExp | undefined;
   readonly hiddenToolNames: ReadonlySet<string>;
   readonly applySlimProfile: boolean;
+  /** When true, replaces the default core base with MICRO_PROFILE_INCLUDED_TOOLS. */
+  readonly applyMicroProfile?: boolean;
   /**
    * When false, GITLAB_TOOLS cannot add the tool.
    * Explicit-only tools stay off unless their toolset is already selected.
@@ -22,7 +24,9 @@ export function selectExposedTools<T extends { readonly name: string }>(
   input: ExposedToolSelection<T>
 ): T[] {
   const additiveAllowed = input.isAdditiveEnablementAllowed ?? (() => true);
-  const toolsAfterToolsets = input.tools.filter(tool => input.isInEnabledToolset(tool.name));
+  const toolsAfterToolsets = input.applyMicroProfile
+    ? input.tools.filter(tool => isIncludedInMicroProfile(tool.name))
+    : input.tools.filter(tool => input.isInEnabledToolset(tool.name));
   const toolsetToolNames = new Set(toolsAfterToolsets.map(tool => tool.name));
   const toolsAfterIndividual = [
     ...toolsAfterToolsets,

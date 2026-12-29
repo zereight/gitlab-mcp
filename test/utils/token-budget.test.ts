@@ -208,7 +208,10 @@ describe("When reading the budget fixture", () => {
     const raw = rawFixture() as { profiles: Record<string, unknown> };
     raw.profiles.readOnly = raw.profiles.readonly;
     delete raw.profiles.readonly;
-    assert.throws(() => parseBudgetFixture(raw), /must have exactly all, default, readonly, slim/);
+    assert.throws(
+      () => parseBudgetFixture(raw),
+      /must have exactly all, default, micro, readonly, slim/
+    );
   });
 
   it("should reject a total that does not match its parts", () => {

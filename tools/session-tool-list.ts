@@ -67,6 +67,7 @@ export function createSessionToolList({
     jmespathArgumentDescription: JMESPATH_TOOL_ARGUMENT_DESCRIPTION,
     listSummaryDefault: GITLAB_MCP_LIST_SUMMARY_DEFAULT,
     enableMcpApps: GITLAB_ENABLE_MCP_APPS,
+    compactSchemas: exposedToolSelection.applyMicroProfile === true,
   };
   const listedToolsCache: { revision: number } = { revision: 0 };
   const decorateListedTools = (tools: readonly (typeof filteredTools)[number][]) =>
