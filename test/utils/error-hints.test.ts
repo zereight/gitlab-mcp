@@ -8,10 +8,13 @@ import {
   FILE_NOT_FOUND_HINT,
   GROUP_NOT_FOUND_HINT,
   hasRecoveryHint,
+  LABEL_NOT_FOUND_HINT,
   PROJECT_ID_NOT_FOUND_HINT,
   PROJECT_NOT_FOUND_HINT,
   recoveryHintFor,
   TAG_NOT_FOUND_HINT,
+  VARIABLE_NOT_FOUND_HINT,
+  WIKI_PAGE_NOT_FOUND_HINT,
   withRecoveryHint,
 } from "../../utils/error-hints.js";
 
@@ -273,6 +276,63 @@ describe("When a GitLab lookup by branch, commit, file, or tag name is not found
 
   it("should leave a message that already has a Next line unchanged", () => {
     const message = `GitLab API error: 404 Not Found\n{"message":"404 Branch Not Found"}\nNext: ${BRANCH_NOT_FOUND_HINT}`;
+
+    assert.equal(appendRecoveryHint(message), message);
+  });
+});
+
+describe("When a GitLab lookup by label, wiki slug, or variable key is not found", () => {
+  const cases = [
+    {
+      body: "404 Label Not Found",
+      hint: LABEL_NOT_FOUND_HINT,
+      argument: "label_id",
+      lister: "list_labels",
+    },
+    {
+      body: "404 Wiki Page Not Found",
+      hint: WIKI_PAGE_NOT_FOUND_HINT,
+      argument: "slug",
+      lister: "list_wiki_pages",
+    },
+    {
+      body: "404 Variable Not Found",
+      hint: VARIABLE_NOT_FOUND_HINT,
+      argument: "key",
+      lister: "list_project_variables",
+    },
+    {
+      body: "404 GroupVariable Not Found",
+      hint: VARIABLE_NOT_FOUND_HINT,
+      argument: "key",
+      lister: "list_group_variables",
+    },
+  ];
+
+  for (const { body, hint, argument, lister } of cases) {
+    it(`should name ${argument} and ${lister} for a ${body} body, not project_id or the iid`, () => {
+      const message = `GitLab API error: 404 Not Found\n{"message":"${body}"}`;
+
+      assert.equal(recoveryHintFor(message), hint);
+      assert.match(hint, new RegExp(argument));
+      assert.match(hint, new RegExp(lister));
+      assert.doesNotMatch(hint, /project_id|resource iid/);
+      assert.equal(appendRecoveryHint(message), `${message}\nNext: ${hint}`);
+    });
+  }
+
+  it("should name environment_scope in the variable hint", () => {
+    assert.match(VARIABLE_NOT_FOUND_HINT, /environment_scope/);
+    assert.match(VARIABLE_NOT_FOUND_HINT, /list_project_variables/);
+    assert.match(VARIABLE_NOT_FOUND_HINT, /list_group_variables/);
+  });
+
+  it("should name list_group_wiki_pages in the wiki hint", () => {
+    assert.match(WIKI_PAGE_NOT_FOUND_HINT, /list_group_wiki_pages/);
+  });
+
+  it("should leave a message that already has a Next line unchanged", () => {
+    const message = `GitLab API error: 404 Not Found\n{"message":"404 Label Not Found"}\nNext: ${LABEL_NOT_FOUND_HINT}`;
 
     assert.equal(appendRecoveryHint(message), message);
   });
