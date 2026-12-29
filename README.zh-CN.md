@@ -178,6 +178,7 @@ GitLab 合并请求、议题和流水线走此 MCP（@zereight/mcp-gitlab）。
 | ---- | -----: | --------: | ---------------: |
 | 默认（`core` + `discover_tools` + `help`） | 40 | 48,809 | 10,588 |
 | `GITLAB_TOOL_PROFILE=slim` | 39 | 47,801 | 10,371 |
+| `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
 | `GITLAB_TOOLSETS=all` | 291 | 303,566 | 65,561 |
 
 更改描述或 schema 后，用 `npm run build && npm run test:mock`（`test/tools-list-budget.test.ts`）重新测量。
@@ -265,7 +266,7 @@ command = lib.getExe inputs.gitlab-mcp.packages.${system}.default;
 
 示例使用 `zereight-mcp-gitlab`，这是比旧的 `mcp-gitlab` 更不容易冲突的别名。如果 MCP 客户端找不到它，请使用 `which zereight-mcp-gitlab` 输出的绝对路径。
 
-如果不想全局安装，请将 `npx` 固定到上一个稳定版本（即文档推荐的版本），例如 `npx -y @zereight/mcp-gitlab@3.5.2`。如果设置了 `GITLAB_MASKING_ENABLED`，请使用 2.3.29 或更高版本（或 `@latest`）：更早的版本会以明文返回 GitLab 标记为 masked 或 hidden 的 CI/CD 变量值。如果始终想使用最新版本，请改用 `npx -y @zereight/mcp-gitlab@latest`。如需在下一个稳定版本发布前试用已合并到 `main` 的修复，请使用 `npx -y @zereight/mcp-gitlab@next`（预发布版本，不适用于生产环境）。有新版本发布时，服务器会在启动时通过 stderr 提示（可用 `GITLAB_DISABLE_VERSION_CHECK=true` 关闭）。
+如果不想全局安装，请将 `npx` 固定到上一个稳定版本（即文档推荐的版本），例如 `npx -y @zereight/mcp-gitlab@3.5.3`。如果设置了 `GITLAB_MASKING_ENABLED`，请使用 2.3.29 或更高版本（或 `@latest`）：更早的版本会以明文返回 GitLab 标记为 masked 或 hidden 的 CI/CD 变量值。如果始终想使用最新版本，请改用 `npx -y @zereight/mcp-gitlab@latest`。如需在下一个稳定版本发布前试用已合并到 `main` 的修复，请使用 `npx -y @zereight/mcp-gitlab@next`（预发布版本，不适用于生产环境）。有新版本发布时，服务器会在启动时通过 stderr 提示（可用 `GITLAB_DISABLE_VERSION_CHECK=true` 关闭）。
 
 #### Claude Desktop 一键安装（MCP Bundle）
 
@@ -309,7 +310,11 @@ v2.3.1 之后的每个 GitHub Release 都附带 `gitlab-mcp.mcpb` [MCP Bundle](h
 - `--enable-mcp-apps=true` - 可选试点：暴露 MCP Apps 流水线视图资源（`ui://gitlab-mcp/pipeline-viewer`）并为 `get_pipeline` 附加 `_meta.ui` 元数据（替代 `GITLAB_ENABLE_MCP_APPS`，默认关闭）
 - `--audit-log=true` - 可选的 MCP 工具调用 NDJSON 审计日志，供 SIEM 采集（替代 `GITLAB_AUDIT_LOG`，默认关闭）
 - `--audit-log-file` - 将审计行追加到该文件；未设置时写入 stderr 的 NDJSON，绝不写入 stdout（替代 `GITLAB_AUDIT_LOG_FILE`）
-- `--tool-profile` - `full`（默认）或 `slim`。`slim` 会从初始列表中移除 draft note、表情回应、标签、CI 目录工具以及 `create_group`。仅当 `GITLAB_TOOLSETS` 设置为非空白值时忽略（替代 `GITLAB_TOOL_PROFILE`）
+- `--tool-profile` - `full`（默认）、`slim` 或 `micro`。`slim` 会从初始列表中移除 draft note、表情回应、标签、CI 目录工具以及 `create_group`；`micro` 面向小上下文本地 LLM 仅暴露 12 个核心工具（`tools/list` `2,803` token，精简描述），并保留 `discover_tools` 按需启用。仅当 `GITLAB_TOOLSETS` 设置为非空白值时忽略（替代 `GITLAB_TOOL_PROFILE`）
+- `--approval-mode` - `GITLAB_TOOL_POLICY_APPROVE` 的审批模式：`self-confirm`（默认）、`elicitation`（MCP 表单 elicitation，客户端不支持时默认拒绝）或 `webhook`（替代 `GITLAB_APPROVAL_MODE`）
+- `--approval-webhook-url` / `--approval-webhook-secret` / `--approval-timeout-ms` - 审批 webhook 地址（非回环地址必须 HTTPS）、可选 HMAC-SHA256 密钥（支持 `*_FILE`）以及超时时间 `5000`–`600000` 毫秒（替代 `GITLAB_APPROVAL_WEBHOOK_URL` / `GITLAB_APPROVAL_WEBHOOK_SECRET` / `GITLAB_APPROVAL_TIMEOUT_MS`）
+- `--client-cert-path` / `--client-key-path` / `--client-key-passphrase` - mTLS 客户端证书与私钥路径，以及可选加密私钥口令（支持 `*_FILE`）（替代 `GITLAB_CLIENT_CERT_PATH` / `GITLAB_CLIENT_KEY_PATH` / `GITLAB_CLIENT_KEY_PASSPHRASE`）
+- `--state-dir` - 可选的本地状态目录；默认不启用，且在 `OAUTH_STATELESS_MODE=true` 下自动禁用（替代 `GITLAB_MCP_STATE_DIR`）
 
 如果已经设置了 `GITLAB_TOOLSETS` 或 `--toolsets`，请把 `wiki`、`milestones` 或 `pipelines` 追加到该列表，不要整段替换。如果已经设置了 `GITLAB_TOOLS` 或 `--tools`，请把 `validate_ci_lint` 和 `validate_project_ci_lint` 追加到该列表，不要整段替换。显式列表会替换默认的 `core` toolset，不会合并。
 

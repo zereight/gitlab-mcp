@@ -24,6 +24,11 @@ export interface ListedToolDecorationContext {
   readonly listSummaryDefault?: boolean;
   /** GITLAB_ENABLE_MCP_APPS: attach `_meta.ui` links for MCP Apps-enabled tools. */
   readonly enableMcpApps?: boolean;
+  /**
+   * GITLAB_TOOL_PROFILE=micro: shorten verbose tool and property descriptions while keeping
+   * all parameter names, types, enums, defaults, and required fields intact.
+   */
+  readonly compactSchemas?: boolean;
 }
 
 export interface ListedToolUiMeta {
@@ -69,6 +74,23 @@ function withConfirmedArgument(
   };
 }
 
+const MICRO_MAX_TOOL_DESCRIPTION_CHARS = 140;
+const MICRO_MAX_PROPERTY_DESCRIPTION_CHARS = 60;
+const LIST_SUMMARY_COMPACT_DEFAULT_FALSE_DESCRIPTION =
+  "Compact fields (default false; pass true to summarize).";
+const LIST_SUMMARY_COMPACT_DEFAULT_TRUE_DESCRIPTION =
+  "Compact fields (default true; pass false for full JSON).";
+const JMESPATH_COMPACT_DESCRIPTION = "Optional JMESPath expression to filter JSON output.";
+const MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  get_pipeline_job_output: {
+    limit: "Max tail lines to return (default/max 1000).",
+    pattern: "Search log tail (max 10M chars); ignores limit/offset.",
+  },
+};
+const NON_SENTENCE_ABBREVIATIONS = new Set(["e.g.", "i.e.", "etc.", "vs.", "mr.", "ms.", "dr."]);
+
 function withJmespathArgument(
   schema: Record<string, unknown>,
   context: ListedToolDecorationContext
@@ -77,9 +99,14 @@ function withJmespathArgument(
   if (context.jmespathArgument in properties) {
     return schema;
   }
+  const description =
+    context.compactSchemas === true &&
+    context.jmespathArgumentDescription.length > MICRO_MAX_PROPERTY_DESCRIPTION_CHARS
+      ? JMESPATH_COMPACT_DESCRIPTION
+      : context.jmespathArgumentDescription;
   properties[context.jmespathArgument] = {
     type: "string",
-    description: context.jmespathArgumentDescription,
+    description,
   };
   return { ...schema, properties };
 }
@@ -95,18 +122,126 @@ function withSummaryArgument(
   if (LIST_SUMMARY_ARGUMENT in schema.properties) {
     return schema;
   }
+  const defaultsToTrue =
+    context.listSummaryDefault === true && toolUsesListSummaryDefault(toolName);
+  const description =
+    context.compactSchemas === true
+      ? defaultsToTrue
+        ? LIST_SUMMARY_COMPACT_DEFAULT_TRUE_DESCRIPTION
+        : LIST_SUMMARY_COMPACT_DEFAULT_FALSE_DESCRIPTION
+      : defaultsToTrue
+        ? LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION
+        : LIST_SUMMARY_ARGUMENT_DESCRIPTION;
   return {
     ...schema,
     properties: {
       ...schema.properties,
       [LIST_SUMMARY_ARGUMENT]: {
         type: "boolean",
-        description:
-          context.listSummaryDefault === true && toolUsesListSummaryDefault(toolName)
-            ? LIST_SUMMARY_ARGUMENT_DEFAULT_TRUE_DESCRIPTION
-            : LIST_SUMMARY_ARGUMENT_DESCRIPTION,
+        description,
       },
     },
+  };
+}
+
+function endsWithAbbreviation(text: string, periodIndex: number): boolean {
+  let start = periodIndex;
+  while (start > 0) {
+    const ch = text[start - 1];
+    if (ch === " " || ch === "(" || ch === "[" || ch === '"' || ch === "'") {
+      break;
+    }
+    start -= 1;
+  }
+  const token = text.slice(start, periodIndex + 1).toLowerCase();
+  return NON_SENTENCE_ABBREVIATIONS.has(token);
+}
+
+function compactDescriptionText(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  // Linear scan for the first top-level sentence boundary (no backtracking regex),
+  // ignoring periods inside parentheses and common abbreviations like "e.g." / "i.e.".
+  let parenDepth = 0;
+  let sentenceEnd = -1;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) {
+        parenDepth -= 1;
+      }
+      continue;
+    }
+    if (parenDepth === 0 && (ch === "." || ch === "!" || ch === "?")) {
+      const next = normalized[i + 1];
+      if (
+        (next === undefined || next === " ") &&
+        !(ch === "." && endsWithAbbreviation(normalized, i))
+      ) {
+        sentenceEnd = i + 1;
+        break;
+      }
+    }
+  }
+  const candidate = sentenceEnd > 0 ? normalized.slice(0, sentenceEnd) : normalized;
+  if (candidate.length <= maxChars) {
+    return candidate;
+  }
+
+  let cut = candidate.slice(0, maxChars - 1);
+  // Avoid leaving an unclosed parenthetical fragment such as "... (e.g." or "... (default: 0".
+  const lastOpenParen = cut.lastIndexOf("(");
+  const lastCloseParen = cut.lastIndexOf(")");
+  if (lastOpenParen > lastCloseParen && lastOpenParen >= 16) {
+    cut = cut.slice(0, lastOpenParen);
+  } else {
+    const lastSpace = cut.lastIndexOf(" ");
+    if (lastSpace >= Math.floor(maxChars * 0.6)) {
+      cut = cut.slice(0, lastSpace);
+    }
+  }
+  return `${cut.replace(/[\s,;:-]+$/, "")}…`;
+}
+
+function compactInputSchemaDescriptions(
+  schema: Record<string, unknown>,
+  toolName: string
+): Record<string, unknown> {
+  if (!isRecord(schema.properties)) {
+    return schema;
+  }
+  const overrides = Object.prototype.hasOwnProperty.call(
+    MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES,
+    toolName
+  )
+    ? MICRO_COMPACT_PROPERTY_DESCRIPTION_OVERRIDES[toolName]
+    : undefined;
+  const compactedProperties: Record<string, unknown> = {};
+  for (const [key, propValue] of Object.entries(schema.properties)) {
+    if (isRecord(propValue) && typeof propValue.description === "string") {
+      const override =
+        overrides !== undefined && Object.prototype.hasOwnProperty.call(overrides, key)
+          ? overrides[key]
+          : undefined;
+      compactedProperties[key] = {
+        ...propValue,
+        description:
+          override ??
+          compactDescriptionText(propValue.description, MICRO_MAX_PROPERTY_DESCRIPTION_CHARS),
+      };
+    } else {
+      compactedProperties[key] = propValue;
+    }
+  }
+  return {
+    ...schema,
+    properties: compactedProperties,
   };
 }
 
@@ -118,18 +253,28 @@ function decorateInputSchema(
   if (!isRecord(schema)) {
     return undefined;
   }
-  return withSummaryArgument(
+  const decorated = withSummaryArgument(
     withJmespathArgument(withConfirmedArgument(cloneSchema(schema), toolName, context), context),
     toolName,
     context
   );
+  return context.compactSchemas ? compactInputSchemaDescriptions(decorated, toolName) : decorated;
 }
 
-export function decorateToolForList<T extends { readonly name: string; inputSchema?: unknown }>(
+export function decorateToolForList<
+  T extends { readonly name: string; readonly description?: string; inputSchema?: unknown },
+>(
   tool: T,
   context: ListedToolDecorationContext
 ): T & { annotations: ListedToolAnnotations; _meta?: ListedToolUiMeta } {
   const inputSchema = decorateInputSchema(tool.inputSchema, tool.name, context);
+  const compactTool =
+    context.compactSchemas && typeof tool.description === "string"
+      ? {
+          ...tool,
+          description: compactDescriptionText(tool.description, MICRO_MAX_TOOL_DESCRIPTION_CHARS),
+        }
+      : tool;
 
   const annotations: ListedToolAnnotations = { openWorldHint: true };
   if (context.readOnlyToolNames.has(tool.name)) {
@@ -153,18 +298,20 @@ export function decorateToolForList<T extends { readonly name: string; inputSche
       : undefined;
 
   if (inputSchema && uiMeta) {
-    return { ...tool, inputSchema, annotations, _meta: uiMeta };
+    return { ...compactTool, inputSchema, annotations, _meta: uiMeta };
   }
   if (inputSchema) {
-    return { ...tool, inputSchema, annotations };
+    return { ...compactTool, inputSchema, annotations };
   }
   if (uiMeta) {
-    return { ...tool, annotations, _meta: uiMeta };
+    return { ...compactTool, annotations, _meta: uiMeta };
   }
-  return { ...tool, annotations };
+  return { ...compactTool, annotations };
 }
 
-export function decorateToolsForList<T extends { readonly name: string; inputSchema?: unknown }>(
+export function decorateToolsForList<
+  T extends { readonly name: string; readonly description?: string; inputSchema?: unknown },
+>(
   tools: readonly T[],
   context: ListedToolDecorationContext
 ): Array<ReturnType<typeof decorateToolForList<T>>> {

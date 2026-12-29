@@ -2,6 +2,13 @@ import { parseCliArgs } from "./cli-boolean-flags.js";
 import { assertNoRemovedConfig } from "./removed-config.js";
 import { parseToolProfile } from "./config-tool-profile.js";
 import {
+  parseApprovalMode,
+  parseApprovalTimeoutMs,
+  readApprovalWebhookSecretFile,
+  resolveApprovalWebhookSecret,
+} from "./config-approval.js";
+import { readMtlsSecretFile, resolveMtlsPassphrase } from "./config-mtls.js";
+import {
   readPersonalAccessTokenFile,
   resolvePersonalAccessToken,
 } from "./config-personal-access-token.js";
@@ -115,6 +122,33 @@ export const GITLAB_TOOL_POLICY_HIDDEN_RAW = getConfig(
   "tool-policy-hidden",
   "GITLAB_TOOL_POLICY_HIDDEN"
 );
+
+// Human-in-the-loop approval gate for tools in GITLAB_TOOL_POLICY_APPROVE.
+// Default "self-confirm" preserves v3 _confirmed: true compatibility.
+export const GITLAB_APPROVAL_MODE = parseApprovalMode(
+  getConfig("approval-mode", "GITLAB_APPROVAL_MODE")
+);
+export const GITLAB_APPROVAL_WEBHOOK_URL = getConfig(
+  "approval-webhook-url",
+  "GITLAB_APPROVAL_WEBHOOK_URL"
+);
+export const GITLAB_APPROVAL_WEBHOOK_SECRET = resolveApprovalWebhookSecret({
+  cliSecret: cliArgs["approval-webhook-secret"],
+  envSecret: process.env.GITLAB_APPROVAL_WEBHOOK_SECRET,
+  filePath:
+    cliArgs["approval-webhook-secret-file"] || process.env.GITLAB_APPROVAL_WEBHOOK_SECRET_FILE,
+  readFile: readApprovalWebhookSecretFile,
+  warn: warnIgnoredPersonalAccessTokenFile,
+});
+export const GITLAB_APPROVAL_TIMEOUT_MS = parseApprovalTimeoutMs(
+  getConfig("approval-timeout-ms", "GITLAB_APPROVAL_TIMEOUT_MS")
+);
+
+/**
+ * Opt-in local directory for stateful features (flaky-test history, local indexes).
+ * Unset by default (zero disk writes). Automatically disabled when OAUTH_STATELESS_MODE=true.
+ */
+export const GITLAB_MCP_STATE_DIR = getConfig("state-dir", "GITLAB_MCP_STATE_DIR");
 
 // ---------------------------------------------------------------------------
 // Transport
@@ -319,6 +353,15 @@ export const NODE_TLS_REJECT_UNAUTHORIZED = getConfig(
   "NODE_TLS_REJECT_UNAUTHORIZED"
 );
 export const GITLAB_CA_CERT_PATH = getConfig("ca-cert-path", "GITLAB_CA_CERT_PATH");
+export const GITLAB_CLIENT_CERT_PATH = getConfig("client-cert-path", "GITLAB_CLIENT_CERT_PATH");
+export const GITLAB_CLIENT_KEY_PATH = getConfig("client-key-path", "GITLAB_CLIENT_KEY_PATH");
+export const GITLAB_CLIENT_KEY_PASSPHRASE = resolveMtlsPassphrase({
+  cliPassphrase: cliArgs["client-key-passphrase"],
+  envPassphrase: process.env.GITLAB_CLIENT_KEY_PASSPHRASE,
+  filePath: cliArgs["client-key-passphrase-file"] || process.env.GITLAB_CLIENT_KEY_PASSPHRASE_FILE,
+  readFile: readMtlsSecretFile,
+  warn: warnIgnoredPersonalAccessTokenFile,
+});
 
 const _poolMaxSizeRaw = getConfig("pool-max-size", "GITLAB_POOL_MAX_SIZE");
 export const GITLAB_POOL_MAX_SIZE = _poolMaxSizeRaw ? Number.parseInt(_poolMaxSizeRaw, 10) : 100;

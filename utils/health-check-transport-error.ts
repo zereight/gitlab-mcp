@@ -34,6 +34,18 @@ const TLS_CODES: ReadonlySet<string> = new Set([
 ]);
 
 const TLS_CODE_PREFIXES = ["CERT_", "ERR_TLS_", "ERR_SSL_"] as const;
+const MTLS_CODE_MARKERS = [
+  "CERTIFICATE_REQUIRED",
+  "BAD_CERTIFICATE",
+  "HANDSHAKE_FAILURE",
+  "NO_CERTIFICATE",
+  "UNSUPPORTED_CERTIFICATE",
+  "CERTIFICATE_REVOKED",
+  "CERTIFICATE_EXPIRED",
+  "UNKNOWN_CA",
+] as const;
+const MTLS_MESSAGE_PATTERN =
+  /(?:certificate required|bad certificate|tlsv13 alert certificate required|sslv3 alert bad certificate|client cert)/i;
 const DNS_CODES: ReadonlySet<string> = new Set(["ENOTFOUND", "EAI_AGAIN"]);
 const TIMEOUT_CODES: ReadonlySet<string> = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
 const TIMEOUT_ERROR_NAMES: ReadonlySet<string> = new Set(["AbortError", "TimeoutError"]);
@@ -41,6 +53,8 @@ const REQUEST_TIMEOUT_TYPE = "request-timeout";
 
 const TLS_CA_HINT =
   "Make sure NODE_EXTRA_CA_CERTS or GITLAB_CA_CERT_PATH contains the full certificate chain, including intermediate CAs.";
+const TLS_MTLS_HINT =
+  "If this GitLab instance requires mTLS, check GITLAB_CLIENT_CERT_PATH, GITLAB_CLIENT_KEY_PATH, and GITLAB_CLIENT_KEY_PASSPHRASE (and verify GITLAB_CA_CERT_PATH includes the full CA chain).";
 
 const FALLBACK_MESSAGE = "GitLab request failed before an HTTP response";
 
@@ -55,16 +69,24 @@ const TRANSPORT_HINTS: Readonly<Record<HealthCheckTransportErrorKind, string>> =
     "Check the GitLab API URL, that GitLab is reachable from this host, and the proxy settings.",
 };
 
+function isMtlsHandshakeFailure(code: string | null, message: string): boolean {
+  if (code !== null && MTLS_CODE_MARKERS.some(marker => code.includes(marker))) {
+    return true;
+  }
+  return MTLS_MESSAGE_PATTERN.test(message);
+}
+
 export function classifyHealthCheckTransportError(error: unknown): HealthCheckTransportError {
   const code = readTransportCode(error);
   const kind = classifyKind(error, code);
+  const message = readTransportMessage(error);
   const failure: HealthCheckTransportError = {
     kind,
     code,
-    message: readTransportMessage(error),
+    message,
   };
   if (kind === "tls") {
-    failure.hint = TLS_CA_HINT;
+    failure.hint = isMtlsHandshakeFailure(code, message) ? TLS_MTLS_HINT : TLS_CA_HINT;
   }
   return failure;
 }
@@ -81,7 +103,8 @@ export function describeFetchTransportError(error: unknown): string | null {
   }
   const failure = classifyHealthCheckTransportError(error);
   const reason = failure.code ?? failure.kind;
-  return `${FALLBACK_MESSAGE} (${reason}): ${failure.message}. ${TRANSPORT_HINTS[failure.kind]}`;
+  const hint = failure.hint ?? TRANSPORT_HINTS[failure.kind];
+  return `${FALLBACK_MESSAGE} (${reason}): ${failure.message}. ${hint}`;
 }
 
 function classifyKind(error: unknown, code: string | null): HealthCheckTransportErrorKind {
@@ -144,8 +167,15 @@ function combineMessages(outer: string | null, inner: string | null): string {
 
 function redactCredentials(message: string): string {
   return redactUrlSecretsInText(message)
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      "[REDACTED PRIVATE KEY]"
+    )
     .replace(/\bBearer\s+\S+/gi, "Bearer [REDACTED]")
-    .replace(/\b((?:private|job)-token|authorization)\b\s*[:=]\s*\S+/gi, "$1: [REDACTED]")
+    .replace(
+      /\b((?:private|job)-token|authorization|passphrase)\b\s*[:=]\s*\S+/gi,
+      "$1: [REDACTED]"
+    )
     .replace(/\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]+/gi, "[REDACTED]");
 }
 

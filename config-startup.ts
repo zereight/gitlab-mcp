@@ -6,7 +6,9 @@ import {
   GITLAB_AUTH_COOKIE_PATH,
   GITLAB_JOB_TOKEN,
   GITLAB_MCP_OAUTH,
+  GITLAB_MCP_STATE_DIR,
   GITLAB_PERSONAL_ACCESS_TOKEN,
+  OAUTH_STATELESS_MODE,
   REMOTE_AUTHORIZATION,
   SSE,
   STREAMABLE_HTTP,
@@ -30,6 +32,11 @@ export function emitStartupConfigWarnings(logger: StartupLogger): void {
   const warnings = [
     ...(CONFIGURED_GITLAB_API_URLS.hadUserinfo ? [apiUrlUserinfoWarning(API_URL_SOURCE)] : []),
     ...(SSE ? [sseDeprecationWarning()] : []),
+    ...(OAUTH_STATELESS_MODE && GITLAB_MCP_STATE_DIR && GITLAB_MCP_STATE_DIR.trim() !== ""
+      ? [
+          "GITLAB_MCP_STATE_DIR is ignored because OAUTH_STATELESS_MODE=true; local disk state is disabled in stateless mode",
+        ]
+      : []),
   ];
   for (const warning of warnings) {
     logger.warn(warning);

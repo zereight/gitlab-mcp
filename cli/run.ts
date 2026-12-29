@@ -15,6 +15,8 @@ import { runAuthCommandAsync } from "../auth-cli.js";
 import { runDoctorWithOptionalProbe, packageVersion, type DoctorProbeResult } from "./doctor.js";
 import { runSetup } from "./setup.js";
 import { formatCliError, formatToolOutput } from "./output.js";
+import { fetch as undiciFetch } from "undici";
+import { getConfiguredDispatcherForUrl } from "../auth/request-context.js";
 import { fetch } from "../auth/session-store.js";
 import { redactUrlSecretsInError } from "../utils/redact-url.js";
 import {
@@ -94,7 +96,22 @@ export async function runCliCommand(
   }
   if (cli.kind === "auth" || getPositionalCliCommand(process.argv) === "auth") {
     try {
-      await runAuthCommandAsync();
+      const dispatcher = getConfiguredDispatcherForUrl(GITLAB_API_URL);
+      await runAuthCommandAsync(
+        dispatcher
+          ? {
+              fetchImpl: (input, init) =>
+                undiciFetch(String(input), {
+                  method: init?.method,
+                  headers: init?.headers as Record<string, string> | undefined,
+                  body: typeof init?.body === "string" ? init.body : undefined,
+                  redirect: init?.redirect as "manual" | "follow" | "error" | undefined,
+                  signal: init?.signal ?? undefined,
+                  dispatcher,
+                }) as unknown as Promise<globalThis.Response>,
+            }
+          : undefined
+      );
       process.exit(0);
     } catch (error) {
       const message = formatCliError(error).trimEnd();
@@ -165,8 +182,12 @@ async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
   } else if (GITLAB_JOB_TOKEN) {
     headers["JOB-TOKEN"] = GITLAB_JOB_TOKEN;
   }
+  const dispatcher = getConfiguredDispatcherForUrl(apiUrl);
   try {
-    const response = await fetch(`${apiUrl.replace(/\/$/, "")}/user`, { headers });
+    const response = await fetch(`${apiUrl.replace(/\/$/, "")}/user`, {
+      headers,
+      ...(dispatcher ? { dispatcher } : {}),
+    });
     if (response.ok) {
       return { ok: true, status: response.status, detail: `GET /user ${response.status}` };
     }

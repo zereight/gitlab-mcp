@@ -77,21 +77,69 @@ function requireToolDispatchDeps(): ToolDispatchDeps {
   return toolDispatchDeps;
 }
 
+/** Thrown when an MCP request is cancelled before a tool handler is dispatched. */
+export class ToolCallCancelledError extends Error {
+  constructor(toolName: string) {
+    super(`Tool call "${toolName}" was cancelled before execution.`);
+    this.name = "ToolCallCancelledError";
+  }
+}
+
+function awaitOrCancel<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  toolName: string
+): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return Promise.reject(new ToolCallCancelledError(toolName));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.catch(() => undefined);
+      reject(new ToolCallCancelledError(toolName));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          reject(new ToolCallCancelledError(toolName));
+        } else {
+          resolve(value);
+        }
+      },
+      error => {
+        signal.removeEventListener("abort", onAbort);
+        reject(signal.aborted ? new ToolCallCancelledError(toolName) : error);
+      }
+    );
+  });
+}
+
 /** Runs one tool. The MCP server and the CLI both call it. */
 export async function handleToolCall(params: any, context: ToolCallContext) {
   const { logger, assertAllowedByPermissionMode } = requireToolDispatchDeps();
+  let dispatched = false;
   try {
     if (!params.arguments) {
       params.arguments = {};
     }
 
+    if (context.signal?.aborted) {
+      throw new ToolCallCancelledError(params.name);
+    }
+
     // Ensure session is established for every request if cookie authentication is enabled
     if (GITLAB_AUTH_COOKIE_PATH) {
-      await ensureSessionForRequest();
+      await awaitOrCancel(ensureSessionForRequest(), context.signal, params.name);
     }
 
     // Lazy OAuth token refresh: only validate/refresh when a tool is actually called
-    await ensureValidOAuthToken();
+    await awaitOrCancel(ensureValidOAuthToken(), context.signal, params.name);
 
     // Normalize common parameter aliases that LLMs send
     const args = params.arguments as Record<string, unknown>;
@@ -110,6 +158,11 @@ export async function handleToolCall(params: any, context: ToolCallContext) {
     // Centralized permission guard: reject disallowed tools even if client bypasses list_tools filtering
     assertAllowedByPermissionMode(params.name);
 
+    if (context.signal?.aborted) {
+      throw new ToolCallCancelledError(params.name);
+    }
+
+    dispatched = true;
     logger.info({ tool: params.name, event: "tool_call_start" }, `tool_call_start: ${params.name}`);
     switch (params.name) {
       case "execute_graphql":
@@ -536,6 +589,12 @@ export async function handleToolCall(params: any, context: ToolCallContext) {
         throw new Error(`Unknown tool: ${params.name}`);
     }
   } catch (error) {
+    if (error instanceof ToolCallCancelledError) {
+      throw error;
+    }
+    if (!dispatched && context.signal?.aborted) {
+      throw new ToolCallCancelledError(params.name);
+    }
     // Log tool name only — never dump raw params (may contain approval_password).
     // Sensitive fields are also covered by REDACT_PATHS if arguments are logged elsewhere.
     logger.debug({ tool: params.name }, "Tool call failed");
