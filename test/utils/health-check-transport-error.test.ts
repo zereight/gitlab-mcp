@@ -240,6 +240,34 @@ describe("When classifyHealthCheckTransportError runs", () => {
       assert.equal(result.message.includes("secret.js"), false);
       assert.equal(result.message.includes("Bearer glpat"), false);
     });
+
+    test("should redact all documented GitLab token prefixes and preserve trailing punctuation", () => {
+      const tokens = [
+        "glpat-routable.01.secretvalue123",
+        "gldt-deploy_secret",
+        "glrt-runner_secret",
+        "glptt-trigger.01.secret456",
+        "glft-feed_secret",
+        "glimt-mail_secret",
+        "gloas-oauth_secret",
+        "glsoat-service_secret",
+        "glcbt-ci_build_secret",
+        "glagent-agent_secret",
+      ];
+      const result = classifyHealthCheckTransportError({
+        code: "ECONNREFUSED",
+        message: `proxy rejected ${tokens.join(", ")} and prefix_glpat-nested.01.tail.`,
+      });
+
+      for (const token of tokens) {
+        assert.equal(result.message.includes(token), false, `leaked ${token}: ${result.message}`);
+      }
+      assert.equal(result.message.includes("nested.01.tail"), false);
+      assert.equal(
+        result.message,
+        `proxy rejected ${tokens.map(() => "[REDACTED]").join(", ")} and prefix_[REDACTED].`
+      );
+    });
   });
 
   describe("with a slash inside URL userinfo", () => {
@@ -421,6 +449,34 @@ describe("When describeFetchTransportError runs", () => {
 
       assert.ok(message);
       assert.equal(message.includes("glpat-supersecret"), false);
+    });
+
+    test("should redact glptt-, glimt-, glcbt-, and glagent- tokens via redactGitLabTokens", () => {
+      const message = describeFetchTransportError(
+        undiciFetchFailure(
+          Object.assign(
+            new Error(
+              "connect failed with glptt-trigger.01.secret456, glimt-mail_secret, glcbt-ci_secret, glagent-agent_secret"
+            ),
+            { code: "ECONNREFUSED" }
+          )
+        )
+      );
+
+      assert.ok(message);
+      for (const secret of [
+        "glptt-trigger.01.secret456",
+        "trigger.01.secret456",
+        "glimt-mail_secret",
+        "glcbt-ci_secret",
+        "glagent-agent_secret",
+      ]) {
+        assert.equal(message.includes(secret), false, `leaked ${secret}: ${message}`);
+      }
+      assert.match(
+        message,
+        /connect failed with \[REDACTED\], \[REDACTED\], \[REDACTED\], \[REDACTED\]\./
+      );
     });
   });
 

@@ -10,6 +10,7 @@
  * on the TypeError and stores it on `cause.code` (errno there is numeric).
  */
 
+import { redactGitLabTokens } from "./redact-sensitive.js";
 import { redactGitLabUrlCredentials, redactUrlSecretsInText } from "./redact-url.js";
 
 export { redactGitLabUrlCredentials };
@@ -166,17 +167,18 @@ function combineMessages(outer: string | null, inner: string | null): string {
 }
 
 function redactCredentials(message: string): string {
-  return redactUrlSecretsInText(message)
-    .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-      "[REDACTED PRIVATE KEY]"
-    )
-    .replace(/\bBearer\s+\S+/gi, "Bearer [REDACTED]")
-    .replace(
-      /\b((?:private|job)-token|authorization|passphrase)\b\s*[:=]\s*\S+/gi,
-      "$1: [REDACTED]"
-    )
-    .replace(/\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]+/gi, "[REDACTED]");
+  return redactGitLabTokens(
+    redactUrlSecretsInText(message)
+      .replace(
+        /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+        "[REDACTED PRIVATE KEY]"
+      )
+      .replace(/\bBearer\s+\S+/gi, "Bearer [REDACTED]")
+      .replace(
+        /\b((?:private|job)-token|authorization|passphrase)\b\s*[:=]\s*\S+/gi,
+        "$1: [REDACTED]"
+      )
+  );
 }
 
 function readCause(value: unknown): unknown {
