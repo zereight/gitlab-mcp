@@ -1516,6 +1516,13 @@ export const GitLabGroupMilestonesSchema = GitLabMilestonesSchema.omit({
   group_id: z.coerce.string(),
 });
 
+// Milestones seen from a project: releases and include_ancestors listings mix
+// the project's own milestones with those of its parent groups
+export const GitLabProjectOrGroupMilestoneSchema = z.union([
+  GitLabMilestonesSchema,
+  GitLabGroupMilestonesSchema,
+]);
+
 // Input schemas for operations
 export const CreateRepositoryOptionsSchema = z.object({
   name: z.string(),
@@ -4622,6 +4629,7 @@ export type DeletePipelineScheduleVariableOptions = z.infer<
 >;
 export type GitLabMilestones = z.infer<typeof GitLabMilestonesSchema>;
 export type GitLabGroupMilestones = z.infer<typeof GitLabGroupMilestonesSchema>;
+export type GitLabProjectOrGroupMilestone = z.infer<typeof GitLabProjectOrGroupMilestoneSchema>;
 export type ListProjectMilestonesOptions = z.infer<typeof ListProjectMilestonesSchema>;
 export type GetProjectMilestoneOptions = z.infer<typeof GetProjectMilestoneSchema>;
 export type CreateProjectMilestoneOptions = z.infer<typeof CreateProjectMilestoneSchema>;
@@ -4756,7 +4764,7 @@ export const GitLabReleaseSchema = z.object({
       committed_date: z.string(),
     })
     .optional(),
-  milestones: z.array(GitLabMilestonesSchema).optional(),
+  milestones: z.array(GitLabProjectOrGroupMilestoneSchema).optional(),
   commit_path: z.string().optional(),
   tag_path: z.string().optional(),
   assets: GitLabReleaseAssetsSchema.optional(),
