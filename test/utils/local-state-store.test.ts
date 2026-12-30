@@ -440,4 +440,63 @@ describe("When using LocalStateStore", () => {
     assert.throws(() => identityStore.writeJson("forensics", "undef", undefined), TypeError);
     assert.throws(() => identityStore.writeJson("forensics", "fn", () => "nope"), TypeError);
   });
+
+  it("should redact all documented GitLab token prefixes, underscore-prefixed tokens, and dotted routable tokens with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "all-tokens-root");
+    const tokens = [
+      ["glpat", "-", "12345678901234567890.01.987654321"].join(""),
+      ["gldt", "-", "deploy_secret123"].join(""),
+      ["glrt", "-", "runner_secret123"].join(""),
+      ["glptt", "-", "trigger.01.secret456"].join(""),
+      ["glft", "-", "feed_secret123"].join(""),
+      ["glimt", "-", "incoming_mail_secret789"].join(""),
+      ["gloas", "-", "oauth_secret123"].join(""),
+      ["glsoat", "-", "service_secret123"].join(""),
+      ["glcbt", "-", "ci_build_secret123"].join(""),
+      ["glagent", "-", "agent_secret123"].join(""),
+    ];
+    const nestedToken = ["glpat", "-", "nested.01.secret987"].join("");
+    const payload = {
+      tokens: tokens.map(token => `rejected ${token}.`),
+      embedded: `prefix_${nestedToken}.`,
+    };
+
+    // 1. Without MaskingEngine: built-in scrubber delegates to redactGitLabTokens
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "tokens-plain", payload);
+    const plainRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tokens-plain.json"),
+      "utf8"
+    );
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(plainRaw.includes(secret), false, `plain store leaked ${secret}`);
+    }
+    const plainRead = plainStore.readJson<{ tokens: string[]; embedded: string }>(
+      "forensics",
+      "tokens-plain"
+    );
+    assert.ok(plainRead);
+    assert.deepEqual(
+      plainRead.data.tokens,
+      tokens.map(() => "rejected [REDACTED_TOKEN].")
+    );
+    assert.equal(plainRead.data.embedded, "prefix_[REDACTED_TOKEN].");
+
+    // 2. With active MaskingEngine: dotted routable suffixes must not leak either
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "tokens-masked", payload);
+    const maskedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tokens-masked.json"),
+      "utf8"
+    );
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(maskedRaw.includes(secret), false, `masked store leaked ${secret}`);
+    }
+    assert.equal(maskedRaw.includes("[Token masked].01"), false);
+  });
 });

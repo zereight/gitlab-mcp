@@ -127,5 +127,16 @@ describe("When redactSensitiveGitLabText runs", () => {
         "embedded prefix_[REDACTED]"
       );
     });
+
+    test("should support a custom replacement literally without expanding $-patterns", () => {
+      assert.equal(
+        redactGitLabTokens("use glcbt-build.01.secret987.", "[REDACTED_TOKEN]"),
+        "use [REDACTED_TOKEN]."
+      );
+      assert.equal(
+        redactGitLabTokens("use glagent-agent_secret", "$1$&[TOKEN]"),
+        "use $1$&[TOKEN]"
+      );
+    });
   });
 });

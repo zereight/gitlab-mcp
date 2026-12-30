@@ -18,34 +18,20 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { redactGitLabTokens } from "../utils/redact-sensitive.js";
 
 export const STATE_SCHEMA_VERSION = 1 as const;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const BUILTIN_SECRET_PATTERNS: readonly {
-  readonly pattern: RegExp;
-  readonly replacement: string;
-}[] = [
-  {
-    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replacement: "[REDACTED PRIVATE KEY]",
-  },
-  {
-    pattern: /\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]{10,}/gi,
-    replacement: "[REDACTED_TOKEN]",
-  },
-  {
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-    replacement: "Bearer [REDACTED]",
-  },
-];
+const PEM_PRIVATE_KEY_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 
 function scrubSecretString(text: string): string {
-  let scrubbed = text;
-  for (const rule of BUILTIN_SECRET_PATTERNS) {
-    scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
-  }
-  return scrubbed;
+  return redactGitLabTokens(
+    text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]"),
+    "[REDACTED_TOKEN]"
+  ).replace(BEARER_TOKEN_PATTERN, "Bearer [REDACTED]");
 }
 
 function uniqueScrubbedKey(

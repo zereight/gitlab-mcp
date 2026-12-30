@@ -204,6 +204,57 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     assert.equal(serialized.includes("MIIE_FAKE_KEY"), false);
   });
 
+  it("should redact all documented GitLab token prefixes, underscore-prefixed tokens, and dotted routable tokens with and without MaskingEngine", () => {
+    const tokens = [
+      ["glpat", "-", "12345678901234567890.01.987654321"].join(""),
+      ["gldt", "-", "deploy_secret123"].join(""),
+      ["glrt", "-", "runner_secret123"].join(""),
+      ["glptt", "-", "trigger.01.secret456"].join(""),
+      ["glft", "-", "feed_secret123"].join(""),
+      ["glimt", "-", "incoming_mail_secret789"].join(""),
+      ["gloas", "-", "oauth_secret123"].join(""),
+      ["glsoat", "-", "service_secret123"].join(""),
+      ["glcbt", "-", "ci_build_secret123"].join(""),
+      ["glagent", "-", "agent_secret123"].join(""),
+    ];
+    const nestedToken = ["glpat", "-", "nested.01.secret987"].join("");
+    const rawArgs: Record<string, unknown> = {
+      messages: tokens.map(token => `rejected ${token}.`),
+      embedded: `prefix_${nestedToken}.`,
+    };
+
+    const plainPreview = buildMaskedApprovalArgs(rawArgs);
+    const plainJson = JSON.stringify(plainPreview);
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(plainJson.includes(secret), false, `plain preview leaked ${secret}`);
+    }
+    assert.deepEqual(
+      plainPreview.messages,
+      tokens.map(() => "rejected [REDACTED_TOKEN].")
+    );
+    assert.equal(plainPreview.embedded, "prefix_[REDACTED_TOKEN].");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-mask-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      const maskedPreview = buildMaskedApprovalArgs(rawArgs, engine);
+      const maskedJson = JSON.stringify(maskedPreview);
+      for (const secret of [
+        ...tokens,
+        nestedToken,
+        "01.987654321",
+        "01.secret456",
+        "01.secret987",
+      ]) {
+        assert.equal(maskedJson.includes(secret), false, `masked preview leaked ${secret}`);
+      }
+      assert.equal(maskedJson.includes("[Token masked].01"), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
     const hugeArgs: Record<string, unknown> = {};
     for (let i = 0; i < 5000; i += 1) {

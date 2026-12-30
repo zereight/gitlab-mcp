@@ -22,29 +22,16 @@ import {
 } from "../config-approval.js";
 import type { MaskingEngine } from "../masking/index.js";
 import { extractAuditResourceIds, type AuditApprovalDecision } from "../utils/audit-log.js";
+import { redactGitLabTokens } from "../utils/redact-sensitive.js";
 import { redactUrlSecretsInError } from "../utils/redact-url.js";
 
 const SENSITIVE_ARG_KEY =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|authorization|cookie|credential)/i;
 const SENSITIVE_VARIABLE_NAME =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|auth|cookie|credential|cert|pem)/i;
-const BUILTIN_PREVIEW_SECRET_PATTERNS: readonly {
-  readonly pattern: RegExp;
-  readonly replacement: string;
-}[] = [
-  {
-    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replacement: "[REDACTED PRIVATE KEY]",
-  },
-  {
-    pattern: /\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]{10,}/gi,
-    replacement: "[REDACTED_TOKEN]",
-  },
-  {
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-    replacement: "Bearer [REDACTED]",
-  },
-];
+const PEM_PRIVATE_KEY_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const MAX_STRING_PREVIEW_CHARS = 120;
 const MAX_SUMMARY_JSON_CHARS = 800;
 const MAX_OBJECT_PREVIEW_ENTRIES = 50;
@@ -152,11 +139,10 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
 }
 
 function scrubSecretStringForPreview(text: string): string {
-  let scrubbed = text;
-  for (const rule of BUILTIN_PREVIEW_SECRET_PATTERNS) {
-    scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
-  }
-  return scrubbed;
+  return redactGitLabTokens(
+    text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]"),
+    "[REDACTED_TOKEN]"
+  ).replace(BEARER_TOKEN_PATTERN, "Bearer [REDACTED]");
 }
 
 function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {

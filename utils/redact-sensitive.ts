@@ -46,14 +46,22 @@ export function redactSensitiveGitLabFields<T>(data: T): T {
 const SENSITIVE_ASSIGNMENT_PATTERN =
   /(["']?\b(?:runners_token|import_url|token)\b["']?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\S+)/gi;
 
-const GITLAB_TOKEN_PATTERN =
-  /gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
+/**
+ * Single source of truth for documented GitLab token prefixes:
+ * https://docs.gitlab.com/security/token_overview/#token-prefixes
+ */
+export const GITLAB_TOKEN_PREFIX_GROUP = "gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)";
+
+const GITLAB_TOKEN_PATTERN = new RegExp(
+  `${GITLAB_TOKEN_PREFIX_GROUP}-[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*`,
+  "gi"
+);
 
 /**
  * Redacts GitLab token literals (including dotted routable tokens) from free text.
  */
-export function redactGitLabTokens(text: string): string {
-  return text.replace(GITLAB_TOKEN_PATTERN, "[REDACTED]");
+export function redactGitLabTokens(text: string, replacement = "[REDACTED]"): string {
+  return text.replace(GITLAB_TOKEN_PATTERN, () => replacement);
 }
 
 /**
