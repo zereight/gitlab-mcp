@@ -255,6 +255,54 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     }
   });
 
+  it("should redact complete Bearer values containing GitLab-like fragments while preserving trailing periods with and without MaskingEngine", () => {
+    const shortFragmentBearer = `Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`;
+    const plusFragmentBearer = `Bearer ${["glpat", "-", "abc+remainingSecret123="].join("")}.`;
+    const longSlashBearer = `Bearer ${["glpat", "-", "12345678901234567890/remainingSecret456"].join("")}`;
+    const dottedSlashBearer = `Bearer ${["glpat", "-", "abc.01.xyz/remainingSecret789"].join("")}`;
+    const dottedPatSentence = `Bearer ${["glpat", "-", "12345678901234567890.01.987654321"].join("")}.`;
+    const bearerKey = `Bearer ${["glpat", "-", "abc/keyTail999"].join("")}`;
+    const rawArgs: Record<string, unknown> = {
+      shortFragmentBearer,
+      plusFragmentBearer,
+      longSlashBearer,
+      dottedSlashBearer,
+      dottedPatSentence,
+      [bearerKey]: "v",
+    };
+
+    const assertNoBearerLeaks = (preview: Record<string, unknown>, label: string): void => {
+      const json = JSON.stringify(preview);
+      for (const secret of [
+        "remainingSecret123",
+        "remainingSecret456",
+        "remainingSecret789",
+        "keyTail999",
+        "01.987654321",
+        "glpat-",
+      ]) {
+        assert.equal(json.includes(secret), false, `${label} leaked ${secret}: ${json}`);
+      }
+      assert.equal(preview.shortFragmentBearer, "Bearer [REDACTED]");
+      assert.equal(preview.plusFragmentBearer, "Bearer [REDACTED].");
+      assert.equal(preview.longSlashBearer, "Bearer [REDACTED]");
+      assert.equal(preview.dottedSlashBearer, "Bearer [REDACTED]");
+      assert.equal(preview.dottedPatSentence, "Bearer [REDACTED].");
+      assert.equal(preview["Bearer [REDACTED]"], "v");
+    };
+
+    assertNoBearerLeaks(buildMaskedApprovalArgs(rawArgs), "plain approval preview");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-bearer-mask-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      assertNoBearerLeaks(buildMaskedApprovalArgs(rawArgs, engine), "masked approval preview");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
     const hugeArgs: Record<string, unknown> = {};
     for (let i = 0; i < 5000; i += 1) {

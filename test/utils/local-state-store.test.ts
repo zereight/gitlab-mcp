@@ -499,4 +499,70 @@ describe("When using LocalStateStore", () => {
     }
     assert.equal(maskedRaw.includes("[Token masked].01"), false);
   });
+
+  it("should redact complete Bearer values containing GitLab-like fragments while preserving trailing periods with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "bearer-fragment-root");
+    const shortFragmentBearer = `Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`;
+    const plusFragmentBearer = `Bearer ${["glpat", "-", "abc+remainingSecret123="].join("")}.`;
+    const longSlashBearer = `Bearer ${["glpat", "-", "12345678901234567890/remainingSecret456"].join("")}`;
+    const dottedSlashBearer = `Bearer ${["glpat", "-", "abc.01.xyz/remainingSecret789"].join("")}`;
+    const dottedPatSentence = `Bearer ${["glpat", "-", "12345678901234567890.01.987654321"].join("")}.`;
+    const bearerKey = `Bearer ${["glpat", "-", "abc/keySecret999"].join("")}`;
+    const payload = {
+      shortFragmentBearer,
+      plusFragmentBearer,
+      longSlashBearer,
+      dottedSlashBearer,
+      dottedPatSentence,
+      [bearerKey]: "v",
+    };
+
+    const assertNoBearerLeaks = (
+      raw: string,
+      data: Record<string, string>,
+      label: string
+    ): void => {
+      for (const secret of [
+        "remainingSecret123",
+        "remainingSecret456",
+        "remainingSecret789",
+        "keySecret999",
+        "01.987654321",
+        "glpat-",
+      ]) {
+        assert.equal(raw.includes(secret), false, `${label} leaked ${secret}: ${raw}`);
+      }
+      assert.equal(data.shortFragmentBearer, "Bearer [REDACTED]");
+      assert.equal(data.plusFragmentBearer, "Bearer [REDACTED].");
+      assert.equal(data.longSlashBearer, "Bearer [REDACTED]");
+      assert.equal(data.dottedSlashBearer, "Bearer [REDACTED]");
+      assert.equal(data.dottedPatSentence, "Bearer [REDACTED].");
+      assert.equal(data["Bearer [REDACTED]"], "v");
+    };
+
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "bearer-plain", payload);
+    const plainRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "bearer-plain.json"),
+      "utf8"
+    );
+    const plainRead = plainStore.readJson<Record<string, string>>("forensics", "bearer-plain");
+    assert.ok(plainRead);
+    assertNoBearerLeaks(plainRaw, plainRead.data, "plain store");
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "bearer-masked", payload);
+    const maskedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "bearer-masked.json"),
+      "utf8"
+    );
+    const maskedRead = maskedStore.readJson<Record<string, string>>("forensics", "bearer-masked");
+    assert.ok(maskedRead);
+    assertNoBearerLeaks(maskedRaw, maskedRead.data, "masked store");
+  });
 });

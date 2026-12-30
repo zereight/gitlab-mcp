@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  GITLAB_TOKEN_PREFIX_GROUP,
+  redactBearerTokens,
   redactGitLabTokens,
   redactSensitiveGitLabFields,
   redactSensitiveGitLabText,
@@ -137,6 +139,36 @@ describe("When redactSensitiveGitLabText runs", () => {
         redactGitLabTokens("use glagent-agent_secret", "$1$&[TOKEN]"),
         "use $1$&[TOKEN]"
       );
+    });
+
+    test("should keep GITLAB_TOKEN_PREFIX_GROUP in sync with redactGitLabTokens", () => {
+      const match = /^gl\(\?:([a-z|]+)\)$/.exec(GITLAB_TOKEN_PREFIX_GROUP);
+      assert.ok(match, `Unexpected prefix group: ${GITLAB_TOKEN_PREFIX_GROUP}`);
+      for (const suffix of match[1].split("|")) {
+        const token = `gl${suffix}-sync_secret_01`;
+        assert.equal(redactGitLabTokens(token), "[REDACTED]", `missing prefix gl${suffix}-`);
+      }
+    });
+  });
+
+  describe("When redactBearerTokens runs", () => {
+    test("should redact complete bearer credentials while preserving trailing sentence periods", () => {
+      assert.equal(redactBearerTokens("Bearer glpat-abc/remainingSecret123"), "Bearer [REDACTED]");
+      assert.equal(
+        redactBearerTokens("Bearer glpat-abc+remainingSecret123=."),
+        "Bearer [REDACTED]."
+      );
+      assert.equal(
+        redactBearerTokens("Bearer glpat-12345678901234567890.01.987654321."),
+        "Bearer [REDACTED]."
+      );
+      assert.equal(
+        redactBearerTokens("Bearer aaaabbbb.ccccdddd.eeeeffff..."),
+        "Bearer [REDACTED]..."
+      );
+      assert.equal(redactBearerTokens("Bearer 1234567."), "Bearer 1234567.");
+      assert.equal(redactBearerTokens("Bearer ........"), "Bearer ........");
+      assert.equal(redactBearerTokens("Bearer [REDACTED]"), "Bearer [REDACTED]");
     });
   });
 });

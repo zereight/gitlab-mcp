@@ -52,10 +52,29 @@ const SENSITIVE_ASSIGNMENT_PATTERN =
  */
 export const GITLAB_TOKEN_PREFIX_GROUP = "gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)";
 
-const GITLAB_TOKEN_PATTERN = new RegExp(
-  `${GITLAB_TOKEN_PREFIX_GROUP}-[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*`,
-  "gi"
-);
+// Kept as a static regex literal matching GITLAB_TOKEN_PREFIX_GROUP so static
+// analyzers do not flag dynamic RegExp construction.
+const GITLAB_TOKEN_PATTERN =
+  /gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
+
+const BEARER_TOKEN_PATTERN = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
+
+/**
+ * Redacts `Bearer <token>` values of at least 8 token characters (RFC 6750 b68
+ * characters) while preserving trailing sentence periods (e.g. `Bearer <tok>.`).
+ */
+export function redactBearerTokens(text: string): string {
+  return text.replace(BEARER_TOKEN_PATTERN, (match, rawToken: string) => {
+    let end = rawToken.length;
+    while (end > 0 && rawToken.charCodeAt(end - 1) === 46 /* "." */) {
+      end -= 1;
+    }
+    if (end < 8) {
+      return match;
+    }
+    return `Bearer [REDACTED]${rawToken.slice(end)}`;
+  });
+}
 
 /**
  * Redacts GitLab token literals (including dotted routable tokens) from free text.
