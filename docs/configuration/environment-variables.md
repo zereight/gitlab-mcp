@@ -1261,6 +1261,15 @@ CLI: `--approval-mode`
 
 Required when `GITLAB_APPROVAL_MODE=webhook`. Must use `https://` (`http://` is permitted only on loopback hosts `localhost`, `127.0.0.1`, or `[::1]`). Embedded credentials in the URL are rejected.
 
+The webhook answers with JSON. `status` is `approved` or `denied`. `approver` is optional and is written to the audit log. `reason` is optional and is shown to the agent on a denial.
+
+A person can take minutes to answer, and two limits outside this server can end the wait first:
+
+- Many MCP clients stop waiting for a tool after 60 seconds. Raise the tool timeout in the client too.
+- Node ends the request after about 300 seconds when the receiver has sent nothing. For a longer `GITLAB_APPROVAL_TIMEOUT_MS`, send the response headers at once and then a space every few seconds. JSON allows leading spaces.
+
+Example receiver: [Pushary approvals](https://github.com/Pushary/pushary-gitlab-mcp-approvals) (MIT) asks a person on their phone. It needs a Pushary account.
+
 CLI: `--approval-webhook-url`
 
 ### `GITLAB_APPROVAL_WEBHOOK_SECRET`
