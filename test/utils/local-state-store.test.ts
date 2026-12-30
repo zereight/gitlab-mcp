@@ -565,4 +565,84 @@ describe("When using LocalStateStore", () => {
     assert.ok(maskedRead);
     assertNoBearerLeaks(maskedRaw, maskedRead.data, "masked store");
   });
+
+  it("should redact PEM blocks after Bearer and repeated Bearer prefixes in JSON and NDJSON with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "bearer-pem-double-root");
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "SUPER_SECRET_PEM_BODY_LINE",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const payload = {
+      bearerNewlinePem: `Bearer\n${pem}`,
+      bearerSpacePem: `Bearer ${pem}`,
+      doubleBearer: "Bearer Bearer superSecretCred999",
+      doubleBearerDot: "Bearer Bearer superSecretCred999.",
+      doubleBearerShortFrag: `Bearer Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`,
+    };
+
+    const assertClean = (raw: string, data: Record<string, string>, label: string): void => {
+      for (const secret of [
+        "SUPER_SECRET_PEM_BODY_LINE",
+        "superSecretCred999",
+        "remainingSecret123",
+        "glpat-",
+      ]) {
+        assert.equal(raw.includes(secret), false, `${label} leaked ${secret}: ${raw}`);
+      }
+      assert.equal(data.bearerNewlinePem, "Bearer\n[REDACTED PRIVATE KEY]");
+      assert.equal(data.bearerSpacePem, "Bearer [REDACTED PRIVATE KEY]");
+      assert.equal(data.doubleBearer, "Bearer Bearer [REDACTED]");
+      assert.equal(data.doubleBearerDot, "Bearer Bearer [REDACTED].");
+      assert.equal(data.doubleBearerShortFrag, "Bearer Bearer [REDACTED]");
+    };
+
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "pem-double-plain", payload);
+    plainStore.appendNdjson("forensics", "pem-double-plain-log", payload);
+    const plainJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-plain.json"),
+      "utf8"
+    );
+    const plainNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-plain-log.ndjson"),
+      "utf8"
+    );
+    const plainRead = plainStore.readJson<Record<string, string>>("forensics", "pem-double-plain");
+    assert.ok(plainRead);
+    assertClean(plainJsonRaw, plainRead.data, "plain json");
+    assertClean(
+      plainNdjsonRaw,
+      (JSON.parse(plainNdjsonRaw.trim()) as { data: Record<string, string> }).data,
+      "plain ndjson"
+    );
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "pem-double-masked", payload);
+    maskedStore.appendNdjson("forensics", "pem-double-masked-log", payload);
+    const maskedJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-masked.json"),
+      "utf8"
+    );
+    const maskedNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-masked-log.ndjson"),
+      "utf8"
+    );
+    const maskedRead = maskedStore.readJson<Record<string, string>>(
+      "forensics",
+      "pem-double-masked"
+    );
+    assert.ok(maskedRead);
+    assertClean(maskedJsonRaw, maskedRead.data, "masked json");
+    assertClean(
+      maskedNdjsonRaw,
+      (JSON.parse(maskedNdjsonRaw.trim()) as { data: Record<string, string> }).data,
+      "masked ndjson"
+    );
+  });
 });

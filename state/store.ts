@@ -18,33 +18,36 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { redactBearerTokens, redactGitLabTokens } from "../utils/redact-sensitive.js";
+import {
+  redactBearerTokens,
+  redactGitLabTokens,
+  redactPemPrivateKeys,
+} from "../utils/redact-sensitive.js";
 
 export const STATE_SCHEMA_VERSION = 1 as const;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const PEM_PRIVATE_KEY_PATTERN =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 
-function scrubSecretString(text: string): string {
-  return redactGitLabTokens(
-    redactBearerTokens(text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]")),
-    "[REDACTED_TOKEN]"
-  );
+function scrubPemAndBearer(text: string): string {
+  return redactBearerTokens(redactPemPrivateKeys(text));
 }
 
-function scrubBearerTokensDeep(value: unknown): unknown {
+function scrubSecretString(text: string): string {
+  return redactGitLabTokens(scrubPemAndBearer(text), "[REDACTED_TOKEN]");
+}
+
+function scrubPemAndBearerDeep(value: unknown): unknown {
   if (typeof value === "string") {
-    return redactBearerTokens(value);
+    return scrubPemAndBearer(value);
   }
   if (Array.isArray(value)) {
-    return value.map(item => scrubBearerTokensDeep(item));
+    return value.map(item => scrubPemAndBearerDeep(item));
   }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
       Object.defineProperty(out, rawKey, {
-        value: scrubBearerTokensDeep(v),
+        value: scrubPemAndBearerDeep(v),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -406,11 +409,12 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
   function prepareData<T>(data: T): T {
     // Normalize through JSON before both masking passes so Date instances become
     // ISO timestamps and own toJSON() hooks execute before masking/scrubbing.
-    // Scrub complete Bearer credentials before MaskingEngine runs so partial
-    // token/JWT rules cannot split a Bearer value and leave its suffix behind.
+    // Scrub PEM private-key blocks and complete Bearer credentials before
+    // MaskingEngine runs so PEM headers stay intact and partial token/JWT rules
+    // cannot split a Bearer value and leave its suffix behind.
     const normalized = normalizeJsonPayload(data);
     const masked = maskValue
-      ? normalizeJsonPayload(maskValue(scrubBearerTokensDeep(normalized)))
+      ? normalizeJsonPayload(maskValue(scrubPemAndBearerDeep(normalized)))
       : normalized;
     return scrubBuiltinSecrets(masked) as T;
   }

@@ -57,7 +57,18 @@ export const GITLAB_TOKEN_PREFIX_GROUP = "gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt
 const GITLAB_TOKEN_PATTERN =
   /gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
 
-const BEARER_TOKEN_PATTERN = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
+const PEM_PRIVATE_KEY_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+
+const BEARER_TOKEN_PATTERN = /\bBearer\s+([A-Za-z0-9._~+/=-]{8,})/gi;
+
+/**
+ * Redacts PEM private-key blocks from free text. Run before {@link redactBearerTokens}
+ * when both apply so `Bearer\n-----BEGIN ...` cannot damage the PEM header.
+ */
+export function redactPemPrivateKeys(text: string): string {
+  return text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]");
+}
 
 /**
  * Redacts `Bearer <token>` values of at least 8 token characters (RFC 6750 b68

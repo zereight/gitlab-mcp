@@ -4,6 +4,7 @@ import {
   GITLAB_TOKEN_PREFIX_GROUP,
   redactBearerTokens,
   redactGitLabTokens,
+  redactPemPrivateKeys,
   redactSensitiveGitLabFields,
   redactSensitiveGitLabText,
 } from "../../utils/redact-sensitive.js";
@@ -142,7 +143,7 @@ describe("When redactSensitiveGitLabText runs", () => {
     });
 
     test("should keep GITLAB_TOKEN_PREFIX_GROUP in sync with redactGitLabTokens", () => {
-      const match = /^gl\(\?:([a-z|]+)\)$/.exec(GITLAB_TOKEN_PREFIX_GROUP);
+      const match = GITLAB_TOKEN_PREFIX_GROUP.match(/^gl\(\?:([a-z|]+)\)$/);
       assert.ok(match, `Unexpected prefix group: ${GITLAB_TOKEN_PREFIX_GROUP}`);
       for (const suffix of match[1].split("|")) {
         const token = `gl${suffix}-sync_secret_01`;
@@ -153,15 +154,16 @@ describe("When redactSensitiveGitLabText runs", () => {
 
   describe("When redactBearerTokens runs", () => {
     test("should redact complete bearer credentials while preserving trailing sentence periods", () => {
-      assert.equal(redactBearerTokens("Bearer glpat-abc/remainingSecret123"), "Bearer [REDACTED]");
+      const routablePat = ["glpat", "-", "12345678901234567890.01.987654321"].join("");
       assert.equal(
-        redactBearerTokens("Bearer glpat-abc+remainingSecret123=."),
-        "Bearer [REDACTED]."
+        redactBearerTokens(`Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`),
+        "Bearer [REDACTED]"
       );
       assert.equal(
-        redactBearerTokens("Bearer glpat-12345678901234567890.01.987654321."),
+        redactBearerTokens(`Bearer ${["glpat", "-", "abc+remainingSecret123="].join("")}.`),
         "Bearer [REDACTED]."
       );
+      assert.equal(redactBearerTokens(`Bearer ${routablePat}.`), "Bearer [REDACTED].");
       assert.equal(
         redactBearerTokens("Bearer aaaabbbb.ccccdddd.eeeeffff..."),
         "Bearer [REDACTED]..."
@@ -169,6 +171,47 @@ describe("When redactSensitiveGitLabText runs", () => {
       assert.equal(redactBearerTokens("Bearer 1234567."), "Bearer 1234567.");
       assert.equal(redactBearerTokens("Bearer ........"), "Bearer ........");
       assert.equal(redactBearerTokens("Bearer [REDACTED]"), "Bearer [REDACTED]");
+    });
+
+    test("should skip short Bearer candidates so a following Bearer credential is still redacted", () => {
+      assert.equal(
+        redactBearerTokens("Bearer Bearer superSecretCred999"),
+        "Bearer Bearer [REDACTED]"
+      );
+      assert.equal(
+        redactBearerTokens("Bearer Bearer superSecretCred999."),
+        "Bearer Bearer [REDACTED]."
+      );
+      assert.equal(
+        redactBearerTokens(`Bearer Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`),
+        "Bearer Bearer [REDACTED]"
+      );
+      assert.equal(
+        redactBearerTokens("Bearer x Bearer superSecretCred888"),
+        "Bearer x Bearer [REDACTED]"
+      );
+      assert.equal(
+        redactBearerTokens("Bearer ........ Bearer superSecretCred777"),
+        "Bearer ........ Bearer [REDACTED]"
+      );
+    });
+  });
+
+  describe("When redactPemPrivateKeys runs", () => {
+    test("should redact PEM private keys before Bearer redaction can split headers", () => {
+      const pem = [
+        "-----BEGIN PRIVATE KEY-----",
+        "SUPER_SECRET_PEM_BODY",
+        "-----END PRIVATE KEY-----",
+      ].join("\n");
+      assert.equal(
+        redactBearerTokens(redactPemPrivateKeys(`Bearer\n${pem}`)),
+        "Bearer\n[REDACTED PRIVATE KEY]"
+      );
+      assert.equal(
+        redactBearerTokens(redactPemPrivateKeys(`Bearer ${pem}`)),
+        "Bearer [REDACTED PRIVATE KEY]"
+      );
     });
   });
 });

@@ -303,6 +303,86 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     }
   });
 
+  it("should redact PEM blocks after Bearer and repeated Bearer prefixes in previews and targets with and without MaskingEngine", async () => {
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "SUPER_SECRET_PEM_BODY_LINE",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const rawArgs: Record<string, unknown> = {
+      bearerNewlinePem: `Bearer\n${pem}`,
+      bearerSpacePem: `Bearer ${pem}`,
+      doubleBearer: "Bearer Bearer superSecretCred999",
+      doubleBearerDot: "Bearer Bearer superSecretCred999.",
+      doubleBearerShortFrag: `Bearer Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`,
+    };
+
+    const assertClean = (preview: Record<string, unknown>, label: string): void => {
+      const json = JSON.stringify(preview);
+      for (const secret of [
+        "SUPER_SECRET_PEM_BODY_LINE",
+        "superSecretCred999",
+        "remainingSecret123",
+        "glpat-",
+      ]) {
+        assert.equal(json.includes(secret), false, `${label} leaked ${secret}: ${json}`);
+      }
+      assert.equal(preview.bearerNewlinePem, "Bearer\n[REDACTED PRIVATE KEY]");
+      assert.equal(preview.bearerSpacePem, "Bearer [REDACTED PRIVATE KEY]");
+      assert.equal(preview.doubleBearer, "Bearer Bearer [REDACTED]");
+      assert.equal(preview.doubleBearerDot, "Bearer Bearer [REDACTED].");
+      assert.equal(preview.doubleBearerShortFrag, "Bearer Bearer [REDACTED]");
+    };
+
+    assertClean(buildMaskedApprovalArgs(rawArgs), "plain approval preview");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-pem-bearer-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      assertClean(buildMaskedApprovalArgs(rawArgs, engine), "masked approval preview");
+
+      // Target masking must also scrub PEM before Bearer and handle repeated Bearer prefixes
+      for (const maskingEngine of [undefined, engine]) {
+        let webhookBody = "";
+        const outcome = await evaluateToolApproval(
+          {
+            config: {
+              mode: "webhook",
+              webhookUrl: "https://approvals.example.com/decide",
+              timeoutMs: 10_000,
+            },
+            toolName: "delete_issue",
+            args: { project_id: "1", issue_iid: 2 },
+            target: {
+              projectId: `Bearer\n${pem}`,
+              groupId: "Bearer Bearer superSecretCred999.",
+            },
+            maskingEngine,
+          },
+          {
+            fetchWebhook: async (_url, init) => {
+              webhookBody = init.body;
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ status: "approved", approver: "ops" }),
+              };
+            },
+          }
+        );
+        assert.equal(outcome.approved, true);
+        assert.equal(webhookBody.includes("SUPER_SECRET_PEM_BODY_LINE"), false);
+        assert.equal(webhookBody.includes("superSecretCred999"), false);
+        const parsed = JSON.parse(webhookBody) as Record<string, unknown>;
+        assert.equal(parsed.project_id, "Bearer\n[REDACTED PRIVATE KEY]");
+        assert.equal(parsed.group_id, "Bearer Bearer [REDACTED].");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
     const hugeArgs: Record<string, unknown> = {};
     for (let i = 0; i < 5000; i += 1) {

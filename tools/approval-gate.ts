@@ -22,15 +22,17 @@ import {
 } from "../config-approval.js";
 import type { MaskingEngine } from "../masking/index.js";
 import { extractAuditResourceIds, type AuditApprovalDecision } from "../utils/audit-log.js";
-import { redactBearerTokens, redactGitLabTokens } from "../utils/redact-sensitive.js";
+import {
+  redactBearerTokens,
+  redactGitLabTokens,
+  redactPemPrivateKeys,
+} from "../utils/redact-sensitive.js";
 import { redactUrlSecretsInError } from "../utils/redact-url.js";
 
 const SENSITIVE_ARG_KEY =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|authorization|cookie|credential)/i;
 const SENSITIVE_VARIABLE_NAME =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|auth|cookie|credential|cert|pem)/i;
-const PEM_PRIVATE_KEY_PATTERN =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 const MAX_STRING_PREVIEW_CHARS = 120;
 const MAX_SUMMARY_JSON_CHARS = 800;
 const MAX_OBJECT_PREVIEW_ENTRIES = 50;
@@ -137,11 +139,12 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
   return copy;
 }
 
+function scrubPemAndBearer(text: string): string {
+  return redactBearerTokens(redactPemPrivateKeys(text));
+}
+
 function scrubSecretStringForPreview(text: string): string {
-  return redactGitLabTokens(
-    redactBearerTokens(text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]")),
-    "[REDACTED_TOKEN]"
-  );
+  return redactGitLabTokens(scrubPemAndBearer(text), "[REDACTED_TOKEN]");
 }
 
 function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
@@ -212,7 +215,7 @@ function boundApprovalPreviewInput(
   }
   budget.remaining -= 1;
   if (typeof value === "string") {
-    return { value: redactBearerTokens(value) };
+    return { value: scrubPemAndBearer(value) };
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return { value };
@@ -286,7 +289,7 @@ function boundApprovalPreviewInput(
         : undefined;
     return { value: out, meta };
   }
-  return { value: redactBearerTokens(String(value)) };
+  return { value: scrubPemAndBearer(String(value)) };
 }
 
 function sanitizeValueForApprovalPreview(
@@ -403,7 +406,7 @@ function maskApprovalTargetValue(
   if (value === undefined) {
     return undefined;
   }
-  const preScrubbed = redactBearerTokens(value);
+  const preScrubbed = scrubPemAndBearer(value);
   const masked = maskingEngine ? maskingEngine.maskValue(preScrubbed) : preScrubbed;
   const text = typeof masked === "string" ? masked : String(masked);
   return sanitizeValueForApprovalPreview(text, 0, { remaining: 2 }) as string;
