@@ -18,7 +18,7 @@ import { formatCliError, formatToolOutput } from "./output.js";
 import { fetch as undiciFetch } from "undici";
 import { getConfiguredDispatcherForUrl } from "../auth/request-context.js";
 import { fetch } from "../auth/session-store.js";
-import { redactUrlSecretsInError, redactUrlSecretsInErrorMessage } from "../utils/redact-url.js";
+import { describeFetchTransportError } from "../utils/health-check-transport-error.js";
 import {
   isMaskedByHandler,
   maskCliToolResult,
@@ -67,7 +67,7 @@ export async function runCliCommand(
       process.stdout.write(result.text);
       process.exit(0);
     } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(formatCliError(error));
       process.exit(2);
     }
   }
@@ -90,7 +90,7 @@ export async function runCliCommand(
       process.stdout.write(report.text);
       process.exit(report.ok ? 0 : 1);
     } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(formatCliError(error));
       process.exit(1);
     }
   }
@@ -114,8 +114,9 @@ export async function runCliCommand(
       );
       process.exit(0);
     } catch (error) {
-      process.stderr.write(`${redactUrlSecretsInErrorMessage(error)}\n`);
-      logger.error({ err: error }, "auth command failed");
+      const message = formatCliError(describeFetchTransportError(error) ?? error).trimEnd();
+      process.stderr.write(`${message}\n`);
+      logger.error({ error: message }, "auth command failed");
       exitAfterFlush(1);
     }
   }
@@ -156,18 +157,13 @@ export async function runCliCommand(
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      if (maskingEngine) {
-        const safeError = maskingEngine.maskError(redactUrlSecretsInError(error));
-        process.stderr.write(formatCliError(safeError));
-        // Not `err`: the stack and the cause still hold the unmasked text.
-        logger.error(
-          { error: safeError instanceof Error ? safeError.message : String(safeError) },
-          "cli command failed"
-        );
-      } else {
-        process.stderr.write(formatCliError(error));
-        logger.error({ err: error }, "cli command failed");
-      }
+      // Redact full tokens and URL secrets before masking so built-in masking rules
+      // cannot strip only the first segment of a dotted token and leave its suffix behind.
+      const redacted = formatCliError(error).trimEnd();
+      const message = maskingEngine ? maskingEngine.maskText(redacted) : redacted;
+      process.stderr.write(`${message}\n`);
+      // Not `err`: the stack and the cause still hold the unmasked text.
+      logger.error({ error: message }, "cli command failed");
       exitAfterFlush(1);
     }
   }
@@ -203,7 +199,7 @@ async function probeGitLabUser(apiUrl: string): Promise<DoctorProbeResult> {
   } catch (error) {
     return {
       ok: false,
-      detail: error instanceof Error ? error.message : String(error),
+      detail: formatCliError(error).trimEnd(),
     };
   }
 }

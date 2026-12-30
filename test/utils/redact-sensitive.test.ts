@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  redactGitLabTokens,
   redactSensitiveGitLabFields,
   redactSensitiveGitLabText,
 } from "../../utils/redact-sensitive.js";
@@ -98,6 +99,32 @@ describe("When redactSensitiveGitLabText runs", () => {
       assert.equal(
         redactSensitiveGitLabText("token is not a secret here"),
         "token is not a secret here"
+      );
+    });
+  });
+
+  describe("with routable dotted tokens and all GitLab token prefixes", () => {
+    test("should redact each token completely without consuming trailing punctuation", () => {
+      const tokens = [
+        "glpat-abc123.01.1234567",
+        "GLPAT-UPPERCASE_TOKEN",
+        "gldt-deploy_token.1",
+        "glrt-runner_token.01",
+        "glptt-trigger_token",
+        "glft-feed_token",
+        "glimt-incoming_mail_token",
+        "gloas-oauth_secret.2",
+        "glsoat-oauth_access",
+        "glcbt-64_jobtoken.01",
+        "glagent-k8s_agent_token",
+      ];
+      for (const token of tokens) {
+        const redacted = redactGitLabTokens(`rejected ${token}.`);
+        assert.equal(redacted, "rejected [REDACTED].", `failed for ${token}`);
+      }
+      assert.equal(
+        redactGitLabTokens("embedded prefix_glpat-abc123.01.xyz"),
+        "embedded prefix_[REDACTED]"
       );
     });
   });
