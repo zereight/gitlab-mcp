@@ -18,7 +18,7 @@ import { formatCliError, formatToolOutput } from "./output.js";
 import { fetch as undiciFetch } from "undici";
 import { getConfiguredDispatcherForUrl } from "../auth/request-context.js";
 import { fetch } from "../auth/session-store.js";
-import { redactUrlSecretsInError } from "../utils/redact-url.js";
+import { describeFetchTransportError } from "../utils/health-check-transport-error.js";
 import {
   isMaskedByHandler,
   maskCliToolResult,
@@ -114,7 +114,7 @@ export async function runCliCommand(
       );
       process.exit(0);
     } catch (error) {
-      const message = formatCliError(error).trimEnd();
+      const message = formatCliError(describeFetchTransportError(error) ?? error).trimEnd();
       process.stderr.write(`${message}\n`);
       logger.error({ error: message }, "auth command failed");
       exitAfterFlush(1);
@@ -157,10 +157,10 @@ export async function runCliCommand(
       process.stdout.write(formatted.stdout);
       process.exit(formatted.isError ? 1 : 0);
     } catch (error) {
-      const safeError = maskingEngine
-        ? maskingEngine.maskError(redactUrlSecretsInError(error))
-        : error;
-      const message = formatCliError(safeError).trimEnd();
+      // Redact full tokens and URL secrets before masking so built-in masking rules
+      // cannot strip only the first segment of a dotted token and leave its suffix behind.
+      const redacted = formatCliError(error).trimEnd();
+      const message = maskingEngine ? maskingEngine.maskText(redacted) : redacted;
       process.stderr.write(`${message}\n`);
       // Not `err`: the stack and the cause still hold the unmasked text.
       logger.error({ error: message }, "cli command failed");

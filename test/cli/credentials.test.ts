@@ -178,4 +178,57 @@ describe("When the human CLI runs without an MCP client", () => {
       assert.equal(run.authorization, undefined);
     });
   });
+
+  describe("when the auth command hits a transport failure", () => {
+    it("should report and log a redacted transport failure reason", async () => {
+      const probeServer = http.createServer();
+      await new Promise<void>(resolve => probeServer.listen(0, "127.0.0.1", resolve));
+      const closedPort = getPort(probeServer);
+      await new Promise<void>(resolve => probeServer.close(() => resolve()));
+
+      const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string }>(
+        (resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            [
+              CLI_ENTRY,
+              "auth",
+              "--client-id",
+              "test-client",
+              "--api-url",
+              `http://127.0.0.1:${closedPort}/api/v4`,
+            ],
+            {
+              env: buildCleanEnv({ LOG_FORMAT: "json" }),
+              stdio: ["ignore", "pipe", "pipe"],
+              timeout: CLI_TIMEOUT_MS,
+              killSignal: "SIGKILL",
+            }
+          );
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", chunk => {
+            stdout += String(chunk);
+          });
+          child.stderr.on("data", chunk => {
+            stderr += String(chunk);
+          });
+          child.on("error", reject);
+          child.on("close", exitCode => resolve({ exitCode, stdout, stderr }));
+        }
+      );
+
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, /GitLab request failed before an HTTP response \(ECONNREFUSED\)/);
+      const logLine = result.stderr
+        .split("\n")
+        .find(line => line.includes('"msg":"auth command failed"'));
+      assert.ok(logLine, `expected JSON error log in stderr: ${result.stderr}`);
+      const parsed = JSON.parse(logLine) as { error?: string };
+      assert.match(
+        parsed.error ?? "",
+        /GitLab request failed before an HTTP response \(ECONNREFUSED\)/
+      );
+    });
+  });
 });

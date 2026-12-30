@@ -15,8 +15,8 @@ const REPLACEMENT = "[organization]";
 const BOUND_PROJECT = "1";
 const MISSING_PROJECT = "3";
 const TOKEN_ERROR_PROJECT = "4";
-const LEAKED_PAT = "glpat-routable.01.secretvalue123";
-const LEAKED_TRIGGER = "glptt-trigger.01.secret456";
+const LEAKED_PAT = "glpat-abcdefghijklmnopqrstuv.01.secretvalue123";
+const LEAKED_TRIGGER = "glptt-abcdefghijklmnopqrstuv.01.secret456";
 const LEAKED_MAIL = "glimt-incoming_mail_secret789";
 const RULE = { id: "company-name", type: "keyword", match: SECRET, replacement: REPLACEMENT };
 const LABEL = {
@@ -59,7 +59,7 @@ describe("response masking of CLI tool commands", () => {
         res.statusCode = 401;
         res.end(
           JSON.stringify({
-            message: `Invalid credentials ${LEAKED_PAT}, ${LEAKED_TRIGGER}, ${LEAKED_MAIL}.`,
+            message: `Invalid credentials for ${SECRET}: ${LEAKED_PAT}, ${LEAKED_TRIGGER}, ${LEAKED_MAIL}.`,
           })
         );
         return;
@@ -79,7 +79,11 @@ describe("response masking of CLI tool commands", () => {
           bindings: [
             {
               gitlabInstance: apiUrl,
-              projectIds: [Number(BOUND_PROJECT), Number(MISSING_PROJECT)],
+              projectIds: [
+                Number(BOUND_PROJECT),
+                Number(MISSING_PROJECT),
+                Number(TOKEN_ERROR_PROJECT),
+              ],
               policyGroup: "team",
             },
           ],
@@ -201,20 +205,44 @@ describe("response masking of CLI tool commands", () => {
     assert.ok(failed.stderr.includes(SECRET));
   });
 
+  const leakedTokenFragments = [
+    LEAKED_PAT,
+    "abcdefghijklmnopqrstuv",
+    "01.secretvalue123",
+    "secretvalue123",
+    LEAKED_TRIGGER,
+    "01.secret456",
+    "secret456",
+    LEAKED_MAIL,
+    "incoming_mail_secret789",
+  ];
+
   for (const logFormat of ["pretty", "json"] as const) {
     it(`redacts GitLab tokens in stderr and ${logFormat} log output when masking is off`, async () => {
       const env: Record<string, string> = logFormat === "json" ? { LOG_FORMAT: "json" } : {};
       const run = await runTool(["list_labels", "--project-id", TOKEN_ERROR_PROJECT], env);
       assert.equal(run.exitCode, 1);
       assert.match(run.stderr, /\[REDACTED\]/);
-      for (const secret of [
-        LEAKED_PAT,
-        "routable.01.secretvalue123",
-        LEAKED_TRIGGER,
-        "trigger.01.secret456",
-        LEAKED_MAIL,
-        "incoming_mail_secret789",
-      ]) {
+      for (const secret of leakedTokenFragments) {
+        assert.ok(!run.stderr.includes(secret), `stderr leaked ${secret}: ${run.stderr}`);
+      }
+    });
+
+    it(`redacts full dotted GitLab tokens before applying managed masking (${logFormat} log)`, async () => {
+      const env: Record<string, string> = {
+        ...managed(),
+        ...(logFormat === "json" ? { LOG_FORMAT: "json" } : {}),
+      };
+      const run = await runTool(["list_labels", "--project-id", TOKEN_ERROR_PROJECT], env);
+      assert.equal(run.exitCode, 1);
+      assert.match(run.stderr, /\[organization\]/);
+      assert.match(run.stderr, /\[REDACTED\]/);
+      assert.ok(!run.stderr.includes(SECRET), `stderr leaked ${SECRET}: ${run.stderr}`);
+      assert.ok(
+        !run.stderr.includes("[Token masked].01"),
+        `stderr partially masked dotted token: ${run.stderr}`
+      );
+      for (const secret of leakedTokenFragments) {
         assert.ok(!run.stderr.includes(secret), `stderr leaked ${secret}: ${run.stderr}`);
       }
     });
