@@ -7,12 +7,17 @@
 **Agent-workflow-optimized Model Context Protocol server and CLI for GitLab.**
 40 lean default tools (`294` total) · PAT, OAuth & Remote HTTP · Self-hosted ready.
 
-[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
 [![GitHub License](https://badgen.net/github/license/zereight/gitlab-mcp)](https://github.com/zereight/gitlab-mcp/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
+[![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
 [![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#maintained-with-claude)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask-blue)](https://deepwiki.com/zereight/gitlab-mcp)
+[![MCP Toplist](https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg)](https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp)
+[![mcpindex](https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp)](https://mcpindex.ai/server/io-github-zereight-gitlab-mcp)
 
 [English](./README.md) · [한국어](./README.ko.md) · [简体中文](./README.zh-CN.md) · [Português (Brasil)](./README.pt-BR.md)
 
@@ -85,7 +90,7 @@ brew install zereight/gitlab-mcp/zereight-mcp-gitlab
 npm install -g @zereight/mcp-gitlab
 ```
 
-Read your token without echo and register the server:
+Read your token without echo and register the server (without a global install, replace `zereight-mcp-gitlab` with `npx -y @zereight/mcp-gitlab@latest`):
 
 ```bash
 read -rs GITLAB_PERSONAL_ACCESS_TOKEN && export GITLAB_PERSONAL_ACCESS_TOKEN
@@ -373,7 +378,7 @@ docker run -i --rm \
 }
 ```
 
-**Streamable HTTP idle timeout:** Every Streamable HTTP mode uses `SESSION_TIMEOUT_SECONDS` (default 1 hour), including server-side tokens without `REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH`. An open `GET /mcp` stream does not extend a session indefinitely — it still expires `SESSION_TIMEOUT_SECONDS` after its last `POST /mcp` (next request returns `404` to re-initialize).
+**Streamable HTTP idle timeout:** Every Streamable HTTP mode uses `SESSION_TIMEOUT_SECONDS` (default 1 hour), including server-side tokens without `REMOTE_AUTHORIZATION` or `GITLAB_MCP_OAUTH`. An open `GET /mcp` stream pauses the idle timer until the stream closes (when the timer restarts) or the next `POST /mcp` arrives; once expired, the session closes and the next request returns `404` so the client re-initializes.
 
 > **Warning:** **SSE is deprecated** and will be removed in v4.0.0. Use `STREAMABLE_HTTP=true` with `STREAMABLE_HTTP_AUTH_TOKEN` and point clients at `/mcp`. See [`SSE`](./docs/configuration/environment-variables.md#sse).
 
@@ -483,7 +488,7 @@ See the [v2 to v3 migration guide](./docs/migration/v2-to-v3.md).
 
 ## Tools
 
-The server ships **294 tools** across merge requests, issues, pipelines, jobs, deployments, environments, artifacts, milestones, wiki, repositories, branches, releases, tags, labels, users, events, work items, webhooks, code search, CI/CD variables, dependency proxy, vulnerabilities, runners, snippets, and GraphQL execution — exposing **40 lean tools** by default and activating the rest on demand via `discover_tools`.
+The server ships **294 tools** across merge requests, issues, pipelines, jobs, deployments, environments, artifacts, milestones, wiki, repositories, branches, releases, tags, labels, users, events, work items, webhooks, code search, CI/CD variables, dependency proxy, vulnerabilities, runners, snippets, and GraphQL execution — exposing **40 lean tools** by default and activating additional toolset categories on demand via `discover_tools` (excluding explicit-only `api` — see the caution above — and standalone `execute_graphql`).
 
 - Browse the complete auto-generated catalog with read/write markers in **[Tools Reference](./docs/tools/index.md)**.
 - **Tip (`project_id`):** pass a numeric ID or URL-encoded path — e.g. `project_id=group%2Fproject` (nested groups: `group%2Fsubgroup%2Fproject`) and `merge_request_iid=123`.
@@ -530,6 +535,12 @@ npm run test:all          # Mock + live API tests (live tests require a GitLab t
 npm run test:live         # Live API validation against a sandbox project
 ```
 
+### Contributors
+
+<a href="https://github.com/zereight/gitlab-mcp/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zereight/gitlab-mcp&amp;max=200" alt="Contributors to gitlab-mcp">
+</a>
+
 ## Maintained with Claude
 
 Contributors and the maintainer build this project with Claude, and the results have shipped: a fix that keeps tokens out of debug logs, OAuth CSRF and XSS fixes, per-session project allowlists, the `update_file_patch` tool, and more. The maintainer also uses Claude to review pull requests, and decides what gets merged and released.
@@ -552,11 +563,3 @@ MIT — see [LICENSE](./LICENSE).
 ## Star History
 
 [![Star History Chart](./assets/star-history.png)](https://www.star-history.com/?repos=zereight%2Fgitlab-mcp&type=date&legend=top-left)
-
-<p align="center">
-  <a href="https://github.com/zereight/gitlab-mcp"><img src="https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star" alt="GitHub stars"></a>
-  <a href="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain"><img src="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main" alt="Live API Tests"></a>
-  <a href="https://deepwiki.com/zereight/gitlab-mcp"><img src="https://img.shields.io/badge/DeepWiki-Ask-blue" alt="Ask DeepWiki"></a>
-  <a href="https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp"><img src="https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg" alt="MCP Toplist"></a>
-  <a href="https://mcpindex.ai/server/io-github-zereight-gitlab-mcp"><img src="https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp" alt="mcpindex"></a>
-</p>

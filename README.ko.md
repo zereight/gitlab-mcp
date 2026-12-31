@@ -7,12 +7,17 @@
 **에이전트 워크플로우에 최적화된 GitLab용 Model Context Protocol 서버 및 CLI.**
 기본 40개 도구(전체 `294`개) · PAT, OAuth 및 원격 HTTP · 셀프호스트 GitLab 지원.
 
-[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
 [![GitHub License](https://badgen.net/github/license/zereight/gitlab-mcp)](https://github.com/zereight/gitlab-mcp/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
+[![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
 [![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#claude로-유지보수합니다)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask-blue)](https://deepwiki.com/zereight/gitlab-mcp)
+[![MCP Toplist](https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg)](https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp)
+[![mcpindex](https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp)](https://mcpindex.ai/server/io-github-zereight-gitlab-mcp)
 
 [English](./README.md) · [한국어](./README.ko.md) · [简体中文](./README.zh-CN.md) · [Português (Brasil)](./README.pt-BR.md)
 
@@ -85,7 +90,7 @@ brew install zereight/gitlab-mcp/zereight-mcp-gitlab
 npm install -g @zereight/mcp-gitlab
 ```
 
-토큰을 화면에 표시하지 않고 읽은 뒤 클라이언트에 등록하세요:
+토큰을 화면에 표시하지 않고 읽은 뒤 클라이언트에 등록하세요(전역 설치 없이 쓰려면 아래 명령의 `zereight-mcp-gitlab`을 `npx -y @zereight/mcp-gitlab@latest`로 바꾸세요):
 
 ```bash
 read -rs GITLAB_PERSONAL_ACCESS_TOKEN && export GITLAB_PERSONAL_ACCESS_TOKEN
@@ -373,7 +378,7 @@ docker run -i --rm \
 }
 ```
 
-**Streamable HTTP 유휴 타임아웃:** `REMOTE_AUTHORIZATION`이나 `GITLAB_MCP_OAUTH`가 없는 서버 측 토큰 모드를 포함해 모든 Streamable HTTP 모드에 `SESSION_TIMEOUT_SECONDS`(기본 1시간)가 적용됩니다. `GET /mcp` 스트림이 열려 있어도 마지막 `POST /mcp` 이후 시간이 지나면 만료되며 다음 요청은 `404`로 재초기화를 유도합니다.
+**Streamable HTTP 유휴 타임아웃:** `REMOTE_AUTHORIZATION`이나 `GITLAB_MCP_OAUTH`가 없는 서버 측 토큰 모드를 포함해 모든 Streamable HTTP 모드에 `SESSION_TIMEOUT_SECONDS`(기본 1시간)가 적용됩니다. 열려 있는 `GET /mcp` 스트림은 스트림이 닫히거나(닫힐 때 타이머 재시작) 다음 `POST /mcp`가 올 때까지 유휴 타이머를 일시 정지하며, 만료되면 세션이 닫히고 다음 요청은 `404`를 받아 재초기화됩니다.
 
 > **주의:** **SSE는 더 이상 권장되지 않으며(deprecated)** v4.0.0에서 제거됩니다. `STREAMABLE_HTTP=true`와 `STREAMABLE_HTTP_AUTH_TOKEN`을 사용하고 클라이언트를 `/mcp`로 전환하세요. 전환 절차는 [`SSE`](./docs/configuration/environment-variables.md#sse)를 참고하세요.
 
@@ -483,7 +488,7 @@ list_merge_request_changed_files 다음 배치 get_merge_request_file_diff를 �
 
 ## 도구
 
-머지 리퀘스트, 이슈, 파이프라인, 잡, 배포, 환경, 아티팩트, 마일스톤, 위키, 저장소, 브랜치, 릴리스, 태그, 라벨, 사용자, 이벤트, work item, 웹훅, 코드 검색, CI/CD 변수, dependency proxy, 취약점, 러너, 스니펫, GraphQL 실행에 걸쳐 **294개 도구**를 제공합니다. 기본으로는 **40개 도구**만 노출하고 나머지는 `discover_tools`로 필요할 때 활성화합니다.
+머지 리퀘스트, 이슈, 파이프라인, 잡, 배포, 환경, 아티팩트, 마일스톤, 위키, 저장소, 브랜치, 릴리스, 태그, 라벨, 사용자, 이벤트, work item, 웹훅, 코드 검색, CI/CD 변수, dependency proxy, 취약점, 러너, 스니펫, GraphQL 실행에 걸쳐 **294개 도구**를 제공합니다. 기본으로는 **40개 도구**만 노출하고, 추가 툴셋 카테고리는 `discover_tools`로 필요할 때 활성화합니다(명시 전용 `api` — 위 주의 사항 참고 — 및 별도 `execute_graphql` 제외).
 
 - 읽기/쓰기 표시가 포함된 자동 생성 전체 카탈로그는 **[Tools Reference](./docs/tools/index.md)**에서 확인하세요.
 - **팁 (`project_id`):** 숫자 ID 또는 URL 인코딩된 경로를 전달하세요(예: `project_id=group%2Fproject`, 중첩 그룹은 `group%2Fsubgroup%2Fproject`, MR은 `merge_request_iid=123`).
@@ -530,6 +535,12 @@ npm run test:all          # mock + live API 테스트 (live 테스트는 GitLab 
 npm run test:live         # 샌드박스 프로젝트 대상 live API 검증
 ```
 
+### 기여자
+
+<a href="https://github.com/zereight/gitlab-mcp/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zereight/gitlab-mcp&amp;max=200" alt="gitlab-mcp 기여자">
+</a>
+
 ## Claude로 유지보수합니다
 
 기여자와 메인테이너가 Claude로 이 프로젝트를 만들고, 그 결과가 실제로 배포됐습니다. 디버그 로그에 토큰이 남지 않게 한 수정, OAuth CSRF·XSS 수정, 세션별 프로젝트 허용 목록, `update_file_patch` 도구 등이 있습니다. 메인테이너는 PR 리뷰에도 Claude를 쓰며, 무엇을 머지하고 릴리스할지는 메인테이너가 결정합니다.
@@ -552,11 +563,3 @@ MIT — [LICENSE](./LICENSE)를 참고하세요.
 ## Star History
 
 [![Star History Chart](./assets/star-history.png)](https://www.star-history.com/?repos=zereight%2Fgitlab-mcp&type=date&legend=top-left)
-
-<p align="center">
-  <a href="https://github.com/zereight/gitlab-mcp"><img src="https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star" alt="GitHub stars"></a>
-  <a href="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain"><img src="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main" alt="Live API Tests"></a>
-  <a href="https://deepwiki.com/zereight/gitlab-mcp"><img src="https://img.shields.io/badge/DeepWiki-Ask-blue" alt="Ask DeepWiki"></a>
-  <a href="https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp"><img src="https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg" alt="MCP Toplist"></a>
-  <a href="https://mcpindex.ai/server/io-github-zereight-gitlab-mcp"><img src="https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp" alt="mcpindex"></a>
-</p>

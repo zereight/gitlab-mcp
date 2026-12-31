@@ -7,12 +7,17 @@
 **面向 AI 代理工作流优化的 GitLab Model Context Protocol 服务器与 CLI。**
 默认精简 40 个工具（共 `294` 个）· 支持 PAT、OAuth 与远程 HTTP · 适配自建 GitLab。
 
-[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
+[![npm](https://img.shields.io/npm/v/@zereight/mcp-gitlab.svg)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
 [![GitHub License](https://badgen.net/github/license/zereight/gitlab-mcp)](https://github.com/zereight/gitlab-mcp/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/zereight/gitlab-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/zereight/gitlab-mcp)
 [![CodeQL](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/codeql.yml?query=branch%3Amain)
+[![Live API Tests](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain)
 [![Maintained with Claude](https://img.shields.io/badge/maintained_with-Claude-D97757)](#使用-claude-维护)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask-blue)](https://deepwiki.com/zereight/gitlab-mcp)
+[![MCP Toplist](https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg)](https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp)
+[![mcpindex](https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp)](https://mcpindex.ai/server/io-github-zereight-gitlab-mcp)
 
 [English](./README.md) · [한국어](./README.ko.md) · [简体中文](./README.zh-CN.md) · [Português (Brasil)](./README.pt-BR.md)
 
@@ -85,7 +90,7 @@ brew install zereight/gitlab-mcp/zereight-mcp-gitlab
 npm install -g @zereight/mcp-gitlab
 ```
 
-不回显地读取令牌并注册服务器：
+不回显地读取令牌并注册服务器（若未全局安装，请将命令中的 `zereight-mcp-gitlab` 替换为 `npx -y @zereight/mcp-gitlab@latest`）：
 
 ```bash
 read -rs GITLAB_PERSONAL_ACCESS_TOKEN && export GITLAB_PERSONAL_ACCESS_TOKEN
@@ -373,7 +378,7 @@ docker run -i --rm \
 }
 ```
 
-**Streamable HTTP 空闲超时：** 所有 Streamable HTTP 模式（包括不开启 `REMOTE_AUTHORIZATION` 或 `GITLAB_MCP_OAUTH` 的服务端令牌模式）均适用 `SESSION_TIMEOUT_SECONDS`（默认 1 小时）。保持 `GET /mcp` 流打开不会无限续期，仍会在最后一次 `POST /mcp` 超过超时后关闭，下一次请求返回 `404` 促使重新初始化。
+**Streamable HTTP 空闲超时：** 所有 Streamable HTTP 模式（包括不开启 `REMOTE_AUTHORIZATION` 或 `GITLAB_MCP_OAUTH` 的服务端令牌模式）均适用 `SESSION_TIMEOUT_SECONDS`（默认 1 小时）。打开的 `GET /mcp` 流会在流关闭（关闭后重启计时器）或下一次 `POST /mcp` 到达前暂停空闲计时器；超时后会话关闭，下一次请求返回 `404` 促使客户端重新初始化。
 
 > **警告：** **SSE 已弃用（deprecated）**，将在 v4.0.0 中移除。请改用 `STREAMABLE_HTTP=true` 配合 `STREAMABLE_HTTP_AUTH_TOKEN`，并将客户端指向 `/mcp`。迁移步骤见 [`SSE`](./docs/configuration/environment-variables.md#sse)。
 
@@ -483,7 +488,7 @@ GitLab 合并请求、议题和流水线走此 MCP（@zereight/mcp-gitlab）。
 
 ## 工具
 
-服务器共提供 **294 个工具**，涵盖合并请求、议题、流水线、作业、部署、环境、制品、里程碑、Wiki、仓库、分支、发布、标签、Label、用户、事件、work item、Webhook、代码搜索、CI/CD 变量、Dependency Proxy、漏洞分类、Runner、代码片段及 GraphQL 执行——默认精简暴露 **40 个工具**，其余通过 `discover_tools` 按需激活。
+服务器共提供 **294 个工具**，涵盖合并请求、议题、流水线、作业、部署、环境、制品、里程碑、Wiki、仓库、分支、发布、标签、Label、用户、事件、work item、Webhook、代码搜索、CI/CD 变量、Dependency Proxy、漏洞分类、Runner、代码片段及 GraphQL 执行——默认精简暴露 **40 个工具**，其他工具集类别通过 `discover_tools` 按需激活（不含显式专用的 `api` — 见上方警告 — 及独立的 `execute_graphql`）。
 
 - 含读/写标记的完整自动生成目录请查看 **[Tools Reference](./docs/tools/index.md)**。
 - **提示（`project_id`）：** 支持数字 ID 或 URL 编码路径，例如 `project_id=group%2Fproject`（嵌套群组：`group%2Fsubgroup%2Fproject`）与 `merge_request_iid=123`。
@@ -530,6 +535,12 @@ npm run test:all          # mock + 实时 API 测试（实时测试需要 GitLab
 npm run test:live         # 针对沙盒项目的实时 API 验证
 ```
 
+### 贡献者
+
+<a href="https://github.com/zereight/gitlab-mcp/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zereight/gitlab-mcp&amp;max=200" alt="gitlab-mcp 贡献者">
+</a>
+
 ## 使用 Claude 维护
 
 贡献者和维护者使用 Claude 开发本项目，成果已经发布：避免 token 写入调试日志的修复、OAuth CSRF 和 XSS 修复、按会话设置的项目允许列表、`update_file_patch` 工具等。维护者也用 Claude 审查 PR，合并和发布由维护者决定。
@@ -552,11 +563,3 @@ MIT — 详见 [LICENSE](./LICENSE)。
 ## Star History
 
 [![Star History Chart](./assets/star-history.png)](https://www.star-history.com/?repos=zereight%2Fgitlab-mcp&type=date&legend=top-left)
-
-<p align="center">
-  <a href="https://github.com/zereight/gitlab-mcp"><img src="https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star" alt="GitHub stars"></a>
-  <a href="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml?query=branch%3Amain"><img src="https://github.com/zereight/gitlab-mcp/actions/workflows/live-tests.yml/badge.svg?branch=main" alt="Live API Tests"></a>
-  <a href="https://deepwiki.com/zereight/gitlab-mcp"><img src="https://img.shields.io/badge/DeepWiki-Ask-blue" alt="Ask DeepWiki"></a>
-  <a href="https://mcptoplist.com/server/io.github.zereight%2Fgitlab-mcp"><img src="https://mcptoplist.com/badge/io.github.zereight%2Fgitlab-mcp.svg" alt="MCP Toplist"></a>
-  <a href="https://mcpindex.ai/server/io-github-zereight-gitlab-mcp"><img src="https://mcpindex.ai/api/v1/badge/io-github-zereight-gitlab-mcp" alt="mcpindex"></a>
-</p>
