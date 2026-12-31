@@ -383,6 +383,76 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     }
   });
 
+  it("should preserve serialized JSON CI variable flags for MaskingEngine and handle 16k unmatched BEGIN headers in linear time", () => {
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const base64Pem = [begin, "MIIEvgIBADANBgkqhkiG9w0BAQEF", end].join("\n");
+
+    const jsonLeafPlain = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_1",
+        note: begin,
+        hidden: true,
+        tail: end,
+      },
+    });
+    const jsonLeafWithBearer = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_2",
+        note: `Bearer ${begin}`,
+        masked: true,
+        tail: end,
+      },
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-pem-json-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      const preview = buildMaskedApprovalArgs(
+        {
+          jsonLeafPlain,
+          jsonLeafWithBearer,
+          bearerBase64Pem: `Bearer\n${base64Pem}`,
+          bearerPlusPem: `Bearer secret123456${base64Pem}`,
+          bearerBeforeEnd: `${begin}\nMIIEvgIBADANBgkqhkiG9w0BAQEF\nBearer\n${end}`,
+        },
+        engine
+      );
+      const serialized = JSON.stringify(preview);
+      for (const secret of [
+        "TOP_SECRET_CI_VALUE_1",
+        "TOP_SECRET_CI_VALUE_2",
+        "MIIEvgIBADANBgkqhkiG9w0BAQEF",
+        "secret123456",
+      ]) {
+        assert.equal(
+          serialized.includes(secret),
+          false,
+          `masked preview leaked ${secret}: ${serialized}`
+        );
+      }
+
+      // Broad nested PEM scrubbing still redacts both bodies when MaskingEngine is off
+      const nestedPreview = buildMaskedApprovalArgs({
+        nested: `${begin}\nBODY1_SECRET\n"quoted"\n${begin}\nBODY2_SECRET\n${end}`,
+      });
+      assert.equal(nestedPreview.nested, "[REDACTED PRIVATE KEY]");
+
+      // 16k unmatched BEGIN headers must complete in linear time
+      const manyBegins = `${begin}\n`.repeat(16_000);
+      const startMs = Date.now();
+      buildMaskedApprovalArgs({ note: manyBegins }, engine);
+      buildMaskedApprovalArgs({ note: manyBegins });
+      const elapsedMs = Date.now() - startMs;
+      assert.ok(elapsedMs < 500, `Expected linear PEM handling <500ms, got ${elapsedMs}ms`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
     const hugeArgs: Record<string, unknown> = {};
     for (let i = 0; i < 5000; i += 1) {

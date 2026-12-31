@@ -28,26 +28,22 @@ export const STATE_SCHEMA_VERSION = 1 as const;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-function scrubPemAndBearer(text: string): string {
-  return redactBearerTokens(redactPemPrivateKeys(text));
-}
-
 function scrubSecretString(text: string): string {
-  return redactGitLabTokens(scrubPemAndBearer(text), "[REDACTED_TOKEN]");
+  return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
 }
 
-function scrubPemAndBearerDeep(value: unknown): unknown {
+function scrubBearerTokensDeep(value: unknown): unknown {
   if (typeof value === "string") {
-    return scrubPemAndBearer(value);
+    return redactBearerTokens(value);
   }
   if (Array.isArray(value)) {
-    return value.map(item => scrubPemAndBearerDeep(item));
+    return value.map(item => scrubBearerTokensDeep(item));
   }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
       Object.defineProperty(out, rawKey, {
-        value: scrubPemAndBearerDeep(v),
+        value: scrubBearerTokensDeep(v),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -409,12 +405,13 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
   function prepareData<T>(data: T): T {
     // Normalize through JSON before both masking passes so Date instances become
     // ISO timestamps and own toJSON() hooks execute before masking/scrubbing.
-    // Scrub PEM private-key blocks and complete Bearer credentials before
-    // MaskingEngine runs so PEM headers stay intact and partial token/JWT rules
-    // cannot split a Bearer value and leave its suffix behind.
+    // Scrub complete Bearer credentials before MaskingEngine runs so partial
+    // token/JWT rules cannot split a Bearer value and leave its suffix behind,
+    // without running broad PEM redaction across serialized JSON fields before
+    // MaskingEngine detects flagged CI variables.
     const normalized = normalizeJsonPayload(data);
     const masked = maskValue
-      ? normalizeJsonPayload(maskValue(scrubPemAndBearerDeep(normalized)))
+      ? normalizeJsonPayload(maskValue(scrubBearerTokensDeep(normalized)))
       : normalized;
     return scrubBuiltinSecrets(masked) as T;
   }

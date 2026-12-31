@@ -139,12 +139,8 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
   return copy;
 }
 
-function scrubPemAndBearer(text: string): string {
-  return redactBearerTokens(redactPemPrivateKeys(text));
-}
-
 function scrubSecretStringForPreview(text: string): string {
-  return redactGitLabTokens(scrubPemAndBearer(text), "[REDACTED_TOKEN]");
+  return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
 }
 
 function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
@@ -208,14 +204,15 @@ function uniquePreviewKey(
 function boundApprovalPreviewInput(
   value: unknown,
   depth: number,
-  budget: PreviewWorkBudget
+  budget: PreviewWorkBudget,
+  preScrubBearer: boolean
 ): BoundedPreviewResult {
   if (depth > 4 || budget.remaining <= 0) {
     return { value: "[TRUNCATED]" };
   }
   budget.remaining -= 1;
   if (typeof value === "string") {
-    return { value: scrubPemAndBearer(value) };
+    return { value: preScrubBearer ? redactBearerTokens(value) : value };
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return { value };
@@ -225,7 +222,12 @@ function boundApprovalPreviewInput(
     const items: unknown[] = [];
     let children: Map<string | number, PreviewTruncationMeta> | undefined;
     for (let i = 0; i < keptItems.length; i += 1) {
-      const boundedItem = boundApprovalPreviewInput(keptItems[i], depth + 1, budget);
+      const boundedItem = boundApprovalPreviewInput(
+        keptItems[i],
+        depth + 1,
+        budget,
+        preScrubBearer
+      );
       items.push(boundedItem.value);
       if (boundedItem.meta) {
         children ??= new Map();
@@ -265,7 +267,12 @@ function boundApprovalPreviewInput(
       if (SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")) {
         childValue = "[REDACTED]";
       } else {
-        const boundedChild = boundApprovalPreviewInput(record[rawKey], depth + 1, budget);
+        const boundedChild = boundApprovalPreviewInput(
+          record[rawKey],
+          depth + 1,
+          budget,
+          preScrubBearer
+        );
         childValue = boundedChild.value;
         if (boundedChild.meta) {
           children ??= new Map();
@@ -289,7 +296,8 @@ function boundApprovalPreviewInput(
         : undefined;
     return { value: out, meta };
   }
-  return { value: scrubPemAndBearer(String(value)) };
+  const text = String(value);
+  return { value: preScrubBearer ? redactBearerTokens(text) : text };
 }
 
 function sanitizeValueForApprovalPreview(
@@ -383,9 +391,14 @@ export function buildMaskedApprovalArgs(
   if (!args) {
     return {};
   }
-  const bounded = boundApprovalPreviewInput(args, 0, {
-    remaining: MAX_PREVIEW_NODES,
-  });
+  const bounded = boundApprovalPreviewInput(
+    args,
+    0,
+    {
+      remaining: MAX_PREVIEW_NODES,
+    },
+    Boolean(maskingEngine)
+  );
   const masked = maskingEngine
     ? (maskingEngine.maskValue(bounded.value) as Record<string, unknown>)
     : (bounded.value as Record<string, unknown>);
@@ -406,7 +419,7 @@ function maskApprovalTargetValue(
   if (value === undefined) {
     return undefined;
   }
-  const preScrubbed = scrubPemAndBearer(value);
+  const preScrubbed = maskingEngine ? redactBearerTokens(value) : value;
   const masked = maskingEngine ? maskingEngine.maskValue(preScrubbed) : preScrubbed;
   const text = typeof masked === "string" ? masked : String(masked);
   return sanitizeValueForApprovalPreview(text, 0, { remaining: 2 }) as string;

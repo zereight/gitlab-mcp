@@ -57,26 +57,104 @@ export const GITLAB_TOKEN_PREFIX_GROUP = "gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt
 const GITLAB_TOKEN_PATTERN =
   /gl(?:pat|dt|rt|ptt|ft|imt|oas|soat|cbt|agent)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
 
-const PEM_PRIVATE_KEY_PATTERN =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PEM_BEGIN_PREFIX = "-----BEGIN";
+const PEM_END_PREFIX = "-----END";
 
 const BEARER_TOKEN_PATTERN = /\bBearer\s+([A-Za-z0-9._~+/=-]{8,})/gi;
 
 /**
- * Redacts PEM private-key blocks from free text. Run before {@link redactBearerTokens}
- * when both apply so `Bearer\n-----BEGIN ...` cannot damage the PEM header.
+ * If `text` starting at `afterPrefixIndex` completes a PEM private-key marker
+ * (` [A-Z0-9 ]*PRIVATE KEY-----`), returns the index immediately after the
+ * closing `-----`; otherwise returns -1.
+ */
+function matchPemMarkerTail(text: string, afterPrefixIndex: number): number {
+  if (afterPrefixIndex >= text.length || text.charCodeAt(afterPrefixIndex) !== 32 /* " " */) {
+    return -1;
+  }
+  let i = afterPrefixIndex + 1;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if ((code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 32) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  // Because `-----` cannot appear inside `[A-Z0-9 ]*`, a valid header/footer
+  // ends the scanned run with `PRIVATE KEY` followed directly by `-----`.
+  if (
+    i + 5 <= text.length &&
+    text.startsWith("-----", i) &&
+    i - (afterPrefixIndex + 1) >= 11 &&
+    text.startsWith("PRIVATE KEY", i - 11)
+  ) {
+    return i + 5;
+  }
+  return -1;
+}
+
+function findPemMarker(
+  text: string,
+  prefix: typeof PEM_BEGIN_PREFIX | typeof PEM_END_PREFIX,
+  fromIndex: number
+): { readonly start: number; readonly end: number } | undefined {
+  let pos = text.indexOf(prefix, fromIndex);
+  while (pos !== -1) {
+    const afterPrefix = pos + prefix.length;
+    const end = matchPemMarkerTail(text, afterPrefix);
+    if (end !== -1) {
+      return { start: pos, end };
+    }
+    pos = text.indexOf(prefix, afterPrefix);
+  }
+  return undefined;
+}
+
+/**
+ * Redacts PEM private-key blocks from free text in linear time by pairing each
+ * `BEGIN ... PRIVATE KEY` header with the first following `END ... PRIVATE KEY`
+ * footer and stopping immediately when no closing marker remains.
  */
 export function redactPemPrivateKeys(text: string): string {
-  return text.replace(PEM_PRIVATE_KEY_PATTERN, "[REDACTED PRIVATE KEY]");
+  if (!text.includes(PEM_BEGIN_PREFIX)) {
+    return text;
+  }
+  let output = "";
+  let cursor = 0;
+  for (;;) {
+    const start = findPemMarker(text, PEM_BEGIN_PREFIX, cursor);
+    if (!start) {
+      break;
+    }
+    const close = findPemMarker(text, PEM_END_PREFIX, start.end);
+    // No END after this BEGIN means no later BEGIN has one either.
+    if (!close) {
+      break;
+    }
+    output += text.slice(cursor, start.start) + "[REDACTED PRIVATE KEY]";
+    cursor = close.end;
+  }
+  return cursor === 0 ? text : output + text.slice(cursor);
 }
 
 /**
  * Redacts `Bearer <token>` values of at least 8 token characters (RFC 6750 b68
- * characters) while preserving trailing sentence periods (e.g. `Bearer <tok>.`).
+ * characters) while preserving trailing sentence periods (e.g. `Bearer <tok>.`)
+ * and leaving PEM private-key header/footer markers intact so PEM redaction
+ * still recognizes the full block.
  */
 export function redactBearerTokens(text: string): string {
-  return text.replace(BEARER_TOKEN_PATTERN, (match, rawToken: string) => {
-    let end = rawToken.length;
+  return text.replace(BEARER_TOKEN_PATTERN, (match, rawToken: string, offset: number) => {
+    let tokenEnd = rawToken.length;
+    const afterMatch = offset + match.length;
+    if (matchPemMarkerTail(text, afterMatch) !== -1) {
+      if (rawToken.endsWith(PEM_BEGIN_PREFIX)) {
+        tokenEnd -= PEM_BEGIN_PREFIX.length;
+      } else if (rawToken.endsWith(PEM_END_PREFIX)) {
+        tokenEnd -= PEM_END_PREFIX.length;
+      }
+    }
+    let end = tokenEnd;
     while (end > 0 && rawToken.charCodeAt(end - 1) === 46 /* "." */) {
       end -= 1;
     }

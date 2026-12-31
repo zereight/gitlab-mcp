@@ -645,4 +645,90 @@ describe("When using LocalStateStore", () => {
       "masked ndjson"
     );
   });
+
+  it("should keep serialized JSON hidden/masked CI variable flags intact for MaskingEngine and handle 16k unmatched BEGIN headers in linear time", () => {
+    const rootDir = path.join(makeTempDir(), "pem-json-perf-root");
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const base64Pem = [begin, "MIIEvgIBADANBgkqhkiG9w0BAQEF", end].join("\n");
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+
+    const jsonLeafPlain = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_1",
+        note: begin,
+        hidden: true,
+        tail: end,
+      },
+    });
+    const jsonLeafWithBearer = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_2",
+        note: `Bearer ${begin}`,
+        masked: true,
+        tail: end,
+      },
+    });
+    const bearerBase64Pem = `Bearer\n${base64Pem}`;
+    const bearerPlusPem = `Bearer secret123456${base64Pem}`;
+    const bearerBeforeEnd = `${begin}\nMIIEvgIBADANBgkqhkiG9w0BAQEF\nBearer\n${end}`;
+
+    maskedStore.writeJson("forensics", "pem-json-masked", {
+      jsonLeafPlain,
+      jsonLeafWithBearer,
+      bearerBase64Pem,
+      bearerPlusPem,
+      bearerBeforeEnd,
+    });
+    maskedStore.appendNdjson("forensics", "pem-json-masked-log", {
+      jsonLeafPlain,
+      jsonLeafWithBearer,
+    });
+
+    const jsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-json-masked.json"),
+      "utf8"
+    );
+    const ndjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-json-masked-log.ndjson"),
+      "utf8"
+    );
+    for (const secret of [
+      "TOP_SECRET_CI_VALUE_1",
+      "TOP_SECRET_CI_VALUE_2",
+      "MIIEvgIBADANBgkqhkiG9w0BAQEF",
+      "secret123456",
+    ]) {
+      assert.equal(jsonRaw.includes(secret), false, `masked json leaked ${secret}: ${jsonRaw}`);
+    }
+    assert.equal(ndjsonRaw.includes("TOP_SECRET_CI_VALUE_1"), false);
+    assert.equal(ndjsonRaw.includes("TOP_SECRET_CI_VALUE_2"), false);
+
+    // Broad nested PEM scrubbing still redacts both bodies when MaskingEngine is off
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    const nested = `${begin}\nBODY1_SECRET\n"quoted"\n${begin}\nBODY2_SECRET\n${end}`;
+    plainStore.writeJson("forensics", "pem-nested-plain", { nested });
+    const nestedRead = plainStore.readJson<{ nested: string }>("forensics", "pem-nested-plain");
+    assert.equal(nestedRead?.data.nested, "[REDACTED PRIVATE KEY]");
+
+    // 16k unmatched BEGIN headers must complete in linear time (both flagged and unflagged)
+    const manyBegins = `${begin}\n`.repeat(16_000);
+    const startMs = Date.now();
+    maskedStore.writeJson("forensics", "pem-perf-flagged", {
+      key: "CONFIG",
+      hidden: true,
+      value: manyBegins,
+    });
+    plainStore.writeJson("forensics", "pem-perf-unflagged", { note: manyBegins });
+    const elapsedMs = Date.now() - startMs;
+    assert.ok(elapsedMs < 500, `Expected linear PEM handling <500ms, got ${elapsedMs}ms`);
+  });
 });

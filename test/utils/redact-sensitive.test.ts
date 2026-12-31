@@ -195,6 +195,21 @@ describe("When redactSensitiveGitLabText runs", () => {
         "Bearer ........ Bearer [REDACTED]"
       );
     });
+
+    test("should preserve PEM header and footer markers while redacting adjacent Bearer secrets", () => {
+      const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+      const end = ["-----END ", "PRIVATE KEY-----"].join("");
+      const pem = [begin, "MIIEvgIBADANBgkqhkiG9w0BAQEF", end].join("\n");
+
+      assert.equal(redactBearerTokens(`Bearer\n${pem}`), `Bearer\n${pem}`);
+      assert.equal(redactBearerTokens(`Bearer ${pem}`), `Bearer ${pem}`);
+      assert.equal(
+        redactBearerTokens(`${begin}\nSECRET_BODY\nBearer\n${end}`),
+        `${begin}\nSECRET_BODY\nBearer\n${end}`
+      );
+      assert.equal(redactBearerTokens(`Bearer secret1234${pem}`), `Bearer [REDACTED]${pem}`);
+      assert.equal(redactBearerTokens("Bearer -----BEGIN-NOT-PEM-TOKEN"), "Bearer [REDACTED]");
+    });
   });
 
   describe("When redactPemPrivateKeys runs", () => {
@@ -212,6 +227,21 @@ describe("When redactSensitiveGitLabText runs", () => {
         redactBearerTokens(redactPemPrivateKeys(`Bearer ${pem}`)),
         "Bearer [REDACTED PRIVATE KEY]"
       );
+    });
+
+    test("should redact nested PEM headers sharing one END and stay linear on unmatched BEGIN headers", () => {
+      const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+      const end = ["-----END ", "PRIVATE KEY-----"].join("");
+
+      const nested = `${begin}\nBODY1_SECRET\n${begin}\nBODY2_SECRET\n${end}`;
+      assert.equal(redactPemPrivateKeys(nested), "[REDACTED PRIVATE KEY]");
+
+      const unmatched = `${begin}\n`.repeat(16_000);
+      const startMs = Date.now();
+      const result = redactPemPrivateKeys(unmatched);
+      const elapsedMs = Date.now() - startMs;
+      assert.equal(result, unmatched);
+      assert.ok(elapsedMs < 250, `Expected linear PEM scan <250ms, got ${elapsedMs}ms`);
     });
   });
 });
