@@ -49,7 +49,7 @@
 - **셀프호스트 & JMESPath 지원** — 자체 호스팅 GitLab, mTLS, 프록시·동적 API URL 라우팅, 응답 마스킹, 선택적 `jmespath` 필터링(마스킹 활성화 시 마스킹 후 적용)을 지원합니다.
 
 <details>
-<summary><strong>비교 요약 및 <code>tools/list</code> 토큰 예산</strong> (2026-12-29 실측)</summary>
+<summary><strong>비교 요약 및 <code>tools/list</code> 토큰 예산</strong> (2026-12-31 실측)</summary>
 
 | | `@zereight/mcp-gitlab` | GitLab MCP A (커뮤니티 CQRS 방식) | GitLab 공식 MCP 서버 |
 | --- | --- | --- | --- |

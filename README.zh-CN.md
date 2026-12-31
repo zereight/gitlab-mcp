@@ -49,7 +49,7 @@
 - **自建实例与 JMESPath 就绪** — 支持自建 GitLab、mTLS、代理与动态 API URL 路由、响应脱敏及可选 `jmespath` 结果过滤（启用脱敏后在脱敏结果上执行）。
 
 <details>
-<summary><strong>对比摘要与 <code>tools/list</code> Token 预算</strong>（2026-12-29 实测）</summary>
+<summary><strong>对比摘要与 <code>tools/list</code> Token 预算</strong>（2026-12-31 实测）</summary>
 
 | | `@zereight/mcp-gitlab` | GitLab MCP A（社区 CQRS 风格） | GitLab 官方 MCP 服务器 |
 | --- | --- | --- | --- |

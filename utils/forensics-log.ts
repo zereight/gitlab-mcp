@@ -1313,14 +1313,29 @@ function isValidPemLabel(text: string, start: number, end: number): boolean {
   return true;
 }
 
+function isLineWhitespaceOnly(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9 && code !== 11 && code !== 12 && code !== 0xa0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Redacts an unterminated trailing PEM private key block whose END footer was
  * removed by stream truncation (e.g. the 100 MiB hard download cap). Runs after
  * `redactPemPrivateKeys` so every complete BEGIN..END pair is already scrubbed.
+ * Strictly linear-time: bounds each suffix search to the max PEM label window,
+ * caches the next newline/CR positions, and scans trailing whitespace in place.
  */
 function redactOrphanTrailingPem(text: string): string {
   const BEGIN_PREFIX = "-----BEGIN ";
+  const maxHeaderWindow = MAX_PEM_LABEL_CHARS + PEM_END_SUFFIX.length;
   let cursor = 0;
+  let cachedNl = -2;
+  let cachedCr = -2;
 
   while (cursor < text.length) {
     const beginPos = text.indexOf(BEGIN_PREFIX, cursor);
@@ -1328,24 +1343,35 @@ function redactOrphanTrailingPem(text: string): string {
       return text;
     }
     const labelStart = beginPos + BEGIN_PREFIX.length;
-    const suffixPos = text.indexOf(PEM_END_SUFFIX, labelStart);
-    if (suffixPos === -1) {
-      return text;
+    const windowEnd = Math.min(text.length, labelStart + maxHeaderWindow);
+    const relSuffix = text.slice(labelStart, windowEnd).indexOf(PEM_END_SUFFIX);
+    if (relSuffix === -1) {
+      cursor = labelStart;
+      continue;
     }
+    const suffixPos = labelStart + relSuffix;
     if (!isValidPemLabel(text, labelStart, suffixPos)) {
       cursor = labelStart;
       continue;
     }
     const afterBegin = suffixPos + PEM_END_SUFFIX.length;
-    const nextNl = text.indexOf("\n", afterBegin);
-    const nextCr = text.indexOf("\r", afterBegin);
-    const lineBreak = nextNl === -1 ? nextCr : nextCr === -1 ? nextNl : Math.min(nextNl, nextCr);
-    if (lineBreak === -1) {
-      // Unterminated BEGIN on the final line of a truncated trace.
-      return `${text.slice(0, beginPos)}[REDACTED_PEM_KEY]`;
+    if (cachedNl !== -1 && cachedNl < afterBegin) {
+      cachedNl = text.indexOf("\n", afterBegin);
     }
-    const restOfLine = text.slice(afterBegin, lineBreak).trim();
-    if (restOfLine.length === 0) {
+    if (cachedCr !== -1 && cachedCr < afterBegin) {
+      cachedCr = text.indexOf("\r", afterBegin);
+    }
+    const lineBreak =
+      cachedNl === -1 ? cachedCr : cachedCr === -1 ? cachedNl : Math.min(cachedNl, cachedCr);
+    if (lineBreak === -1) {
+      if (isLineWhitespaceOnly(text, afterBegin, text.length)) {
+        // Unterminated BEGIN on the final line of a truncated trace.
+        return `${text.slice(0, beginPos)}[REDACTED_PEM_KEY]`;
+      }
+      cursor = afterBegin;
+      continue;
+    }
+    if (isLineWhitespaceOnly(text, afterBegin, lineBreak)) {
       // Recognized private-key header line with no matching END marker: redact to EOF.
       return `${text.slice(0, beginPos)}[REDACTED_PEM_KEY]`;
     }
@@ -1517,8 +1543,8 @@ export function classifyFlakyHistory(
     infraErrorCount: number;
     flipCount: number;
     sameShaFlips: number;
+    lastByRef: Map<string, { status: "pass" | "fail"; sha: string }>;
     lastStatus?: "pass" | "fail";
-    lastSha?: string;
     latestPipelineId: number;
     latestInfraError: boolean;
     pipelineIds: number[];
@@ -1551,6 +1577,7 @@ export function classifyFlakyHistory(
           infraErrorCount: 0,
           flipCount: 0,
           sameShaFlips: 0,
+          lastByRef: new Map(),
           latestPipelineId: obs.pipelineId,
           latestInfraError: false,
           pipelineIds: [],
@@ -1558,12 +1585,16 @@ export function classifyFlakyHistory(
         accByKey.set(outcome.key, acc);
       }
 
-      if (acc.lastStatus !== undefined && acc.lastStatus !== outcome.status) {
+      // Count transitions independently per ref so interleaved branches (e.g. main=pass,
+      // feature=fail, main=pass, feature=fail) do not create phantom flips.
+      const prevForRef = acc.lastByRef.get(obs.ref);
+      if (prevForRef !== undefined && prevForRef.status !== outcome.status) {
         acc.flipCount += 1;
-        if (acc.lastSha && acc.lastSha === obs.sha) {
+        if (prevForRef.sha && prevForRef.sha === obs.sha) {
           acc.sameShaFlips += 1;
         }
       }
+      acc.lastByRef.set(obs.ref, { status: outcome.status, sha: obs.sha });
       if (outcome.status === "pass") {
         acc.passCount += 1;
       } else {
@@ -1573,7 +1604,6 @@ export function classifyFlakyHistory(
         }
       }
       acc.lastStatus = outcome.status;
-      acc.lastSha = obs.sha;
       acc.latestPipelineId = obs.pipelineId;
       acc.latestInfraError = outcome.status === "fail" && outcome.infraError;
       acc.pipelineIds.push(obs.pipelineId);

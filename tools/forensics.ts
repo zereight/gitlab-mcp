@@ -1110,6 +1110,14 @@ interface ParsedLogTestIdentity {
   readonly tailWithoutFirst: string | null;
 }
 
+function isLikelyFilePathSegment(segment: string): boolean {
+  return (
+    segment.includes("/") ||
+    segment.includes("\\") ||
+    /\.(?:py|tsx?|jsx?|mjs|cjs|java|kt|go|rb|php|cs|rs|cpp|cc|c)$/i.test(segment)
+  );
+}
+
 function normalizeModulePath(value: string): string {
   return value
     .trim()
@@ -1117,6 +1125,7 @@ function normalizeModulePath(value: string): string {
     .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/\.(?:py|tsx?|jsx?|mjs|cjs|java|kt|go)$/, "")
+    .replace(/\s+>\s+/g, ".")
     .replaceAll("/", ".");
 }
 
@@ -1146,11 +1155,12 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
     const parts = normalized.split("::").filter(Boolean);
     const leaf = stripTrailingCallParens(parts[parts.length - 1] ?? normalized);
     const scopeParts = parts.slice(0, -1);
+    const firstIsFile = scopeParts.length > 0 && isLikelyFilePathSegment(scopeParts[0]);
     return {
       full: normalized,
       leaf,
       dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
-      fileScope: scopeParts[0] ? normalizeModulePath(scopeParts[0]) : null,
+      fileScope: firstIsFile ? normalizeModulePath(scopeParts[0]) : null,
       tailWithoutFirst: parts.length > 2 ? parts.slice(1).join("::") : null,
     };
   }
@@ -1162,12 +1172,13 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
       .filter(Boolean);
     const leaf = stripTrailingCallParens(parts[parts.length - 1] ?? normalized);
     const scopeParts = parts.slice(0, -1);
+    const firstIsFile = scopeParts.length > 0 && isLikelyFilePathSegment(scopeParts[0]);
     return {
       full: normalized,
       leaf,
       dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
-      fileScope: scopeParts[0] ? normalizeModulePath(scopeParts[0]) : null,
-      tailWithoutFirst: parts.length > 1 ? parts.slice(1).join(" > ") : null,
+      fileScope: firstIsFile ? normalizeModulePath(scopeParts[0]) : null,
+      tailWithoutFirst: firstIsFile && parts.length > 2 ? parts.slice(1).join(" > ") : null,
     };
   }
 
@@ -1209,6 +1220,7 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
     return undefined;
   }
   const logId = parseLogTestIdentity(trimmed);
+  let fileOnlyFallback: T | undefined;
   let weakFallback: T | undefined;
 
   for (const candidate of candidates) {
@@ -1223,10 +1235,17 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
       recName === logId.full ||
       (logId.full.includes(" > ") && recName === logId.full.replaceAll(" > ", " "))
     ) {
-      return candidate;
+      if (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile)) {
+        return candidate;
+      }
     }
 
-    if (logId.tailWithoutFirst && recName === logId.tailWithoutFirst) {
+    if (
+      logId.tailWithoutFirst &&
+      (recName === logId.tailWithoutFirst ||
+        (logId.tailWithoutFirst.includes(" > ") &&
+          recName === logId.tailWithoutFirst.replaceAll(" > ", " ")))
+    ) {
       if (
         !logId.fileScope ||
         (recClass && scopesCompatible(logId.fileScope, recClass)) ||
@@ -1238,17 +1257,26 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
 
     if (recName === logId.leaf) {
       if (logId.dottedScope) {
-        if (
-          (recClass &&
-            (scopesCompatible(logId.dottedScope, recClass) ||
-              (logId.fileScope && scopesCompatible(logId.fileScope, recClass)))) ||
-          (recFile && logId.fileScope && scopesCompatible(logId.fileScope, recFile))
-        ) {
-          return candidate;
+        if (recClass) {
+          // Record has class/module metadata: require compatibility with the full log scope
+          // so a different class in the same file never inherits another class's history.
+          if (
+            scopesCompatible(logId.dottedScope, recClass) &&
+            (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile))
+          ) {
+            return candidate;
+          }
+          continue;
         }
-        // Only fall back to bare leaf name when the report record has no scope metadata
-        // that contradicts the log scope.
-        if (!recClass && !recFile && !weakFallback) {
+        // Apply file-only matching only when the record lacks class metadata to compare.
+        if (recFile && logId.fileScope && scopesCompatible(logId.fileScope, recFile)) {
+          if (!fileOnlyFallback) {
+            fileOnlyFallback = candidate;
+          }
+          continue;
+        }
+        // Only fall back to bare leaf name when the report record has no scope metadata.
+        if (!recFile && !weakFallback) {
           weakFallback = candidate;
         }
       } else if (!weakFallback) {
@@ -1257,7 +1285,7 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
     }
   }
 
-  return weakFallback;
+  return fileOnlyFallback ?? weakFallback;
 }
 
 function isInfraClassification(c: ForensicsClassification): boolean {

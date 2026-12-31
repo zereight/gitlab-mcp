@@ -49,7 +49,7 @@
 - **Pronto para self-hosted e JMESPath** — instâncias GitLab próprias, mTLS, proxy/roteamento dinâmico de URL da API, mascaramento de respostas e filtro opcional `jmespath` (aplicado após o mascaramento quando ativo).
 
 <details>
-<summary><strong>Comparação e orçamento de tokens do <code>tools/list</code></strong> (medido em 2026-12-29)</summary>
+<summary><strong>Comparação e orçamento de tokens do <code>tools/list</code></strong> (medido em 2026-12-31)</summary>
 
 | | `@zereight/mcp-gitlab` | GitLab MCP A (comunidade estilo CQRS) | Servidor MCP oficial do GitLab |
 | --- | --- | --- | --- |

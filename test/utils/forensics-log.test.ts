@@ -1619,4 +1619,278 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     });
     assert.equal(pipelinePagesFetched, 2, "duplicate-page guard must stop on repeated IDs");
   });
+
+  it("counts flaky transitions per ref, rejects same-file class mismatches, and scrubs adversarial trailing PEM inputs in linear time", async () => {
+    // 1. Per-ref transition tracking: interleaved branches without intra-ref flips are NOT flaky
+    const crossRefObservations: PipelineTestObservation[] = [
+      {
+        pipelineId: 1,
+        sha: "m1",
+        ref: "main",
+        status: "success",
+        createdAt: "2026-12-31T01:00:00Z",
+        outcomes: [
+          {
+            key: "suite::test_branch_stable",
+            name: "test_branch_stable",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "pass",
+            infraError: false,
+          },
+        ],
+      },
+      {
+        pipelineId: 2,
+        sha: "f1",
+        ref: "feature/x",
+        status: "failed",
+        createdAt: "2026-12-31T02:00:00Z",
+        outcomes: [
+          {
+            key: "suite::test_branch_stable",
+            name: "test_branch_stable",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: false,
+          },
+        ],
+      },
+      {
+        pipelineId: 3,
+        sha: "m2",
+        ref: "main",
+        status: "success",
+        createdAt: "2026-12-31T03:00:00Z",
+        outcomes: [
+          {
+            key: "suite::test_branch_stable",
+            name: "test_branch_stable",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "pass",
+            infraError: false,
+          },
+        ],
+      },
+      {
+        pipelineId: 4,
+        sha: "f2",
+        ref: "feature/x",
+        status: "failed",
+        createdAt: "2026-12-31T04:00:00Z",
+        outcomes: [
+          {
+            key: "suite::test_branch_stable",
+            name: "test_branch_stable",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: false,
+          },
+        ],
+      },
+    ];
+    const crossRefRes = classifyFlakyHistory(crossRefObservations, 2);
+    assert.equal(crossRefRes.flaky_tests.length, 0);
+    assert.equal(crossRefRes.new_regressions.length, 1);
+    assert.equal(crossRefRes.new_regressions[0].flip_count, 0);
+
+    // 2. Adversarial trailing PEM scans run in strictly linear time (< 500 ms) and still redact real trailing keys
+    const decoyHeader = ["-----BEGIN", "X"].join(" ") + " ";
+    const realKeyBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQTrailingAfterDecoy";
+    const decoyPlusReal = `${decoyHeader.repeat(100_000)}\n${SYNTH_PEM_BEGIN}\n${realKeyBody}`;
+    const t0 = performance.now();
+    const decoySummary = summarizeJobLog(decoyPlusReal, {
+      maxChars: 800,
+      contextLines: 1,
+      traceTruncated: true,
+    });
+    const decoyMs = performance.now() - t0;
+    assert.ok(decoyMs < 500, `decoy PEM suffix scan took ${decoyMs.toFixed(1)}ms`);
+    assert.equal(JSON.stringify(decoySummary).includes(realKeyBody), false);
+
+    const trailingTextHeaders = `${`${SYNTH_PEM_BEGIN} trailing `.repeat(40_000)}\n`;
+    const t1 = performance.now();
+    summarizeJobLog(trailingTextHeaders, {
+      maxChars: 800,
+      contextLines: 1,
+      traceTruncated: true,
+    });
+    const lineBreakMs = performance.now() - t1;
+    assert.ok(lineBreakMs < 500, `PEM line-break cache scan took ${lineBreakMs.toFixed(1)}ms`);
+
+    // 3. Same-file class mismatch rejection + module-level Pytest, Vitest, Jest, and no-class file fallback preservation
+    let traceLine = "FAILED tests/test_shared.py::TestNew::test_check";
+    let historyCases: Array<{
+      name: string;
+      classname: string | null;
+      file: string | null;
+    }> = [
+      { name: "test_check", classname: "tests.test_shared.TestOld", file: "tests/test_shared.py" },
+    ];
+
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/300")) {
+        return makeMockResponse({
+          id: 300,
+          iid: 30,
+          project_id: 1,
+          sha: "s300",
+          ref: "main",
+          status: "failed",
+          created_at: "2026-12-31T03:00:00Z",
+          updated_at: "2026-12-31T03:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/300",
+        });
+      }
+      if (p.endsWith("/pipelines/300/jobs")) {
+        return makeMockResponse([
+          {
+            id: 10,
+            status: "failed",
+            stage: "test",
+            name: "tests",
+            ref: "main",
+            tag: false,
+            created_at: "2026-12-31T03:00:00Z",
+            allow_failure: false,
+            failure_reason: "script_failure",
+            web_url: "https://gitlab.example.test/p/-/jobs/10",
+          },
+        ]);
+      }
+      if (p.endsWith("/jobs/10/trace")) {
+        return makeMockResponse(`${traceLine}\nERROR: Job failed: exit code 1`, { isText: true });
+      }
+      if (p.endsWith("/pipelines")) {
+        return makeMockResponse([
+          {
+            id: 300,
+            iid: 30,
+            project_id: 1,
+            sha: "s300",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T03:00:00Z",
+            updated_at: "2026-12-31T03:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/300",
+          },
+          {
+            id: 299,
+            iid: 29,
+            project_id: 1,
+            sha: "s299",
+            ref: "main",
+            status: "success",
+            created_at: "2026-12-31T02:00:00Z",
+            updated_at: "2026-12-31T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/299",
+          },
+          {
+            id: 298,
+            iid: 28,
+            project_id: 1,
+            sha: "s298",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T01:00:00Z",
+            updated_at: "2026-12-31T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/298",
+          },
+          {
+            id: 297,
+            iid: 27,
+            project_id: 1,
+            sha: "s297",
+            ref: "main",
+            status: "success",
+            created_at: "2026-12-31T00:00:00Z",
+            updated_at: "2026-12-31T00:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/297",
+          },
+        ]);
+      }
+      if (p.endsWith("/pipelines/300/test_report")) {
+        return makeMockResponse({ test_suites: [] });
+      }
+      if (p.endsWith("/test_report")) {
+        const fail = p.includes("/298/");
+        return makeMockResponse({
+          test_suites: [
+            {
+              name: "suite",
+              test_cases: historyCases.map(c => ({
+                ...c,
+                status: fail ? "failed" : "success",
+              })),
+            },
+          ],
+        });
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    const diagnoseOnce = async () =>
+      JSON.parse(
+        (
+          await handleForensicsToolCall({
+            name: "diagnose_failed_pipeline",
+            arguments: {
+              project_id: "1",
+              pipeline_id: 300,
+              compare_with_last_green: false,
+              include_flaky_history: true,
+            },
+          })
+        ).content[0].text
+      );
+
+    // Different class in same file (TestNew vs flaky TestOld) -> new_regression
+    const diffClass = await diagnoseOnce();
+    assert.equal(diffClass.flaky_context.classified_failures[0].classification, "new_regression");
+    assert.equal(diffClass.likely_category, "new_regression");
+
+    // Matching class (TestOld) -> known_flaky
+    traceLine = "FAILED tests/test_shared.py::TestOld::test_check";
+    const sameClass = await diagnoseOnce();
+    assert.equal(sameClass.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // Module-level Pytest function -> known_flaky
+    traceLine = "FAILED tests/test_shared.py::test_mod_fn";
+    historyCases = [
+      { name: "test_mod_fn", classname: "tests.test_shared", file: "tests/test_shared.py" },
+    ];
+    const modPytest = await diagnoseOnce();
+    assert.equal(modPytest.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // Vitest file + describe chain -> known_flaky
+    traceLine = "FAIL src/math.test.ts > math > divides safely";
+    historyCases = [
+      { name: "math > divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
+    ];
+    const vitestMatch = await diagnoseOnce();
+    assert.equal(vitestMatch.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // Jest describe + test -> known_flaky
+    traceLine = "  ● Checkout > charges card";
+    historyCases = [{ name: "charges card", classname: "Checkout", file: "src/checkout.test.ts" }];
+    const jestMatch = await diagnoseOnce();
+    assert.equal(jestMatch.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // Missing classname -> file-only fallback still matches same file
+    traceLine = "FAILED tests/test_shared.py::TestNew::test_check";
+    historyCases = [{ name: "test_check", classname: null, file: "tests/test_shared.py" }];
+    const noClassFallback = await diagnoseOnce();
+    assert.equal(
+      noClassFallback.flaky_context.classified_failures[0].classification,
+      "known_flaky"
+    );
+  });
 });

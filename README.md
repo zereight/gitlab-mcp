@@ -49,7 +49,7 @@
 - **Self-hosted & JMESPath ready** — custom GitLab instances, mTLS, proxy/dynamic API URL routing, response masking, and optional `jmespath` result filtering (runs after masking when enabled).
 
 <details>
-<summary><strong>How we compare &amp; <code>tools/list</code> token budget</strong> (measured 2026-12-29)</summary>
+<summary><strong>How we compare &amp; <code>tools/list</code> token budget</strong> (measured 2026-12-31)</summary>
 
 | | `@zereight/mcp-gitlab` | GitLab MCP A (community CQRS-style) | GitLab official MCP server |
 | --- | --- | --- | --- |
