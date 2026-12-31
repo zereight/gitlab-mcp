@@ -548,6 +548,77 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     assert.equal(serialized.includes(sampleSecret), false);
     assert.equal(serialized.includes(rawPat), false);
   });
+
+  it("should redact URL userinfo and sensitive query params in previews with and without MaskingEngine", () => {
+    const longPat = ["glpat", "-", "12345678901234567890"].join("");
+    const urlKey = "https://keyuser:keypass123@gitlab.example/group/repo";
+    const jsonLeaf = JSON.stringify({
+      key: "API_SECRET",
+      value: "FLAGGED_PREVIEW_SECRET_777",
+      url: "https://gitlab.example/api?private_token=opaque_preview_tok",
+      hidden: true,
+    });
+    const rawArgs: Record<string, unknown> = {
+      import_url: "https://oauth2:importpass123@github.com/org/private.git",
+      url: "https://hooks.internal/deploy?access_token=opaque_hook_tok&env=prod",
+      ipInPass: "https://alice:10.20.30.40-tailpass@gitlab.example/repo.git",
+      patInPass: `https://alice:${longPat}-patpass@gitlab.example/repo.git`,
+      jsonLeaf,
+      [urlKey]: "v",
+    };
+
+    const plainPreview = buildMaskedApprovalArgs(rawArgs);
+    const plainJson = JSON.stringify(plainPreview);
+    for (const secret of [
+      "importpass123",
+      "oauth2:",
+      "opaque_hook_tok",
+      "tailpass",
+      "patpass",
+      "keyuser",
+      "keypass123",
+      "opaque_preview_tok",
+      longPat,
+    ]) {
+      assert.equal(plainJson.includes(secret), false, `plain preview leaked ${secret}`);
+    }
+    assert.equal(plainPreview.import_url, "https://[REDACTED]@github.com/org/private.git");
+    assert.equal(
+      plainPreview.url,
+      "https://hooks.internal/deploy?access_token=[REDACTED]&env=prod"
+    );
+    assert.equal(plainPreview["https://[REDACTED]@gitlab.example/group/repo"], "v");
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-approval-url-mask-"));
+    try {
+      const engine = createMaskingEngine({
+        enabled: true,
+        workspaceDir: tmpDir,
+      });
+      assert.ok(engine);
+      const maskedPreview = buildMaskedApprovalArgs(rawArgs, engine);
+      const maskedJson = JSON.stringify(maskedPreview);
+      for (const secret of [
+        "importpass123",
+        "oauth2:",
+        "opaque_hook_tok",
+        "tailpass",
+        "patpass",
+        "alice:",
+        "keyuser",
+        "keypass123",
+        "opaque_preview_tok",
+        "FLAGGED_PREVIEW_SECRET_777",
+        longPat,
+      ]) {
+        assert.equal(maskedJson.includes(secret), false, `masked preview leaked ${secret}`);
+      }
+      assert.equal(maskedPreview.ipInPass, "https://[REDACTED]@gitlab.example/repo.git");
+      assert.equal(maskedPreview.patInPass, "https://[REDACTED]@gitlab.example/repo.git");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("When evaluating tool approval across modes", () => {
@@ -778,6 +849,142 @@ describe("When evaluating tool approval across modes", () => {
     );
     assert.equal(bodyTimedOut.approved, false);
     assert.equal(bodyTimedOut.decision.status, "timeout");
+  });
+
+  it("should redact GitLab tokens, Bearer credentials, PEM keys, and URL secrets in elicitation/webhook failures and denial reasons", async () => {
+    const pat = ["glpat", "-", "routable.01.secret987"].join("");
+    const trigger = ["glptt", "-", "trigger.01.secret654"].join("");
+    const mail = ["glimt", "-", "mail_secret321"].join("");
+    const pem = [
+      ["-----BEGIN ", "PRIVATE KEY-----"].join(""),
+      "PRIVATE_KEY_BODY_SECRET",
+      ["-----END ", "PRIVATE KEY-----"].join(""),
+    ].join("\n");
+    const secretPayload =
+      `failed for https://alice:urlpass123@gitlab.example/api?private_token=opaque_err_tok ` +
+      `with Bearer superSecretBearer999 ${pat} ${trigger} ${mail}\n${pem}`;
+    const leakedFragments = [
+      "urlpass123",
+      "alice:",
+      "opaque_err_tok",
+      "superSecretBearer999",
+      pat,
+      "routable.01.secret987",
+      trigger,
+      "trigger.01.secret654",
+      mail,
+      "mail_secret321",
+      "PRIVATE_KEY_BODY_SECRET",
+    ];
+
+    const elicitError = new Error(secretPayload);
+    const elicitFailed = await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 5_000 },
+        toolName: "delete_issue",
+        args: { project_id: "1" },
+      },
+      {
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async () => {
+          throw elicitError;
+        },
+      }
+    );
+    assert.equal(elicitFailed.approved, false);
+    assert.equal(elicitFailed.decision.status, "error");
+    assert.equal(elicitError.message, secretPayload);
+    for (const secret of leakedFragments) {
+      assert.equal(
+        elicitFailed.message.includes(secret),
+        false,
+        `elicitation failure leaked ${secret}: ${elicitFailed.message}`
+      );
+    }
+
+    const webhookError = new Error(secretPayload);
+    const webhookFailed = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 5_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1" },
+      },
+      {
+        fetchWebhook: async () => {
+          throw webhookError;
+        },
+      }
+    );
+    assert.equal(webhookFailed.approved, false);
+    assert.equal(webhookFailed.decision.status, "error");
+    assert.equal(webhookError.message, secretPayload);
+    for (const secret of leakedFragments) {
+      assert.equal(
+        webhookFailed.message.includes(secret),
+        false,
+        `webhook failure leaked ${secret}: ${webhookFailed.message}`
+      );
+    }
+
+    const webhookDenied = await evaluateToolApproval(
+      {
+        config: {
+          mode: "webhook",
+          webhookUrl: "https://approvals.example.com/decide",
+          timeoutMs: 5_000,
+        },
+        toolName: "delete_issue",
+        args: { project_id: "1" },
+      },
+      {
+        fetchWebhook: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "denied",
+            approver: "sec-lead",
+            reason: secretPayload,
+          }),
+        }),
+      }
+    );
+    assert.equal(webhookDenied.approved, false);
+    assert.equal(webhookDenied.decision.status, "denied");
+    for (const secret of leakedFragments) {
+      assert.equal(
+        webhookDenied.message.includes(secret),
+        false,
+        `webhook denial reason leaked ${secret}: ${webhookDenied.message}`
+      );
+    }
+
+    // Target values carrying URL credentials must also be redacted in elicitation and webhook payloads
+    let seenElicitMessage = "";
+    await evaluateToolApproval(
+      {
+        config: { mode: "elicitation", timeoutMs: 5_000 },
+        toolName: "delete_issue",
+        args: {},
+        target: {
+          projectId: "https://alice:targetpass1@gitlab.example/org/proj?token=target_tok_1",
+          groupId: "https://bob:targetpass2@gitlab.example/org",
+        },
+      },
+      {
+        getClientCapabilities: () => ({ elicitation: { form: {} } }),
+        elicitInput: async params => {
+          seenElicitMessage = params.message;
+          return { action: "accept", content: { approve: true } };
+        },
+      }
+    );
+    for (const secret of ["targetpass1", "targetpass2", "target_tok_1", "alice:", "bob:"]) {
+      assert.equal(seenElicitMessage.includes(secret), false, `target leaked ${secret}`);
+    }
   });
 
   it("should forward relatedRequestId and resolved effective target to elicitation and webhook", async () => {

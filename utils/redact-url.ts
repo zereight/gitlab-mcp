@@ -468,8 +468,10 @@ export function stripUrlUserinfo(url: string): {
 
 function redactSensitiveQuery(url: string): string {
   // The name cannot hold a separator, so a run of "?" is not rescanned from each one.
+  // Stop before quote/bracket delimiters so a URL inside prose or serialized JSON
+  // cannot consume the closing quote or following fields.
   return url.replace(
-    /([?&#])([^=&\s#?]+)=[^&\s#]+/g,
+    /([?&#])([^=&\s#?"'<>`]+)=[^&\s#"'<>`]+/g,
     (match, separator: string, rawName: string) => {
       if (!isSensitiveQueryName(rawName)) {
         return match;

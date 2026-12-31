@@ -76,6 +76,24 @@ describe("When redactUrlSecretsInText runs", () => {
         "https://gitlab.example/api/v4?access_token=[REDACTED]&private_token=[REDACTED]&job_token=[REDACTED]&password=[REDACTED]&token=[REDACTED]&page=1"
       );
     });
+
+    it("should stop before quote and bracket delimiters in prose and serialized JSON", () => {
+      const jsonLeaf = JSON.stringify({
+        url: "https://gitlab.example/api/v4?private_token=opaque123",
+        hidden: true,
+      });
+      const redactedJson = redactUrlSecretsInText(jsonLeaf);
+      assert.deepEqual(JSON.parse(redactedJson), {
+        url: "https://gitlab.example/api/v4?private_token=[REDACTED]",
+        hidden: true,
+      });
+      assert.equal(
+        redactUrlSecretsInText(
+          'see "https://gitlab.example/a?token=s1", \'https://gitlab.example/b?access_token=s2\', <https://gitlab.example/c?password=s3>, `https://gitlab.example/d?job_token=s4`'
+        ),
+        'see "https://gitlab.example/a?token=[REDACTED]", \'https://gitlab.example/b?access_token=[REDACTED]\', <https://gitlab.example/c?password=[REDACTED]>, `https://gitlab.example/d?job_token=[REDACTED]`'
+      );
+    });
   });
 
   describe("with multiple URLs", () => {

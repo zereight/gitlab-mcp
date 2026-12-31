@@ -23,27 +23,31 @@ import {
   redactGitLabTokens,
   redactPemPrivateKeys,
 } from "../utils/redact-sensitive.js";
+import { redactUrlSecretsInText } from "../utils/redact-url.js";
 
 export const STATE_SCHEMA_VERSION = 1 as const;
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function scrubSecretString(text: string): string {
-  return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
+  return redactGitLabTokens(
+    redactUrlSecretsInText(redactBearerTokens(redactPemPrivateKeys(text))),
+    "[REDACTED_TOKEN]"
+  );
 }
 
-function scrubBearerTokensDeep(value: unknown): unknown {
+function scrubPreMaskSecretsDeep(value: unknown): unknown {
   if (typeof value === "string") {
-    return redactBearerTokens(value);
+    return redactUrlSecretsInText(redactBearerTokens(value));
   }
   if (Array.isArray(value)) {
-    return value.map(item => scrubBearerTokensDeep(item));
+    return value.map(item => scrubPreMaskSecretsDeep(item));
   }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
       Object.defineProperty(out, rawKey, {
-        value: scrubBearerTokensDeep(v),
+        value: scrubPreMaskSecretsDeep(v),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -405,13 +409,13 @@ export function createLocalStateStore(options: LocalStateStoreOptions): LocalSta
   function prepareData<T>(data: T): T {
     // Normalize through JSON before both masking passes so Date instances become
     // ISO timestamps and own toJSON() hooks execute before masking/scrubbing.
-    // Scrub complete Bearer credentials before MaskingEngine runs so partial
-    // token/JWT rules cannot split a Bearer value and leave its suffix behind,
-    // without running broad PEM redaction across serialized JSON fields before
-    // MaskingEngine detects flagged CI variables.
+    // Scrub complete Bearer and URL credentials before MaskingEngine runs so partial
+    // token/JWT/IP rules cannot split a Bearer or URL userinfo value and leave its
+    // suffix behind, without running broad PEM redaction across serialized JSON fields
+    // before MaskingEngine detects flagged CI variables.
     const normalized = normalizeJsonPayload(data);
     const masked = maskValue
-      ? normalizeJsonPayload(maskValue(scrubBearerTokensDeep(normalized)))
+      ? normalizeJsonPayload(maskValue(scrubPreMaskSecretsDeep(normalized)))
       : normalized;
     return scrubBuiltinSecrets(masked) as T;
   }
