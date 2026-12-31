@@ -531,15 +531,6 @@ export interface FailureExtractionResult {
   readonly anchors: readonly FailureAnchor[];
 }
 
-function addUniqueCapped(list: string[], seen: Set<string>, item: string, max: number): void {
-  const cleaned = item.trim();
-  if (!cleaned || seen.has(cleaned) || list.length >= max) {
-    return;
-  }
-  seen.add(cleaned);
-  list.push(cleaned);
-}
-
 export function isInfraErrorText(text: string): boolean {
   if (!text) {
     return false;
@@ -568,6 +559,84 @@ function captureFullGroup(
 
 const MAX_FAILED_TEST_NAME_CHARS = 8192;
 
+type FailedTestSourceKind =
+  "generic" | "jest_bullet" | "jest_cross" | "vitest_file" | "vitest_cross";
+
+interface RawFailedTestEntry {
+  readonly name: string;
+  readonly kind: FailedTestSourceKind;
+}
+
+function isLikelyTestFileSegment(segment: string): boolean {
+  return (
+    segment.includes("/") ||
+    segment.includes("\\") ||
+    /\.(?:py|tsx?|jsx?|mjs|cjs|java|kt|go|rb|php|cs|rs|cpp|cc|c)$/i.test(segment)
+  );
+}
+
+function normalizeScopeChain(name: string): string[] {
+  return name
+    .trim()
+    .toLowerCase()
+    .split(/\s+[>›]\s+/)
+    .map(p => p.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Removes only confirmed duplicate reporter lines from the same job:
+ * - Jest tree summary lines (`✕ leaf`) when a Jest detail header (`● ... › leaf` or `● leaf`)
+ *   is present for the same leaf name; distinct `●` headers (e.g. `● leaf` and `● Suite › leaf`)
+ *   are preserved as separate tests.
+ * - Vitest `× scope > test` lines when a file-qualified `FAIL file > scope > test` line is
+ *   present for the same test.
+ */
+function collapseConfirmedDuplicateFailedTests(entries: readonly RawFailedTestEntry[]): string[] {
+  const jestBulletLeaves = new Set<string>();
+  const vitestFileTargets = new Set<string>();
+
+  for (const entry of entries) {
+    if (entry.kind === "jest_bullet") {
+      const parts = normalizeScopeChain(entry.name);
+      const leaf = parts[parts.length - 1];
+      if (leaf) {
+        jestBulletLeaves.add(leaf);
+      }
+    } else if (entry.kind === "vitest_file") {
+      const parts = normalizeScopeChain(entry.name);
+      if (parts.length > 0) {
+        vitestFileTargets.add(parts.join(" > "));
+        if (parts.length >= 2 && isLikelyTestFileSegment(parts[0])) {
+          vitestFileTargets.add(parts.slice(1).join(" > "));
+        }
+      }
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "jest_cross") {
+      const parts = normalizeScopeChain(entry.name);
+      const leaf = parts[parts.length - 1];
+      if (leaf && jestBulletLeaves.has(leaf)) {
+        continue;
+      }
+    } else if (entry.kind === "vitest_cross") {
+      const parts = normalizeScopeChain(entry.name);
+      if (parts.length > 0 && vitestFileTargets.has(parts.join(" > "))) {
+        continue;
+      }
+    }
+    if (!seen.has(entry.name) && out.length < MAX_FAILED_TESTS) {
+      seen.add(entry.name);
+      out.push(entry.name);
+    }
+  }
+  return out;
+}
+
 export function extractFailureSignals(
   lines: readonly ParsedLogLine[],
   failureReason?: string | null
@@ -576,8 +645,26 @@ export function extractFailureSignals(
   const pendingPytestAssertLines: number[] = [];
   const frameworks: string[] = [];
   const frameworkSet = new Set<string>();
-  const failedTests: string[] = [];
-  const failedTestSet = new Set<string>();
+  const rawFailedTests: RawFailedTestEntry[] = [];
+  const seenByKind = new Map<FailedTestSourceKind, Set<string>>();
+  const addFailedTest = (name: string, kind: FailedTestSourceKind = "generic") => {
+    const cleaned = name.trim();
+    if (!cleaned) {
+      return;
+    }
+    let set = seenByKind.get(kind);
+    if (!set) {
+      set = new Set<string>();
+      seenByKind.set(kind, set);
+    }
+    if (set.has(cleaned) || set.size >= MAX_FAILED_TESTS) {
+      return;
+    }
+    set.add(cleaned);
+    rawFailedTests.push({ name: cleaned, kind });
+  };
+  const canAddFailedTest = (kind: FailedTestSourceKind = "generic"): boolean =>
+    (seenByKind.get(kind)?.size ?? 0) < MAX_FAILED_TESTS;
 
   let exitCode: number | null = null;
   let hasOom = false;
@@ -673,9 +760,9 @@ export function extractFailureSignals(
     if (goTestMatch.find()) {
       hasTestFailure = true;
       addFramework("go_test");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("generic")) {
         const name = captureFullGroup(GO_TEST_FAIL_PATTERN, raw, goTestMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        if (name) addFailedTest(name, "generic");
       }
       anchors.push({
         lineIndex: line.index,
@@ -725,9 +812,9 @@ export function extractFailureSignals(
     if (pytestMatch.find()) {
       hasTestFailure = true;
       addFramework("pytest");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("generic")) {
         const name = captureFullGroup(PYTEST_FAIL_PATTERN, raw, pytestMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        if (name) addFailedTest(name, "generic");
       }
       anchors.push({
         lineIndex: line.index,
@@ -757,9 +844,9 @@ export function extractFailureSignals(
     if (vitestFileMatch.find()) {
       hasTestFailure = true;
       addFramework("vitest");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("vitest_file")) {
         const name = captureFullGroup(VITEST_FILE_PATTERN, raw, vitestFileMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        if (name) addFailedTest(name, "vitest_file");
       }
       anchors.push({
         lineIndex: line.index,
@@ -773,13 +860,13 @@ export function extractFailureSignals(
     if (vitestTestMatch.find()) {
       hasTestFailure = true;
       addFramework("vitest");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("vitest_cross")) {
         const rawName = captureFullGroup(VITEST_TEST_PATTERN, raw, vitestTestMatch, 1);
         if (rawName) {
           const name = VITEST_DURATION_SUFFIX_PATTERN.matcher(rawName.trim())
             .replaceFirst("")
             .trim();
-          if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+          if (name) addFailedTest(name, "vitest_cross");
         }
       }
       anchors.push({
@@ -813,7 +900,8 @@ export function extractFailureSignals(
       }
       hasTestFailure = true;
       addFramework("jest");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      const kind: FailedTestSourceKind = marker === "✕" ? "jest_cross" : "jest_bullet";
+      if (canAddFailedTest(kind)) {
         const rawName = captureFullGroup(JEST_TEST_PATTERN, raw, jestTestMatch, 2);
         if (rawName && rawName.trim() !== "Console") {
           const trimmedName = rawName.trim();
@@ -822,7 +910,7 @@ export function extractFailureSignals(
               ? JEST_CROSS_DURATION_SUFFIX_PATTERN.matcher(trimmedName).replaceFirst("").trim()
               : trimmedName;
           if (name && name !== "Console") {
-            addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+            addFailedTest(name, kind);
           }
         }
       }
@@ -844,9 +932,9 @@ export function extractFailureSignals(
       }
       hasTestFailure = true;
       addFramework("node_test");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("generic")) {
         const name = captureFullGroup(NODE_TEST_FAIL_PATTERN, raw, nodeTestMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        if (name) addFailedTest(name, "generic");
       }
       anchors.push({
         lineIndex: line.index,
@@ -862,11 +950,11 @@ export function extractFailureSignals(
     if (gradleTestMatch.find()) {
       hasTestFailure = true;
       addFramework("gradle");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("generic")) {
         const cls = captureFullGroup(GRADLE_TEST_FAIL_PATTERN, raw, gradleTestMatch, 1);
         const method = captureFullGroup(GRADLE_TEST_FAIL_PATTERN, raw, gradleTestMatch, 2);
         if (cls && method) {
-          addUniqueCapped(failedTests, failedTestSet, `${cls} > ${method}`, MAX_FAILED_TESTS);
+          addFailedTest(`${cls} > ${method}`, "generic");
         }
       }
       anchors.push({
@@ -897,9 +985,9 @@ export function extractFailureSignals(
     if (mavenTestMatch.find()) {
       hasTestFailure = true;
       addFramework("maven");
-      if (failedTests.length < MAX_FAILED_TESTS) {
+      if (canAddFailedTest("generic")) {
         const name = captureFullGroup(MAVEN_TEST_LINE_PATTERN, raw, mavenTestMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        if (name) addFailedTest(name, "generic");
       }
       anchors.push({
         lineIndex: line.index,
@@ -995,6 +1083,7 @@ export function extractFailureSignals(
   // Identify failing section (preferring non-cleanup section containing highest-priority anchor)
   const failingSection = resolveFailingSection(lines, anchors);
   const lastCommand = resolveLastCommand(lines, failingSection, anchors);
+  const failedTests = collapseConfirmedDuplicateFailedTests(rawFailedTests);
 
   return {
     classification,

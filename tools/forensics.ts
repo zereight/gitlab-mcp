@@ -570,6 +570,14 @@ function orderFailedJobsEarliestStageFirst(
   });
 }
 
+function buildTestCaseKey(
+  suiteName: string | null,
+  classname: string | null,
+  name: string
+): string {
+  return [suiteName, classname, name].filter(Boolean).join("::");
+}
+
 function extractTestCaseOutcomes(
   report: GitLabPipelineTestReport,
   maskValue: ForensicsMaskFn | undefined
@@ -592,7 +600,7 @@ function extractTestCaseOutcomes(
       const name = tc.name ? scrubAndMaskForensicsValue(tc.name, maskValue) : "(unnamed)";
       const classname = tc.classname ? scrubAndMaskForensicsValue(tc.classname, maskValue) : null;
       const file = tc.file ? scrubAndMaskForensicsValue(tc.file, maskValue) : null;
-      const key = [suiteName, classname, name].filter(Boolean).join("::");
+      const key = buildTestCaseKey(suiteName, classname, name);
       const infraError =
         status === "fail" && typeof tc.system_output === "string"
           ? isInfraErrorText(tc.system_output)
@@ -678,6 +686,71 @@ function buildOpaqueIdentity(kind: "ref" | "sha", rawValue: string): string {
     .digest("hex")
     .slice(0, 24);
   return `${kind}_${hash}`;
+}
+
+/**
+ * Wraps the active masking callback for local state persistence so display values
+ * (`project_id`, `ref`, `sha`, `outcomes`, etc.) are masked by all configured rules
+ * while validated internal opaque identities (`refId`, `shaId`) stay intact even under
+ * custom rules that match hex strings (e.g. `[0-9a-f]{24,64}`).
+ */
+function createForensicsStateMasker(maskValue: ForensicsMaskFn): ForensicsMaskFn {
+  return <T>(value: T): T => {
+    const savedIdentities: Array<{ refId?: string; shaId?: string } | undefined> = [];
+    if (
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Array.isArray((value as Record<string, unknown>).observations)
+    ) {
+      for (const obs of (value as Record<string, unknown>).observations as unknown[]) {
+        if (obs && typeof obs === "object" && !Array.isArray(obs)) {
+          const rec = obs as Record<string, unknown>;
+          const refId =
+            typeof rec.refId === "string" && OPAQUE_REF_ID_PATTERN.test(rec.refId)
+              ? rec.refId
+              : undefined;
+          const shaId =
+            typeof rec.shaId === "string" && OPAQUE_SHA_ID_PATTERN.test(rec.shaId)
+              ? rec.shaId
+              : undefined;
+          savedIdentities.push(refId || shaId ? { refId, shaId } : undefined);
+        } else {
+          savedIdentities.push(undefined);
+        }
+      }
+    }
+
+    const masked = maskValue(value);
+
+    if (
+      savedIdentities.length > 0 &&
+      masked &&
+      typeof masked === "object" &&
+      !Array.isArray(masked) &&
+      Array.isArray((masked as Record<string, unknown>).observations)
+    ) {
+      const maskedRec = masked as Record<string, unknown>;
+      const maskedObs = maskedRec.observations as unknown[];
+      const restoredObs = maskedObs.map((obs, idx) => {
+        const saved = savedIdentities[idx];
+        if (!saved || !obs || typeof obs !== "object" || Array.isArray(obs)) {
+          return obs;
+        }
+        return {
+          ...(obs as Record<string, unknown>),
+          ...(saved.refId ? { refId: saved.refId } : {}),
+          ...(saved.shaId ? { shaId: saved.shaId } : {}),
+        };
+      });
+      return {
+        ...maskedRec,
+        observations: restoredObs,
+      } as T;
+    }
+
+    return masked;
+  };
 }
 
 function isValidStoredObservation(value: unknown): value is PipelineTestObservation {
@@ -780,7 +853,7 @@ async function analyzeFlakyTestsInternal(
     try {
       const store = createLocalStateStore({
         rootDir: localStateDir,
-        maskValue: context.maskValue,
+        maskValue: context.maskValue ? createForensicsStateMasker(context.maskValue) : undefined,
       });
       const stateKey = buildStateKey(getEffectiveApiUrl(), effectiveProjectId, ref);
       const existing = store.readJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey);
@@ -794,8 +867,16 @@ async function analyzeFlakyTestsInternal(
           continue;
         }
         const maskedObs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
+        // Recompute each outcome's composite key from its masked (suite, classname, name)
+        // components so storage masking (e.g. built-in IPv6 masking on `::`) cannot split
+        // persisted keys from live API keys on reload.
+        const rebuiltOutcomes = maskedObs.outcomes.map(o => ({
+          ...o,
+          key: buildTestCaseKey(o.suite, o.classname, o.name),
+        }));
         const obs: PipelineTestObservation = {
           ...maskedObs,
+          outcomes: rebuiltOutcomes,
           refId: rawObs.refId,
           ...(rawObs.shaId ? { shaId: rawObs.shaId } : {}),
         };
@@ -1233,39 +1314,6 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
   };
 }
 
-function deduplicateJobFailedTests(failedTests: readonly string[]): string[] {
-  if (failedTests.length <= 1) {
-    return [...failedTests];
-  }
-  const parsed = failedTests.map(raw => ({ raw, id: parseLogTestIdentity(raw) }));
-  const scopedLeaves = new Set<string>();
-  const fileQualifiedTails = new Set<string>();
-  for (const entry of parsed) {
-    if (entry.id.dottedScope) {
-      scopedLeaves.add(entry.id.leaf);
-    }
-    if (entry.id.fileScope && entry.id.tailWithoutFirst) {
-      fileQualifiedTails.add(entry.id.tailWithoutFirst);
-    }
-  }
-  const kept: string[] = [];
-  const seenFull = new Set<string>();
-  for (const entry of parsed) {
-    if (!entry.id.dottedScope && scopedLeaves.has(entry.id.leaf)) {
-      continue;
-    }
-    if (!entry.id.fileScope && fileQualifiedTails.has(entry.id.full)) {
-      continue;
-    }
-    if (seenFull.has(entry.id.full)) {
-      continue;
-    }
-    seenFull.add(entry.id.full);
-    kept.push(entry.raw);
-  }
-  return kept;
-}
-
 function scopesCompatible(logScope: string, candidateScope: string): boolean {
   if (logScope === candidateScope) {
     return true;
@@ -1275,7 +1323,8 @@ function scopesCompatible(logScope: string, candidateScope: string): boolean {
 
 function matchTestIdentity<T extends TestIdentityCandidate>(
   testName: string,
-  candidates: readonly T[]
+  candidates: readonly T[],
+  excludeWeakFallbackKeys?: ReadonlySet<string>
 ): T | undefined {
   const trimmed = testName.trim();
   if (!trimmed || candidates.length === 0) {
@@ -1286,7 +1335,8 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
   let weakFallback: T | undefined;
 
   for (const candidate of candidates) {
-    const keyLower = candidate.key.toLowerCase().replace(/\s+›\s+/g, " > ");
+    const rawKeyLower = candidate.key.toLowerCase();
+    const keyLower = rawKeyLower.replace(/\s+›\s+/g, " > ");
     const recName = stripTrailingCallParens(
       candidate.name
         .trim()
@@ -1296,14 +1346,24 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
     const recClass = candidate.classname ? normalizeModulePath(candidate.classname) : null;
     const recFile = candidate.file ? normalizeModulePath(candidate.file) : null;
 
-    if (
-      keyLower === logId.full ||
-      keyLower.endsWith(`::${logId.full}`) ||
-      recName === logId.full ||
-      (logId.full.includes(" > ") && recName === logId.full.replaceAll(" > ", " "))
-    ) {
+    if (keyLower === logId.full) {
       if (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile)) {
         return candidate;
+      }
+    }
+
+    // Only treat suffix/name-only equality as an exact match when the log entry itself
+    // carries scope or the report record is also unscoped. Otherwise fall through to
+    // weakFallback so a scoped test in the same job can claim its own scoped record first.
+    if (logId.dottedScope !== null || (!recClass && !recFile)) {
+      if (
+        keyLower.endsWith(`::${logId.full}`) ||
+        recName === logId.full ||
+        (logId.full.includes(" > ") && recName === logId.full.replaceAll(" > ", " "))
+      ) {
+        if (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile)) {
+          return candidate;
+        }
       }
     }
 
@@ -1339,6 +1399,7 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
             candidate.classname &&
             logId.fileScope &&
             scopesCompatible(logId.fileScope, recClass) &&
+            (!recFile || scopesCompatible(logId.fileScope, recFile)) &&
             (isLikelyFilePathSegment(candidate.classname) ||
               (recFile !== null && recClass === recFile && logId.separator === " > "))
           );
@@ -1357,10 +1418,10 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
           continue;
         }
         // Only fall back to bare leaf name when the report record has no scope metadata.
-        if (!recFile && !weakFallback) {
+        if (!recFile && !weakFallback && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
           weakFallback = candidate;
         }
-      } else if (!weakFallback) {
+      } else if (!weakFallback && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
         weakFallback = candidate;
       }
     }
@@ -1566,27 +1627,45 @@ async function diagnoseFailedPipelineInternal(
       });
     }
 
-    // 2. Cross-reference failed test names extracted from job logs (deduplicated per job for
-    //    bare `✕` / scope-only `×` duplicates and against normalized report keys so one test is
-    //    never reported twice with conflicting labels)
+    // 2. Cross-reference failed test names extracted from job logs. Match scoped entries
+    //    before unscoped entries so distinct top-level and nested tests sharing a leaf name
+    //    (e.g. `● charges card` and `● Checkout › charges card`) are both preserved while
+    //    still deduplicating against normalized report keys.
+    const claimedByScopedLogKeys = new Set<string>();
     for (const jobSummary of jobSummaries) {
       if (!("failed_tests" in jobSummary)) {
         continue;
       }
-      for (const testName of deduplicateJobFailedTests(jobSummary.failed_tests)) {
-        const logKey = parseLogTestIdentity(testName).full;
+      const parsedLogTests = jobSummary.failed_tests.map(testName => ({
+        testName,
+        parsed: parseLogTestIdentity(testName),
+      }));
+      const orderedLogTests = [
+        ...parsedLogTests.filter(item => item.parsed.dottedScope !== null),
+        ...parsedLogTests.filter(item => item.parsed.dottedScope === null),
+      ];
+      for (const { testName, parsed } of orderedLogTests) {
+        const logKey = parsed.full;
         if (seenLogIdentities.has(logKey)) {
           continue;
         }
+        const excludeKeys = parsed.dottedScope === null ? claimedByScopedLogKeys : undefined;
         // Already covered by the target pipeline's own test report?
-        if (matchTestIdentity(testName, targetFailingOutcomes)) {
+        const targetMatch = matchTestIdentity(testName, targetFailingOutcomes, excludeKeys);
+        if (targetMatch) {
           seenLogIdentities.add(logKey);
+          if (parsed.dottedScope !== null) {
+            claimedByScopedLogKeys.add(targetMatch.key.toLowerCase());
+          }
           continue;
         }
-        const match = matchTestIdentity(testName, classifiedCandidates);
+        const match = matchTestIdentity(testName, classifiedCandidates, excludeKeys);
         if (match) {
           const matchedReportKey = match.record.test_key.toLowerCase();
           seenLogIdentities.add(logKey);
+          if (parsed.dottedScope !== null) {
+            claimedByScopedLogKeys.add(matchedReportKey);
+          }
           if (seenReportKeys.has(matchedReportKey)) {
             continue;
           }

@@ -1727,6 +1727,11 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
 
     // 3. Same-file class mismatch rejection + module-level Pytest, Vitest, Jest, and no-class file fallback preservation
     let traceLine = "FAILED tests/test_shared.py::TestNew::test_check";
+    let targetCases: Array<{
+      name: string;
+      classname: string | null;
+      file: string | null;
+    }> = [];
     let historyCases: Array<{
       name: string;
       classname: string | null;
@@ -1818,7 +1823,17 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
         ]);
       }
       if (p.endsWith("/pipelines/300/test_report")) {
-        return makeMockResponse({ test_suites: [] });
+        return makeMockResponse({
+          test_suites:
+            targetCases.length > 0
+              ? [
+                  {
+                    name: "suite",
+                    test_cases: targetCases.map(c => ({ ...c, status: "failed" })),
+                  },
+                ]
+              : [],
+        });
       }
       if (p.endsWith("/test_report")) {
         const fail = p.includes("/298/");
@@ -1878,7 +1893,8 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     const vitestMatch = await diagnoseOnce();
     assert.equal(vitestMatch.flaky_context.classified_failures[0].classification, "known_flaky");
 
-    // Vitest leaf-only report name with file-level classname/file -> matches known_flaky (no false new_regression)
+    // Vitest leaf-only report name with file-level classname/file -> matches known_flaky
+    // both when target report is absent and when target report also lists the failure (no mixed/duplicate).
     historyCases = [
       { name: "divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
     ];
@@ -1886,6 +1902,18 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(vitestLeafOnly.flaky_context.classified_failures.length, 1);
     assert.equal(vitestLeafOnly.flaky_context.classified_failures[0].classification, "known_flaky");
     assert.equal(vitestLeafOnly.likely_category, "known_flaky");
+
+    targetCases = [
+      { name: "divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
+    ];
+    const vitestLeafWithTarget = await diagnoseOnce();
+    assert.equal(vitestLeafWithTarget.flaky_context.classified_failures.length, 1);
+    assert.equal(
+      vitestLeafWithTarget.flaky_context.classified_failures[0].classification,
+      "known_flaky"
+    );
+    assert.equal(vitestLeafWithTarget.likely_category, "known_flaky");
+    targetCases = [];
 
     // Vitest `×` line with trailing reporter duration (5ms) -> stripped at capture and matches history
     traceLine = " × math > divides safely 5ms";
@@ -1929,6 +1957,37 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(
       jestBothNoHistory.flaky_context.classified_failures[0].classification,
       "new_regression"
+    );
+
+    // Distinct Jest top-level `● charges card` AND nested `● Checkout > charges card` in the same job
+    // must BOTH be retained (not collapsed by leaf name) so top-level regression + nested flaky -> mixed!
+    traceLine = "  ● charges card\n  ● Checkout > charges card";
+    historyCases = [
+      {
+        name: "Checkout > charges card",
+        classname: "src/checkout.test.ts",
+        file: "src/checkout.test.ts",
+      },
+    ];
+    const distinctBulletsChain = await diagnoseOnce();
+    assert.equal(distinctBulletsChain.flaky_context.classified_failures.length, 2);
+    assert.equal(distinctBulletsChain.likely_category, "mixed");
+
+    historyCases = [{ name: "charges card", classname: "Checkout", file: "src/checkout.test.ts" }];
+    const distinctBulletsClassname = await diagnoseOnce();
+    assert.equal(distinctBulletsClassname.flaky_context.classified_failures.length, 2);
+    assert.equal(distinctBulletsClassname.likely_category, "mixed");
+    assert.ok(
+      distinctBulletsClassname.flaky_context.classified_failures.some(
+        (f: { test_name: string; classification: string }) =>
+          f.test_name === "Checkout > charges card" && f.classification === "known_flaky"
+      )
+    );
+    assert.ok(
+      distinctBulletsClassname.flaky_context.classified_failures.some(
+        (f: { test_name: string; classification: string }) =>
+          f.test_name === "charges card" && f.classification === "new_regression"
+      )
     );
 
     // Missing classname -> file-only fallback still matches same file
@@ -2141,5 +2200,150 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     );
     assert.equal(latestPassOnMain.flaky_tests.length, 0);
     assert.equal(latestPassOnMain.new_regressions.length, 0);
+
+    // 6. Custom hex-hash masking rule (`[0-9a-f]{24,64}`) masks display SHAs on disk while
+    //    keeping internal opaque `refId`/`shaId` intact so saved observations reload cleanly.
+    const hexStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-hexmask-"));
+    const hexMaskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-hexrule-"));
+    tempDirs.push(hexStateDir, hexMaskDir);
+    const hexMaskCfg = path.join(hexMaskDir, "mask.json");
+    fs.writeFileSync(
+      hexMaskCfg,
+      JSON.stringify({
+        rules: [
+          {
+            id: "hex-hash",
+            type: "regex",
+            pattern: "[0-9a-f]{24,64}",
+            replacement: "[hash masked]",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const hexEngine = createMaskingEngine({ enabled: true, configPath: hexMaskCfg });
+    assert.ok(hexEngine);
+
+    let hexPhase = 1;
+    setupMockEnv(
+      url => {
+        const p = new URL(url).pathname;
+        if (p.endsWith("/pipelines")) {
+          if (hexPhase === 1) {
+            return makeMockResponse([
+              {
+                id: 703,
+                iid: 703,
+                project_id: 88,
+                sha: "aaaaaaaaaaaaaaaaaaaaaaaa0000000000000003",
+                ref: "main",
+                status: "failed",
+                created_at: "2026-12-31T03:00:00Z",
+                updated_at: "2026-12-31T03:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/703",
+              },
+              {
+                id: 702,
+                iid: 702,
+                project_id: 88,
+                sha: "aaaaaaaaaaaaaaaaaaaaaaaa0000000000000002",
+                ref: "main",
+                status: "success",
+                created_at: "2026-12-31T02:00:00Z",
+                updated_at: "2026-12-31T02:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/702",
+              },
+              {
+                id: 701,
+                iid: 701,
+                project_id: 88,
+                sha: "aaaaaaaaaaaaaaaaaaaaaaaa0000000000000001",
+                ref: "main",
+                status: "failed",
+                created_at: "2026-12-31T01:00:00Z",
+                updated_at: "2026-12-31T01:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/701",
+              },
+            ]);
+          }
+          return makeMockResponse([
+            {
+              id: 704,
+              iid: 704,
+              project_id: 88,
+              sha: "aaaaaaaaaaaaaaaaaaaaaaaa0000000000000004",
+              ref: "main",
+              status: "success",
+              created_at: "2026-12-31T04:00:00Z",
+              updated_at: "2026-12-31T04:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/704",
+            },
+          ]);
+        }
+        if (p.endsWith("/test_report")) {
+          const pass = p.includes("/702/") || p.includes("/704/");
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "unit",
+                test_cases: [
+                  {
+                    status: pass ? "success" : "failed",
+                    name: "test_hex_preserved",
+                    classname: "HexSpec",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return makeMockResponse({}, { status: 404 });
+      },
+      { stateDir: hexStateDir }
+    );
+
+    const hexRun1 = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          {
+            name: "get_flaky_tests",
+            arguments: { project_id: "88", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+          },
+          { maskValue: v => hexEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(hexRun1.summary.pipelines_analyzed, 3);
+    assert.equal(hexRun1.flaky_tests.length, 1);
+
+    // Verify display SHA is masked on disk (no raw 40-char hex SHA stored) while refId/shaId remain valid
+    const hexStore = createLocalStateStore({ rootDir: hexStateDir, maskValue: undefined });
+    const hexKeys = hexStore.listKeys("forensics-flaky");
+    assert.equal(hexKeys.length, 1);
+    const hexDiskText = fs.readFileSync(
+      path.join(hexStateDir, "v1", "forensics-flaky", `${hexKeys[0]}.json`),
+      "utf8"
+    );
+    assert.equal(hexDiskText.includes("aaaaaaaaaaaaaaaaaaaaaaaa0000000000000001"), false);
+    assert.ok(hexDiskText.includes("[hash masked]"));
+    assert.match(hexDiskText, /"refId":\s*"ref_[0-9a-f]{24}"/);
+    assert.match(hexDiskText, /"shaId":\s*"sha_[0-9a-f]{24}"/);
+
+    hexPhase = 2;
+    const hexRun2 = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          {
+            name: "get_flaky_tests",
+            arguments: { project_id: "88", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+          },
+          { maskValue: v => hexEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(hexRun2.summary.state_source, "api_and_local_state");
+    assert.equal(hexRun2.summary.pipelines_analyzed, 4);
+    assert.equal(hexRun2.flaky_tests.length, 1);
+    assert.equal(hexRun2.flaky_tests[0].flip_count, 3);
   });
 });
