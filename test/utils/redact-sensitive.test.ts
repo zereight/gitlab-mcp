@@ -210,6 +210,16 @@ describe("When redactSensitiveGitLabText runs", () => {
       assert.equal(redactBearerTokens(`Bearer secret1234${pem}`), `Bearer [REDACTED]${pem}`);
       assert.equal(redactBearerTokens("Bearer -----BEGIN-NOT-PEM-TOKEN"), "Bearer [REDACTED]");
     });
+
+    test("should stay linear on repeated uppercase Bearer tokens", () => {
+      const repeated = "BEARER AAAAAAAA ".repeat(8_000);
+      const startMs = Date.now();
+      const result = redactBearerTokens(repeated);
+      const elapsedMs = Date.now() - startMs;
+
+      assert.equal(result, "Bearer [REDACTED] ".repeat(8_000));
+      assert.ok(elapsedMs < 250, `Expected linear Bearer scan <250ms, got ${elapsedMs}ms`);
+    });
   });
 
   describe("When redactPemPrivateKeys runs", () => {

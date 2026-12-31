@@ -441,13 +441,18 @@ describe("When masking arguments for approval prompts and webhooks", () => {
       });
       assert.equal(nestedPreview.nested, "[REDACTED PRIVATE KEY]");
 
-      // 16k unmatched BEGIN headers must complete in linear time
+      // 16k unmatched BEGIN headers and 8k repeated uppercase Bearer tokens must stay linear
       const manyBegins = `${begin}\n`.repeat(16_000);
+      const repeatedBearers = "BEARER AAAAAAAA ".repeat(8_000);
       const startMs = Date.now();
       buildMaskedApprovalArgs({ note: manyBegins }, engine);
       buildMaskedApprovalArgs({ note: manyBegins });
+      const maskedBearers = buildMaskedApprovalArgs({ note: repeatedBearers }, engine);
+      const plainBearers = buildMaskedApprovalArgs({ note: repeatedBearers });
       const elapsedMs = Date.now() - startMs;
-      assert.ok(elapsedMs < 500, `Expected linear PEM handling <500ms, got ${elapsedMs}ms`);
+      assert.equal(String(maskedBearers.note).includes("AAAAAAAA"), false);
+      assert.equal(String(plainBearers.note).includes("AAAAAAAA"), false);
+      assert.ok(elapsedMs < 500, `Expected linear PEM/Bearer handling <500ms, got ${elapsedMs}ms`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

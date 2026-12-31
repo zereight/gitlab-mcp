@@ -147,12 +147,10 @@ export function redactBearerTokens(text: string): string {
   return text.replace(BEARER_TOKEN_PATTERN, (match, rawToken: string, offset: number) => {
     let tokenEnd = rawToken.length;
     const afterMatch = offset + match.length;
-    if (matchPemMarkerTail(text, afterMatch) !== -1) {
-      if (rawToken.endsWith(PEM_BEGIN_PREFIX)) {
-        tokenEnd -= PEM_BEGIN_PREFIX.length;
-      } else if (rawToken.endsWith(PEM_END_PREFIX)) {
-        tokenEnd -= PEM_END_PREFIX.length;
-      }
+    if (rawToken.endsWith(PEM_BEGIN_PREFIX) && matchPemMarkerTail(text, afterMatch) !== -1) {
+      tokenEnd -= PEM_BEGIN_PREFIX.length;
+    } else if (rawToken.endsWith(PEM_END_PREFIX) && matchPemMarkerTail(text, afterMatch) !== -1) {
+      tokenEnd -= PEM_END_PREFIX.length;
     }
     let end = tokenEnd;
     while (end > 0 && rawToken.charCodeAt(end - 1) === 46 /* "." */) {
