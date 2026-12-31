@@ -20,7 +20,7 @@ directly from `TOOLSET_DEFINITIONS` in
 | Status | Groups |
 |---|---|
 | **Default** — always exposed | [Core](core.md) |
-| **Opt-in** — must be enabled | [Projects & Namespaces](projects.md), [Projects & Files](repositories.md), [Branches & Commits](branches.md), [Groups](groups.md), [Merge Requests](merge-requests.md), [Issues](issues.md), [Labels](labels.md), [Work Items](workitems.md), [CI Lint](ci.md), [Pipelines, Jobs & Deployments](pipelines.md), [Milestones](milestones.md), [Wiki](wiki.md), [Releases](releases.md), [Tags](tags.md), [Users & Events](users.md), [Variables](variables.md), [Webhooks](webhooks.md), [Search](search.md), [Dependency Proxy](dependency-proxy.md), [Vulnerabilities](vulnerabilities.md), [GitLab Orbit](orbit.md), [Snippets](snippets.md) |
+| **Opt-in** — must be enabled | [Projects & Namespaces](projects.md), [Projects & Files](repositories.md), [Branches & Commits](branches.md), [Groups](groups.md), [Merge Requests](merge-requests.md), [Issues](issues.md), [Labels](labels.md), [Work Items](workitems.md), [CI Lint](ci.md), [Pipelines, Jobs & Deployments](pipelines.md), [CI/CD Forensics](forensics.md), [Milestones](milestones.md), [Wiki](wiki.md), [Releases](releases.md), [Tags](tags.md), [Users & Events](users.md), [Variables](variables.md), [Webhooks](webhooks.md), [Search](search.md), [Dependency Proxy](dependency-proxy.md), [Vulnerabilities](vulnerabilities.md), [GitLab Orbit](orbit.md), [Snippets](snippets.md) |
 | **Explicit opt-in** — not included in `all` or `discover_tools` | [Raw API](api.md) |
 | **Not a toolset** — `discover_tools` and `help` are always exposed; `execute_graphql` needs `GITLAB_TOOLS` | [Meta & GraphQL](meta.md) |
 
@@ -397,6 +397,18 @@ Pipeline + job control (trigger, retry, cancel, play manual jobs, fetch logs/art
 | [`list_project_runners`](pipelines.md#list_project_runners) | List runners available to a project. List runners a project can use, including ancestor group and allowed instance runners. Payload omits tags — call `get_runner` for tag_list. Never returns runners_token or the runner authentication token. | 📖 |
 | [`get_runner`](pipelines.md#get_runner) | Get one runner by ID. Get tag_list, run_untagged, locked, and access_level for a runner id. With GITLAB_ALLOWED_PROJECT_IDS or a session project scope, the runner must appear on an allowed project's list — pass project_id when more than one project is allowed. Never returns runners_token or the runner authentication token; token_expires_at is expiry metadata, not the token. | 📖 |
 
+### [CI/CD Forensics](forensics.md)
+
+Read-only CI/CD failure forensics — summarize failed job logs deterministically, diff failed pipelines against the last green baseline (variable key names only), and classify flaky tests. *(3 tools)*
+
+> Opt-in. Prefer `discover_tools` at runtime, or persist with `GITLAB_TOOLSETS=core,forensics`. An explicit GITLAB_TOOLSETS list replaces core; include core to keep the default set. If you already set `GITLAB_TOOLSETS`, append `forensics` to your existing list instead of replacing it (leave `GITLAB_TOOLSETS=all` unchanged). Avoid `GITLAB_TOOLSETS=all` (loads ~all schemas into tools/list).
+
+| Tool | What it does | R/W |
+|---|---|:-:|
+| [`summarize_job_failure`](forensics.md#summarize_job_failure) | Summarize a failed CI job log into structured failure signals and a scrubbed excerpt. Strips ANSI and section markers, extracts failing tests/errors, and scrubs secrets before truncation. Prefer over raw `get_pipeline_job_output` when triaging failed jobs. | 📖 |
+| [`diagnose_failed_pipeline`](forensics.md#diagnose_failed_pipeline) | Diagnose a failed CI pipeline by summarizing failed jobs, diffing against the last green pipeline, and classifying flaky tests. Summarizes earliest failed jobs, diffs against the last green pipeline (variable key names only, never values), and flags known flaky tests in one call. | 📖 |
+| [`get_flaky_tests`](forensics.md#get_flaky_tests) | Classify failing tests across recent pipeline test reports as known_flaky, new_regression, or infra_error. Analyzes recent pipeline test reports (and optional GITLAB_MCP_STATE_DIR history) to separate known flaky tests from new regressions and infra errors. | 📖 |
+
 ### [Milestones](milestones.md)
 
 Project and group milestone CRUD plus associated issues/MRs and burndown events. *(17 tools)*
@@ -610,7 +622,7 @@ Server diagnostics, tool discovery, and the GraphQL escape hatch. *(3 tools)*
 | Tool | What it does | R/W |
 |---|---|:-:|
 | [`execute_graphql`](meta.md#execute_graphql) | Execute a GitLab GraphQL query. Use only when no typed REST tool covers the operation. The query is sent directly and may include mutations. | 📖✏️ |
-| [`discover_tools`](meta.md#discover_tools) | List or activate a toolset for this session. Omit category to list; pass one to enable. Prefer this over GITLAB_TOOLSETS=all (loads ~all schemas). Session-only; with OAUTH_STATELESS_MODE=true persist `GITLAB_TOOLSETS=core,<category>` instead. Categories: core, merge_requests, issues, repositories, branches, projects, labels, ci, groups, pipelines, milestones, wiki, releases, tags, snippets, users, workitems, webhooks, search, variables, dependency_proxy, vulnerabilities, orbit. Response lists already-active ones. api is explicit-only. | 📖 |
+| [`discover_tools`](meta.md#discover_tools) | List or activate a toolset for this session. Omit category to list; pass one to enable. Prefer this over GITLAB_TOOLSETS=all (loads ~all schemas). Session-only; with OAUTH_STATELESS_MODE=true persist `GITLAB_TOOLSETS=core,<category>` instead. Categories: core, merge_requests, issues, repositories, branches, projects, labels, ci, groups, pipelines, milestones, wiki, releases, tags, snippets, users, workitems, webhooks, search, variables, dependency_proxy, vulnerabilities, orbit, forensics. Response lists already-active ones. api is explicit-only. | 📖 |
 | [`help`](meta.md#help) | Return a short GitLab workflow guide. Omit topic for the overview and topic list. Topics: code-review, merge-requests, issues, pipelines, search, token-saving. Prefer discover_tools over GITLAB_TOOLSETS=all. With OAUTH_STATELESS_MODE=true persist GITLAB_TOOLSETS instead. | 📖 |
 
 ---

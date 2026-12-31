@@ -4,17 +4,17 @@
   "profiles": {
     "default": {
       "measured": {
-        "date": "2026-12-29",
+        "date": "2026-12-31",
         "toolCount": 40,
-        "toolsListBytes": 49809,
+        "toolsListBytes": 49820,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 10816,
+          "toolsList": 10820,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 11437
+          "total": 11441
         }
       },
       "ceiling": {
@@ -27,17 +27,17 @@
     },
     "slim": {
       "measured": {
-        "date": "2026-12-29",
+        "date": "2026-12-31",
         "toolCount": 39,
-        "toolsListBytes": 48801,
+        "toolsListBytes": 48812,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 10599,
+          "toolsList": 10603,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 11220
+          "total": 11224
         }
       },
       "ceiling": {
@@ -50,7 +50,7 @@
     },
     "micro": {
       "measured": {
-        "date": "2026-12-29",
+        "date": "2026-12-31",
         "toolCount": 12,
         "toolsListBytes": 13139,
         "tokens": {
@@ -73,17 +73,17 @@
     },
     "readonly": {
       "measured": {
-        "date": "2026-12-29",
+        "date": "2026-12-31",
         "toolCount": 32,
-        "toolsListBytes": 34796,
+        "toolsListBytes": 34807,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 7547,
+          "toolsList": 7551,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 8168
+          "total": 8172
         }
       },
       "ceiling": {
@@ -96,17 +96,17 @@
     },
     "all": {
       "measured": {
-        "date": "2026-12-29",
-        "toolCount": 292,
-        "toolsListBytes": 306065,
+        "date": "2026-12-31",
+        "toolCount": 295,
+        "toolsListBytes": 309669,
         "tokens": {
           "initialize": 340,
           "instructions": 233,
-          "toolsList": 66114,
+          "toolsList": 66914,
           "resourcesList": 105,
           "resourceTemplatesList": 5,
           "promptsList": 171,
-          "total": 66735
+          "total": 67535
         }
       },
       "ceiling": {

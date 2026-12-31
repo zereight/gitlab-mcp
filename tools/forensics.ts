@@ -1,0 +1,1389 @@
+/**
+ * CI/CD Failure Forensics toolset (`forensics`, RFC #1315 / Issue #1317).
+ *
+ * Strictly read-only opt-in toolset exposing:
+ * - `summarize_job_failure`: deterministic ANSI/section strip + RE2JS failure extractors +
+ *   secret scrubbing before truncation.
+ * - `diagnose_failed_pipeline`: aggregates failed jobs (earliest stage first), diffs against
+ *   the last green pipeline (commits, changed files capped at 50, runner changes, variable
+ *   key-name diffs only), and overlays flaky-test history.
+ * - `get_flaky_tests`: analyzes recent pipeline test reports (plus opt-in
+ *   GITLAB_MCP_STATE_DIR history when configured) to classify `known_flaky`,
+ *   `new_regression`, and `infra_error`.
+ */
+import crypto from "node:crypto";
+import type { Response as UndiciResponse } from "undici";
+import { z } from "zod";
+import type { FetchFn } from "../auth-retry.js";
+import {
+  BASE_HEADERS,
+  buildAuthHeaders,
+  getEffectiveApiUrl,
+  getFetchConfig,
+} from "../auth/request-context.js";
+import type { ToolCallContext } from "../masking/index.js";
+import {
+  DiagnoseFailedPipelineSchema,
+  GetFlakyTestsSchema,
+  GitLabForensicsCompareSummarySchema,
+  GitLabPipelineJobSchema,
+  GitLabPipelineSchema,
+  GitLabPipelineTestReportSchema,
+  GitLabPipelineVariableKeySchema,
+  SummarizeJobFailureSchema,
+  type GitLabPipeline,
+  type GitLabPipelineJob,
+  type GitLabPipelineTestReport,
+} from "../schemas.js";
+import { createLocalStateStore } from "../state/store.js";
+import {
+  classifyFailureReason,
+  classifyFlakyHistory,
+  FORENSICS_TRACE_HARD_DOWNLOAD_CAP_BYTES,
+  FORENSICS_TRACE_MAX_BYTES,
+  FORENSICS_TRACE_TAIL_BYTES,
+  FORENSICS_UNTRUSTED_TRACE_NOTICE,
+  isInfraErrorText,
+  readBoundedJobTrace,
+  scrubAndMaskForensicsValue,
+  summarizeJobLog,
+  type ClassifiedTestRecord,
+  type FlakyClassificationResult,
+  type FlakyTestCategory,
+  type ForensicsClassification,
+  type ForensicsMaskFn,
+  type JobLogSummary,
+  type PipelineTestCaseOutcome,
+  type PipelineTestObservation,
+} from "../utils/forensics-log.js";
+import { encodeGitLabPathSegment } from "../utils/url.js";
+
+export interface ForensicsToolDeps {
+  /** Shared auth-retry fetch, re-read per call since auth/session-store.ts reassigns it. */
+  readonly getFetch: () => FetchFn;
+  readonly handleGitLabError: (response: UndiciResponse) => Promise<void>;
+  readonly getEffectiveProjectId: (projectId: string) => string;
+  readonly getDefaultBranchRef: (projectId: string) => Promise<string>;
+  readonly createGitLabApiError: (message: string, response?: UndiciResponse) => Error;
+  readonly maskedByHandler: <T extends object>(result: T) => T;
+  readonly getLocalStateDir: () => string | undefined;
+  readonly warn?: (message: string) => void;
+}
+
+let deps: ForensicsToolDeps | undefined;
+
+export function configureForensicsTools(next: ForensicsToolDeps): void {
+  deps = next;
+}
+
+function requireDeps(): ForensicsToolDeps {
+  if (!deps) {
+    throw new Error("Forensics tools used before configureForensicsTools()");
+  }
+  return deps;
+}
+
+const fetch: FetchFn = (input, init) => requireDeps().getFetch()(input, init);
+
+const MAX_JOB_PAGES = 5;
+const MAX_PIPELINE_PAGES = 5;
+const MAX_VARIABLE_PAGES = 5;
+const MAX_CHANGED_FILES = 50;
+const JOB_FETCH_CONCURRENCY = 3;
+const REPORT_FETCH_CONCURRENCY = 4;
+const DIAGNOSE_FLAKY_WINDOW_PIPELINES = 10;
+const DIAGNOSE_FLAKY_MIN_FLIPS = 2;
+
+const STATE_NAMESPACE = "forensics-flaky";
+const MAX_STORED_PIPELINES = 200;
+const MAX_STORED_OUTCOMES_PER_PIPELINE = 500;
+
+interface FlakyHistoryStateSnapshot {
+  readonly project_id: string;
+  readonly ref: string | null;
+  readonly observations: readonly PipelineTestObservation[];
+}
+
+export interface ForensicsToolCallParams {
+  readonly name: string;
+  readonly arguments: unknown;
+}
+
+export interface ForensicsToolResult {
+  readonly content: Array<{ type: "text"; text: string }>;
+}
+
+function safeDecodeProjectId(projectId: string): string {
+  try {
+    return decodeURIComponent(projectId);
+  } catch {
+    return projectId;
+  }
+}
+
+function resolveProjectPathSegment(projectId: string): {
+  readonly effectiveProjectId: string;
+  readonly encodedProjectId: string;
+} {
+  const effectiveProjectId = requireDeps().getEffectiveProjectId(safeDecodeProjectId(projectId));
+  return {
+    effectiveProjectId,
+    encodedProjectId: encodeGitLabPathSegment(effectiveProjectId),
+  };
+}
+
+function parseNumericId(value: string | number): number {
+  const parsed = typeof value === "number" ? value : Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function parseContentLength(header: string | null): number | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const n = Number.parseInt(header, 10);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+function buildStateKey(
+  apiUrl: string,
+  effectiveProjectId: string,
+  ref: string | undefined
+): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${apiUrl}\0${effectiveProjectId}\0${ref ?? "*"}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `p-${hash}`;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<R>(items.length);
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+
+  const runWorker = async () => {
+    for (;;) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= items.length) {
+        return;
+      }
+      results[idx] = await worker(items[idx], idx);
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+  return results;
+}
+
+// --- GitLab REST Helpers (strictly read-only GET) ---
+
+async function fetchJobMetadata(
+  encodedProjectId: string,
+  jobId: number,
+  signal?: AbortSignal
+): Promise<GitLabPipelineJob> {
+  const url = `${getEffectiveApiUrl()}/projects/${encodedProjectId}/jobs/${encodeGitLabPathSegment(jobId)}`;
+  const response = await fetch(url, { ...getFetchConfig(), signal });
+  if (response.status === 404) {
+    throw requireDeps().createGitLabApiError(`Job ${jobId} not found`, response);
+  }
+  await requireDeps().handleGitLabError(response);
+  return GitLabPipelineJobSchema.parse(await response.json());
+}
+
+async function fetchBoundedJobTrace(encodedProjectId: string, jobId: number, signal?: AbortSignal) {
+  const url = `${getEffectiveApiUrl()}/projects/${encodedProjectId}/jobs/${encodeGitLabPathSegment(jobId)}/trace`;
+  const response = await fetch(url, {
+    ...getFetchConfig(),
+    signal,
+    headers: {
+      ...BASE_HEADERS,
+      ...buildAuthHeaders(),
+      Accept: "text/plain",
+    },
+  });
+  if (response.status === 404) {
+    throw requireDeps().createGitLabApiError(
+      `Job trace not found or job ${jobId} has not produced output yet`,
+      response
+    );
+  }
+  await requireDeps().handleGitLabError(response);
+  const contentLength = parseContentLength(response.headers.get("content-length"));
+  return readBoundedJobTrace(response.body, {
+    contentLength,
+    maxFullBytes: FORENSICS_TRACE_MAX_BYTES,
+    tailBytes: FORENSICS_TRACE_TAIL_BYTES,
+    hardDownloadCapBytes: FORENSICS_TRACE_HARD_DOWNLOAD_CAP_BYTES,
+    signal,
+  });
+}
+
+async function fetchPipeline(
+  encodedProjectId: string,
+  pipelineId: number,
+  signal?: AbortSignal
+): Promise<GitLabPipeline> {
+  const url = `${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines/${encodeGitLabPathSegment(pipelineId)}`;
+  const response = await fetch(url, { ...getFetchConfig(), signal });
+  if (response.status === 404) {
+    throw requireDeps().createGitLabApiError(`Pipeline ${pipelineId} not found`, response);
+  }
+  await requireDeps().handleGitLabError(response);
+  return GitLabPipelineSchema.parse(await response.json());
+}
+
+async function fetchPipelineJobsPaginated(
+  encodedProjectId: string,
+  pipelineId: number,
+  options: { readonly failedOnly?: boolean; readonly signal?: AbortSignal } = {}
+): Promise<GitLabPipelineJob[]> {
+  const jobs: GitLabPipelineJob[] = [];
+  const seenIds = new Set<string>();
+
+  for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
+    const url = new URL(
+      `${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines/${encodeGitLabPathSegment(pipelineId)}/jobs`
+    );
+    url.searchParams.set("per_page", "100");
+    url.searchParams.set("page", String(page));
+    if (options.failedOnly) {
+      url.searchParams.append("scope[]", "failed");
+    }
+
+    const response = await fetch(url.toString(), { ...getFetchConfig(), signal: options.signal });
+    if (response.status === 404) {
+      throw requireDeps().createGitLabApiError(`Pipeline ${pipelineId} not found`, response);
+    }
+    await requireDeps().handleGitLabError(response);
+    const batch = z.array(GitLabPipelineJobSchema).parse(await response.json());
+    if (batch.length === 0) {
+      break;
+    }
+
+    let added = 0;
+    for (const job of batch) {
+      if (!seenIds.has(job.id)) {
+        seenIds.add(job.id);
+        jobs.push(job);
+        added += 1;
+      }
+    }
+    // Duplicate-page guard: stop immediately if a page repeats already-seen IDs.
+    if (added === 0 || batch.length < 100) {
+      break;
+    }
+    const nextPage = response.headers.get("x-next-page");
+    if (nextPage === "") {
+      break;
+    }
+  }
+
+  return jobs;
+}
+
+async function fetchPipelinesPaginated(
+  encodedProjectId: string,
+  options: {
+    readonly ref?: string;
+    readonly status?: string;
+    readonly limit: number;
+    readonly finishedOnly?: boolean;
+    readonly signal?: AbortSignal;
+  }
+): Promise<GitLabPipeline[]> {
+  const collected: GitLabPipeline[] = [];
+  const seenIds = new Set<string>();
+  const perPage = Math.min(100, Math.max(20, options.limit));
+
+  for (let page = 1; page <= MAX_PIPELINE_PAGES && collected.length < options.limit; page += 1) {
+    const url = new URL(`${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines`);
+    url.searchParams.set("per_page", String(perPage));
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("order_by", "id");
+    url.searchParams.set("sort", "desc");
+    if (options.ref) {
+      url.searchParams.set("ref", options.ref);
+    }
+    if (options.status) {
+      url.searchParams.set("status", options.status);
+    }
+
+    const response = await fetch(url.toString(), { ...getFetchConfig(), signal: options.signal });
+    await requireDeps().handleGitLabError(response);
+    const batch = z.array(GitLabPipelineSchema).parse(await response.json());
+    if (batch.length === 0) {
+      break;
+    }
+
+    let sawNewId = false;
+    for (const pipeline of batch) {
+      if (seenIds.has(pipeline.id)) {
+        continue;
+      }
+      seenIds.add(pipeline.id);
+      sawNewId = true;
+      if (options.finishedOnly && pipeline.status !== "success" && pipeline.status !== "failed") {
+        continue;
+      }
+      collected.push(pipeline);
+      if (collected.length >= options.limit) {
+        break;
+      }
+    }
+
+    if (!sawNewId || batch.length < perPage) {
+      break;
+    }
+    const nextPage = response.headers.get("x-next-page");
+    if (nextPage === "") {
+      break;
+    }
+  }
+
+  return collected;
+}
+
+type VariableKeysFetchResult =
+  | { readonly status: "ok"; readonly keys: readonly string[] }
+  | { readonly status: "forbidden" | "unavailable"; readonly keys: readonly string[] };
+
+/**
+ * Fetches pipeline variable key names ONLY.
+ * GitLabPipelineVariableKeySchema strips `value` at parse time so variable values
+ * are never retained, persisted, or emitted.
+ */
+async function fetchPipelineVariableKeys(
+  encodedProjectId: string,
+  pipelineId: number,
+  signal?: AbortSignal
+): Promise<VariableKeysFetchResult> {
+  const keys = new Set<string>();
+
+  try {
+    for (let page = 1; page <= MAX_VARIABLE_PAGES; page += 1) {
+      const url = new URL(
+        `${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines/${encodeGitLabPathSegment(pipelineId)}/variables`
+      );
+      url.searchParams.set("per_page", "100");
+      url.searchParams.set("page", String(page));
+
+      const response = await fetch(url.toString(), { ...getFetchConfig(), signal });
+      if (response.status === 403) {
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "forbidden", keys: [] };
+      }
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "unavailable", keys: [] };
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "unavailable", keys: [] };
+      }
+      const parsed = z.array(GitLabPipelineVariableKeySchema).safeParse(await response.json());
+      if (!parsed.success) {
+        return { status: "unavailable", keys: [] };
+      }
+      if (parsed.data.length === 0) {
+        break;
+      }
+
+      let added = 0;
+      for (const item of parsed.data) {
+        if (!keys.has(item.key)) {
+          keys.add(item.key);
+          added += 1;
+        }
+      }
+      if (added === 0 || parsed.data.length < 100) {
+        break;
+      }
+      const nextPage = response.headers.get("x-next-page");
+      if (nextPage === "") {
+        break;
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    return { status: "unavailable", keys: [] };
+  }
+
+  return { status: "ok", keys: [...keys].sort() };
+}
+
+interface PipelineTestReportFetchResult {
+  readonly report: GitLabPipelineTestReport | null;
+  readonly forbidden: boolean;
+}
+
+async function fetchPipelineTestReport(
+  encodedProjectId: string,
+  pipelineId: number,
+  signal?: AbortSignal
+): Promise<PipelineTestReportFetchResult> {
+  try {
+    const url = `${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines/${encodeGitLabPathSegment(pipelineId)}/test_report`;
+    const response = await fetch(url, { ...getFetchConfig(), signal });
+    if (response.status === 403) {
+      await response.body?.cancel().catch(() => undefined);
+      return { report: null, forbidden: true };
+    }
+    if (response.status === 404 || !response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { report: null, forbidden: false };
+    }
+    const parsed = GitLabPipelineTestReportSchema.safeParse(await response.json());
+    return { report: parsed.success ? parsed.data : null, forbidden: false };
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    return { report: null, forbidden: false };
+  }
+}
+
+// --- Core Forensics Operations ---
+
+interface SummarizedJobPayload extends JobLogSummary {
+  readonly untrusted_data_notice: string;
+  readonly project_id: string;
+  readonly job_id: number;
+  readonly job_name: string | null;
+  readonly stage: string | null;
+  readonly status: string | null;
+  readonly failure_reason: string | null;
+  readonly web_url: string | null;
+  readonly runner: {
+    readonly id: string | null;
+    readonly description: string | null;
+  } | null;
+}
+
+function formatRunnerInfo(
+  runner: GitLabPipelineJob["runner"],
+  maskValue: ForensicsMaskFn | undefined
+): { readonly id: string | null; readonly description: string | null } | null {
+  if (!runner) {
+    return null;
+  }
+  const id = runner.id ? scrubAndMaskForensicsValue(String(runner.id), maskValue) : null;
+  const description = runner.description
+    ? scrubAndMaskForensicsValue(runner.description, maskValue)
+    : null;
+  if (!id && !description) {
+    return null;
+  }
+  return { id, description };
+}
+
+async function summarizeJobFailureInternal(
+  projectId: string,
+  jobId: number,
+  maxChars: number,
+  contextLines: number,
+  context: ToolCallContext,
+  knownJob?: GitLabPipelineJob
+): Promise<SummarizedJobPayload> {
+  const { effectiveProjectId, encodedProjectId } = resolveProjectPathSegment(projectId);
+  const [job, trace] = await Promise.all([
+    knownJob
+      ? Promise.resolve(knownJob)
+      : fetchJobMetadata(encodedProjectId, jobId, context.signal),
+    fetchBoundedJobTrace(encodedProjectId, jobId, context.signal),
+  ]);
+
+  const summary = summarizeJobLog(trace.text, {
+    maxChars,
+    contextLines,
+    failureReason: job.failure_reason,
+    originalLogBytes: trace.originalLogBytes,
+    analyzedLogBytes: trace.analyzedLogBytes,
+    traceTruncated: trace.traceTruncated,
+    maskValue: context.maskValue,
+  });
+
+  const maskValue = context.maskValue;
+  return {
+    untrusted_data_notice: FORENSICS_UNTRUSTED_TRACE_NOTICE,
+    project_id: scrubAndMaskForensicsValue(effectiveProjectId, maskValue),
+    job_id: jobId,
+    job_name: job.name ? scrubAndMaskForensicsValue(job.name, maskValue) : null,
+    stage: job.stage ? scrubAndMaskForensicsValue(job.stage, maskValue) : null,
+    status: job.status ?? null,
+    failure_reason: job.failure_reason ?? null,
+    web_url: job.web_url ? scrubAndMaskForensicsValue(job.web_url, maskValue) : null,
+    runner: formatRunnerInfo(job.runner, maskValue),
+    ...summary,
+  };
+}
+
+/**
+ * Orders failed jobs with blocking failures (`allow_failure !== true`) ahead of
+ * allowed failures, ordered by earliest stage first (approximated by minimum job ID
+ * per stage, then job ID ascending within the stage).
+ */
+function orderFailedJobsEarliestStageFirst(
+  jobs: readonly GitLabPipelineJob[]
+): GitLabPipelineJob[] {
+  const minIdByStage = new Map<string, number>();
+  for (const job of jobs) {
+    const id = parseNumericId(job.id);
+    const current = minIdByStage.get(job.stage);
+    if (current === undefined || id < current) {
+      minIdByStage.set(job.stage, id);
+    }
+  }
+  return [...jobs].sort((a, b) => {
+    const allowDiff = Number(Boolean(a.allow_failure)) - Number(Boolean(b.allow_failure));
+    if (allowDiff !== 0) {
+      return allowDiff;
+    }
+    const stageOrderDiff = (minIdByStage.get(a.stage) ?? 0) - (minIdByStage.get(b.stage) ?? 0);
+    if (stageOrderDiff !== 0) {
+      return stageOrderDiff;
+    }
+    return parseNumericId(a.id) - parseNumericId(b.id);
+  });
+}
+
+function extractTestCaseOutcomes(
+  report: GitLabPipelineTestReport,
+  maskValue: ForensicsMaskFn | undefined
+): PipelineTestCaseOutcome[] {
+  const outcomes: PipelineTestCaseOutcome[] = [];
+  for (const suite of report.test_suites ?? []) {
+    const suiteName = suite.name ? scrubAndMaskForensicsValue(suite.name, maskValue) : null;
+    for (const tc of suite.test_cases ?? []) {
+      const normalizedStatus = tc.status.toLowerCase();
+      let status: "pass" | "fail" | undefined;
+      if (normalizedStatus === "success" || normalizedStatus === "passed") {
+        status = "pass";
+      } else if (normalizedStatus === "failed" || normalizedStatus === "error") {
+        status = "fail";
+      } else {
+        // Skipped or unknown status does not count toward flips.
+        continue;
+      }
+
+      const name = tc.name ? scrubAndMaskForensicsValue(tc.name, maskValue) : "(unnamed)";
+      const classname = tc.classname ? scrubAndMaskForensicsValue(tc.classname, maskValue) : null;
+      const file = tc.file ? scrubAndMaskForensicsValue(tc.file, maskValue) : null;
+      const key = [suiteName, classname, name].filter(Boolean).join("::");
+      const infraError =
+        status === "fail" && typeof tc.system_output === "string"
+          ? isInfraErrorText(tc.system_output)
+          : false;
+
+      outcomes.push({
+        key,
+        name,
+        classname,
+        suite: suiteName,
+        file,
+        status,
+        infraError,
+      });
+      if (outcomes.length >= MAX_STORED_OUTCOMES_PER_PIPELINE) {
+        return outcomes;
+      }
+    }
+  }
+  return outcomes;
+}
+
+interface FlakyAnalysisBundle {
+  readonly classification: FlakyClassificationResult;
+  readonly observationsByPipelineId: ReadonlyMap<number, PipelineTestObservation>;
+  readonly pipelinesFetchedFromApi: number;
+  readonly pipelinesWithTestReports: number;
+  readonly pipelinesAnalyzed: number;
+  readonly stateSource: "api_only" | "api_and_local_state";
+  readonly stateWarning?: string;
+}
+
+function isValidStoredObservation(value: unknown): value is PipelineTestObservation {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.pipelineId === "number" &&
+    Number.isFinite(candidate.pipelineId) &&
+    typeof candidate.sha === "string" &&
+    typeof candidate.ref === "string" &&
+    Array.isArray(candidate.outcomes)
+  );
+}
+
+async function analyzeFlakyTestsInternal(
+  effectiveProjectId: string,
+  encodedProjectId: string,
+  ref: string | undefined,
+  windowPipelines: number,
+  minFlipCount: number,
+  context: ToolCallContext,
+  extraPipelines: readonly GitLabPipeline[] = []
+): Promise<FlakyAnalysisBundle> {
+  const apiPipelines = await fetchPipelinesPaginated(encodedProjectId, {
+    ref,
+    limit: windowPipelines,
+    finishedOnly: true,
+    signal: context.signal,
+  });
+
+  // Merge any extra pipeline (e.g. the target pipeline in diagnose_failed_pipeline)
+  const pipelineById = new Map<number, GitLabPipeline>();
+  for (const p of [...extraPipelines, ...apiPipelines]) {
+    const id = parseNumericId(p.id);
+    if (id > 0 && !pipelineById.has(id)) {
+      pipelineById.set(id, p);
+    }
+  }
+  const pipelinesToInspect = [...pipelineById.values()];
+
+  const fetchedObservations: PipelineTestObservation[] = [];
+  let pipelinesWithTestReports = 0;
+  let hadForbiddenTestReport = false;
+
+  const reportResults = await mapWithConcurrency(
+    pipelinesToInspect,
+    REPORT_FETCH_CONCURRENCY,
+    async pipeline => {
+      const pid = parseNumericId(pipeline.id);
+      const { report, forbidden } = await fetchPipelineTestReport(
+        encodedProjectId,
+        pid,
+        context.signal
+      );
+      return { pipeline, pid, report, forbidden };
+    }
+  );
+
+  for (const { pipeline, pid, report, forbidden } of reportResults) {
+    if (forbidden) {
+      hadForbiddenTestReport = true;
+      continue;
+    }
+    if (!report) {
+      continue;
+    }
+    const outcomes = extractTestCaseOutcomes(report, context.maskValue);
+    if (outcomes.length === 0) {
+      continue;
+    }
+    pipelinesWithTestReports += 1;
+    fetchedObservations.push({
+      pipelineId: pid,
+      sha: pipeline.sha,
+      ref: scrubAndMaskForensicsValue(pipeline.ref, context.maskValue),
+      status: pipeline.status,
+      createdAt: pipeline.created_at,
+      outcomes,
+    });
+  }
+
+  // Opt-in local state persistence (only when GITLAB_MCP_STATE_DIR is configured,
+  // OAUTH_STATELESS_MODE is off, not multi-user remote auth, and test_report access
+  // was not denied by GitLab with 403).
+  const localStateDir = requireDeps().getLocalStateDir();
+  let allObservations = fetchedObservations;
+  let stateSource: "api_only" | "api_and_local_state" = "api_only";
+  let stateWarning: string | undefined;
+
+  if (localStateDir && !hadForbiddenTestReport) {
+    try {
+      const store = createLocalStateStore({
+        rootDir: localStateDir,
+        maskValue: context.maskValue,
+      });
+      const stateKey = buildStateKey(getEffectiveApiUrl(), effectiveProjectId, ref);
+      const existing = store.readJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey);
+
+      const mergedById = new Map<number, PipelineTestObservation>();
+      const storedObservations = Array.isArray(existing?.data?.observations)
+        ? existing.data.observations
+        : [];
+      for (const rawObs of storedObservations) {
+        if (!isValidStoredObservation(rawObs)) {
+          continue;
+        }
+        const obs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
+        mergedById.set(obs.pipelineId, obs);
+      }
+      for (const obs of fetchedObservations) {
+        mergedById.set(obs.pipelineId, obs);
+      }
+
+      const merged = [...mergedById.values()]
+        .sort((a, b) => a.pipelineId - b.pipelineId)
+        .slice(-MAX_STORED_PIPELINES);
+
+      if (fetchedObservations.length > 0) {
+        store.writeJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey, {
+          project_id: effectiveProjectId,
+          ref: ref ?? null,
+          observations: merged,
+        });
+      }
+
+      allObservations = merged;
+      stateSource = "api_and_local_state";
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      stateWarning = scrubAndMaskForensicsValue(
+        `Local state unavailable; falling back to API-only analysis (${message})`,
+        context.maskValue
+      );
+      requireDeps().warn?.(stateWarning);
+    }
+  }
+
+  const classification = classifyFlakyHistory(allObservations, minFlipCount);
+  const observationsByPipelineId = new Map<number, PipelineTestObservation>();
+  for (const obs of allObservations) {
+    observationsByPipelineId.set(obs.pipelineId, obs);
+  }
+  return {
+    classification,
+    observationsByPipelineId,
+    pipelinesFetchedFromApi: pipelinesToInspect.length,
+    pipelinesWithTestReports,
+    pipelinesAnalyzed: allObservations.length,
+    stateSource,
+    ...(stateWarning ? { stateWarning } : {}),
+  };
+}
+
+interface BaselineDiffPayload {
+  readonly baseline_source: "same_ref" | "default_branch" | "none";
+  readonly baseline_pipeline: {
+    readonly id: number;
+    readonly sha: string;
+    readonly ref: string;
+    readonly web_url: string;
+    readonly created_at: string;
+  } | null;
+  readonly commit_count: number | null;
+  readonly changed_files: readonly string[];
+  readonly changed_files_total: number;
+  readonly changed_files_truncated: boolean;
+  readonly compare_error?: string;
+  readonly runner_changes: ReadonlyArray<{
+    readonly job_name: string;
+    readonly baseline_runner: {
+      readonly id: string | null;
+      readonly description: string | null;
+    } | null;
+    readonly current_runner: {
+      readonly id: string | null;
+      readonly description: string | null;
+    } | null;
+  }>;
+  readonly variable_key_diff: {
+    readonly status: "ok" | "forbidden" | "unavailable";
+    readonly added_keys: readonly string[];
+    readonly removed_keys: readonly string[];
+    readonly unchanged_key_count: number;
+  };
+}
+
+async function computeLastGreenBaselineDiff(
+  effectiveProjectId: string,
+  encodedProjectId: string,
+  currentPipeline: GitLabPipeline,
+  failedJobs: readonly GitLabPipelineJob[],
+  context: ToolCallContext
+): Promise<BaselineDiffPayload> {
+  const currentId = parseNumericId(currentPipeline.id);
+  const maskValue = context.maskValue;
+
+  const findPriorGreen = (candidates: readonly GitLabPipeline[]): GitLabPipeline | undefined =>
+    candidates.find(p => {
+      const pid = parseNumericId(p.id);
+      return (
+        pid > 0 &&
+        pid !== currentId &&
+        (pid < currentId || p.created_at <= currentPipeline.created_at)
+      );
+    });
+
+  let baselineSource: "same_ref" | "default_branch" | "none" = "none";
+  let baseline: GitLabPipeline | undefined;
+
+  const sameRefGreens = await fetchPipelinesPaginated(encodedProjectId, {
+    ref: currentPipeline.ref,
+    status: "success",
+    limit: 20,
+    signal: context.signal,
+  });
+  baseline = findPriorGreen(sameRefGreens);
+  if (baseline) {
+    baselineSource = "same_ref";
+  } else {
+    try {
+      const defaultBranch = await requireDeps().getDefaultBranchRef(effectiveProjectId);
+      if (context.signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (defaultBranch && defaultBranch !== currentPipeline.ref) {
+        const defaultGreens = await fetchPipelinesPaginated(encodedProjectId, {
+          ref: defaultBranch,
+          status: "success",
+          limit: 20,
+          signal: context.signal,
+        });
+        baseline = defaultGreens.find(p => parseNumericId(p.id) !== currentId);
+        if (baseline) {
+          baselineSource = "default_branch";
+        }
+      }
+    } catch (error) {
+      if (context.signal?.aborted) {
+        throw error;
+      }
+      // If default branch lookup fails, keep baselineSource = "none" cleanly.
+    }
+  }
+
+  if (!baseline) {
+    return {
+      baseline_source: "none",
+      baseline_pipeline: null,
+      commit_count: null,
+      changed_files: [],
+      changed_files_total: 0,
+      changed_files_truncated: false,
+      runner_changes: [],
+      variable_key_diff: {
+        status: "unavailable",
+        added_keys: [],
+        removed_keys: [],
+        unchanged_key_count: 0,
+      },
+    };
+  }
+
+  const baselineId = parseNumericId(baseline.id);
+
+  const [compareResult, baselineJobs, currentVarKeys, baselineVarKeys] = await Promise.all([
+    (async () => {
+      try {
+        const url = new URL(
+          `${getEffectiveApiUrl()}/projects/${encodedProjectId}/repository/compare`
+        );
+        url.searchParams.set("from", baseline.sha);
+        url.searchParams.set("to", currentPipeline.sha);
+        const response = await fetch(url.toString(), {
+          ...getFetchConfig(),
+          signal: context.signal,
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          return {
+            commitCount: null,
+            changedFiles: [] as string[],
+            totalChangedFiles: 0,
+            error: `Compare returned HTTP ${response.status}`,
+          };
+        }
+        const parsed = GitLabForensicsCompareSummarySchema.parse(await response.json());
+        const fileSet = new Set<string>();
+        for (const diff of parsed.diffs) {
+          const filePath = diff.new_path || diff.old_path;
+          if (filePath) {
+            fileSet.add(scrubAndMaskForensicsValue(filePath, maskValue));
+          }
+        }
+        const allFiles = [...fileSet];
+        return {
+          commitCount: parsed.commits.length,
+          changedFiles: allFiles.slice(0, MAX_CHANGED_FILES),
+          totalChangedFiles: allFiles.length,
+          error: undefined,
+        };
+      } catch (error) {
+        if (context.signal?.aborted) {
+          throw error;
+        }
+        return {
+          commitCount: null,
+          changedFiles: [] as string[],
+          totalChangedFiles: 0,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    })(),
+    fetchPipelineJobsPaginated(encodedProjectId, baselineId, { signal: context.signal }).catch(
+      error => {
+        if (context.signal?.aborted) {
+          throw error;
+        }
+        return [] as GitLabPipelineJob[];
+      }
+    ),
+    fetchPipelineVariableKeys(encodedProjectId, currentId, context.signal),
+    fetchPipelineVariableKeys(encodedProjectId, baselineId, context.signal),
+  ]);
+
+  // Runner changes by job name
+  const baselineJobByName = new Map<string, GitLabPipelineJob>();
+  for (const job of baselineJobs) {
+    baselineJobByName.set(job.name, job);
+  }
+  const runnerChanges: Array<{
+    readonly job_name: string;
+    readonly baseline_runner: {
+      readonly id: string | null;
+      readonly description: string | null;
+    } | null;
+    readonly current_runner: {
+      readonly id: string | null;
+      readonly description: string | null;
+    } | null;
+  }> = [];
+
+  for (const job of failedJobs) {
+    const baseJob = baselineJobByName.get(job.name);
+    if (!baseJob) {
+      continue;
+    }
+    const baseRunnerKey = `${baseJob.runner?.id ?? ""}|${baseJob.runner?.description ?? ""}`;
+    const currRunnerKey = `${job.runner?.id ?? ""}|${job.runner?.description ?? ""}`;
+    if (baseRunnerKey !== currRunnerKey && (baseRunnerKey !== "|" || currRunnerKey !== "|")) {
+      runnerChanges.push({
+        job_name: scrubAndMaskForensicsValue(job.name, maskValue),
+        baseline_runner: formatRunnerInfo(baseJob.runner, maskValue),
+        current_runner: formatRunnerInfo(job.runner, maskValue),
+      });
+    }
+  }
+
+  // Pipeline variable key-name diffs ONLY
+  let variableKeyDiff: BaselineDiffPayload["variable_key_diff"];
+  if (currentVarKeys.status === "ok" && baselineVarKeys.status === "ok") {
+    const currSet = new Set(currentVarKeys.keys);
+    const baseSet = new Set(baselineVarKeys.keys);
+    const addedKeys = currentVarKeys.keys
+      .filter(k => !baseSet.has(k))
+      .map(k => scrubAndMaskForensicsValue(k, maskValue));
+    const removedKeys = baselineVarKeys.keys
+      .filter(k => !currSet.has(k))
+      .map(k => scrubAndMaskForensicsValue(k, maskValue));
+    const unchangedCount = currentVarKeys.keys.filter(k => baseSet.has(k)).length;
+    variableKeyDiff = {
+      status: "ok",
+      added_keys: addedKeys,
+      removed_keys: removedKeys,
+      unchanged_key_count: unchangedCount,
+    };
+  } else {
+    const status =
+      currentVarKeys.status === "forbidden" || baselineVarKeys.status === "forbidden"
+        ? "forbidden"
+        : "unavailable";
+    variableKeyDiff = {
+      status,
+      added_keys: [],
+      removed_keys: [],
+      unchanged_key_count: 0,
+    };
+  }
+
+  return {
+    baseline_source: baselineSource,
+    baseline_pipeline: {
+      id: baselineId,
+      sha: baseline.sha,
+      ref: scrubAndMaskForensicsValue(baseline.ref, maskValue),
+      web_url: scrubAndMaskForensicsValue(baseline.web_url, maskValue),
+      created_at: baseline.created_at,
+    },
+    commit_count: compareResult.commitCount,
+    changed_files: compareResult.changedFiles,
+    changed_files_total: compareResult.totalChangedFiles,
+    changed_files_truncated: compareResult.totalChangedFiles > MAX_CHANGED_FILES,
+    ...(compareResult.error
+      ? { compare_error: scrubAndMaskForensicsValue(compareResult.error, maskValue) }
+      : {}),
+    runner_changes: runnerChanges,
+    variable_key_diff: variableKeyDiff,
+  };
+}
+
+function matchTestClassification(
+  testName: string,
+  byKey: ReadonlyMap<string, ClassifiedTestRecord>
+): ClassifiedTestRecord | undefined {
+  const direct = byKey.get(testName);
+  if (direct) {
+    return direct;
+  }
+  const needle = testName.trim().toLowerCase();
+  if (!needle) {
+    return undefined;
+  }
+  for (const record of byKey.values()) {
+    const keyLower = record.test_key.toLowerCase();
+    const nameLower = record.name.toLowerCase();
+    if (keyLower === needle || nameLower === needle || keyLower.endsWith(`::${needle}`)) {
+      return record;
+    }
+  }
+  return undefined;
+}
+
+function isInfraClassification(c: ForensicsClassification): boolean {
+  return c === "oom" || c === "timeout" || c === "runner_error";
+}
+
+function deriveOverallRootCause(
+  jobClassifications: readonly ForensicsClassification[],
+  flakyMatches: readonly { readonly classification: FlakyTestCategory }[]
+): "infra_error" | "known_flaky" | "new_regression" | "mixed" | "unknown" {
+  const categories = new Set<FlakyTestCategory>();
+  for (const c of jobClassifications) {
+    if (isInfraClassification(c)) {
+      categories.add("infra_error");
+    }
+  }
+  for (const m of flakyMatches) {
+    categories.add(m.classification);
+  }
+  if (categories.size === 0) {
+    if (jobClassifications.some(c => c !== "unknown")) {
+      return "new_regression";
+    }
+    return "unknown";
+  }
+  if (categories.size === 1) {
+    return [...categories][0];
+  }
+  return "mixed";
+}
+
+async function diagnoseFailedPipelineInternal(
+  projectId: string,
+  pipelineId: number,
+  options: {
+    readonly maxFailedJobs: number;
+    readonly compareWithLastGreen: boolean;
+    readonly includeFlakyHistory: boolean;
+    readonly maxCharsPerJob: number;
+  },
+  context: ToolCallContext
+) {
+  const { effectiveProjectId, encodedProjectId } = resolveProjectPathSegment(projectId);
+  const maskValue = context.maskValue;
+
+  const [pipeline, failedJobs] = await Promise.all([
+    fetchPipeline(encodedProjectId, pipelineId, context.signal),
+    fetchPipelineJobsPaginated(encodedProjectId, pipelineId, {
+      failedOnly: true,
+      signal: context.signal,
+    }),
+  ]);
+
+  const orderedFailedJobs = orderFailedJobsEarliestStageFirst(failedJobs);
+  const selectedJobs = orderedFailedJobs.slice(0, options.maxFailedJobs);
+
+  type JobSummaryEntry =
+    | (SummarizedJobPayload & { readonly allow_failure: boolean })
+    | {
+        readonly job_id: number;
+        readonly job_name: string | null;
+        readonly stage: string | null;
+        readonly status: string | null;
+        readonly allow_failure: boolean;
+        readonly failure_reason: string | null;
+        readonly classification: ForensicsClassification;
+        readonly error: string;
+      };
+
+  const [jobSummaries, baselineDiff, flakyBundle] = await Promise.all([
+    mapWithConcurrency<GitLabPipelineJob, JobSummaryEntry>(
+      selectedJobs,
+      JOB_FETCH_CONCURRENCY,
+      async job => {
+        const jobId = parseNumericId(job.id);
+        try {
+          const summary = await summarizeJobFailureInternal(
+            projectId,
+            jobId,
+            options.maxCharsPerJob,
+            5,
+            context,
+            job
+          );
+          return {
+            ...summary,
+            allow_failure: Boolean(job.allow_failure),
+          };
+        } catch (error) {
+          if (context.signal?.aborted) {
+            throw error;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            job_id: jobId,
+            job_name: job.name ? scrubAndMaskForensicsValue(job.name, maskValue) : null,
+            stage: job.stage ? scrubAndMaskForensicsValue(job.stage, maskValue) : null,
+            status: job.status ?? null,
+            allow_failure: Boolean(job.allow_failure),
+            failure_reason: job.failure_reason ?? null,
+            classification: classifyFailureReason(job.failure_reason),
+            error: scrubAndMaskForensicsValue(message, maskValue),
+          };
+        }
+      }
+    ),
+    options.compareWithLastGreen
+      ? computeLastGreenBaselineDiff(
+          effectiveProjectId,
+          encodedProjectId,
+          pipeline,
+          selectedJobs,
+          context
+        )
+      : Promise.resolve(null),
+    options.includeFlakyHistory
+      ? analyzeFlakyTestsInternal(
+          effectiveProjectId,
+          encodedProjectId,
+          pipeline.ref,
+          DIAGNOSE_FLAKY_WINDOW_PIPELINES,
+          DIAGNOSE_FLAKY_MIN_FLIPS,
+          context,
+          [pipeline]
+        ).catch(error => {
+          if (context.signal?.aborted) {
+            throw error;
+          }
+          return null;
+        })
+      : Promise.resolve(null),
+  ]);
+
+  // Overlay flaky test classifications onto failed jobs and current pipeline test report
+  const classifiedFailures: Array<{
+    readonly test_name: string;
+    readonly classification: FlakyTestCategory;
+    readonly flip_count: number;
+    readonly total_runs: number;
+    readonly source: "test_report" | "job_log";
+  }> = [];
+  const seenFailureNames = new Set<string>();
+
+  if (flakyBundle) {
+    // 1. Matches from the target pipeline's own test report (works even if newer pipelines ran since)
+    const targetObs = flakyBundle.observationsByPipelineId.get(pipelineId);
+    if (targetObs) {
+      for (const outcome of targetObs.outcomes) {
+        if (outcome.status !== "fail") {
+          continue;
+        }
+        const keyLower = outcome.key.toLowerCase();
+        if (seenFailureNames.has(keyLower)) {
+          continue;
+        }
+        seenFailureNames.add(keyLower);
+        const rec = flakyBundle.classification.by_key.get(outcome.key);
+        if (rec) {
+          classifiedFailures.push({
+            test_name: rec.test_key,
+            classification: rec.classification,
+            flip_count: rec.flip_count,
+            total_runs: rec.total_runs,
+            source: "test_report",
+          });
+        } else {
+          classifiedFailures.push({
+            test_name: outcome.key,
+            classification: outcome.infraError ? "infra_error" : "new_regression",
+            flip_count: 0,
+            total_runs: 1,
+            source: "test_report",
+          });
+        }
+      }
+    }
+    // 2. Cross-reference failed test names extracted from job logs
+    for (const jobSummary of jobSummaries) {
+      if (!("failed_tests" in jobSummary)) {
+        continue;
+      }
+      for (const testName of jobSummary.failed_tests) {
+        const lower = testName.toLowerCase();
+        if (seenFailureNames.has(lower)) {
+          continue;
+        }
+        const match = matchTestClassification(testName, flakyBundle.classification.by_key);
+        if (match) {
+          seenFailureNames.add(lower);
+          classifiedFailures.push({
+            test_name: testName,
+            classification: match.classification,
+            flip_count: match.flip_count,
+            total_runs: match.total_runs,
+            source: "job_log",
+          });
+        } else if (!isInfraClassification(jobSummary.classification)) {
+          seenFailureNames.add(lower);
+          classifiedFailures.push({
+            test_name: testName,
+            classification: "new_regression",
+            flip_count: 0,
+            total_runs: 1,
+            source: "job_log",
+          });
+        }
+      }
+    }
+  }
+
+  const likelyCategory = deriveOverallRootCause(
+    jobSummaries.map(j => j.classification),
+    classifiedFailures
+  );
+
+  return {
+    untrusted_data_notice: FORENSICS_UNTRUSTED_TRACE_NOTICE,
+    project_id: scrubAndMaskForensicsValue(effectiveProjectId, maskValue),
+    pipeline: {
+      id: pipelineId,
+      sha: pipeline.sha,
+      ref: scrubAndMaskForensicsValue(pipeline.ref, maskValue),
+      status: pipeline.status,
+      source: pipeline.source ?? null,
+      web_url: scrubAndMaskForensicsValue(pipeline.web_url, maskValue),
+      created_at: pipeline.created_at,
+      updated_at: pipeline.updated_at,
+    },
+    likely_category: likelyCategory,
+    total_failed_jobs: orderedFailedJobs.length,
+    summarized_failed_jobs: jobSummaries.length,
+    failed_jobs: jobSummaries,
+    baseline_diff: baselineDiff,
+    flaky_context: flakyBundle
+      ? {
+          state_source: flakyBundle.stateSource,
+          pipelines_analyzed: flakyBundle.pipelinesAnalyzed,
+          pipelines_with_test_reports: flakyBundle.pipelinesWithTestReports,
+          classified_failures: classifiedFailures.slice(0, 50),
+          known_flaky_count: flakyBundle.classification.flaky_tests.length,
+          ...(flakyBundle.stateWarning ? { state_warning: flakyBundle.stateWarning } : {}),
+        }
+      : null,
+  };
+}
+
+async function getFlakyTestsInternal(
+  projectId: string,
+  ref: string | undefined,
+  windowPipelines: number,
+  minFlipCount: number,
+  context: ToolCallContext
+) {
+  const { effectiveProjectId, encodedProjectId } = resolveProjectPathSegment(projectId);
+  const normalizedRef = ref?.trim() || undefined;
+  const maskValue = context.maskValue;
+
+  const bundle = await analyzeFlakyTestsInternal(
+    effectiveProjectId,
+    encodedProjectId,
+    normalizedRef,
+    windowPipelines,
+    minFlipCount,
+    context
+  );
+
+  return {
+    project_id: scrubAndMaskForensicsValue(effectiveProjectId, maskValue),
+    ref: normalizedRef ? scrubAndMaskForensicsValue(normalizedRef, maskValue) : null,
+    summary: {
+      window_pipelines_requested: windowPipelines,
+      min_flip_count: minFlipCount,
+      pipelines_fetched_from_api: bundle.pipelinesFetchedFromApi,
+      pipelines_with_test_reports: bundle.pipelinesWithTestReports,
+      pipelines_analyzed: bundle.pipelinesAnalyzed,
+      total_unique_tests: bundle.classification.total_unique_tests,
+      known_flaky_count: bundle.classification.flaky_tests.length,
+      new_regression_count: bundle.classification.new_regressions.length,
+      infra_error_count: bundle.classification.infra_errors.length,
+      state_source: bundle.stateSource,
+      ...(bundle.stateWarning ? { state_warning: bundle.stateWarning } : {}),
+    },
+    flaky_tests: bundle.classification.flaky_tests,
+    new_regressions: bundle.classification.new_regressions,
+    infra_errors: bundle.classification.infra_errors,
+  };
+}
+
+function finalizeForensicsResult(payload: unknown, context: ToolCallContext): ForensicsToolResult {
+  const result: ForensicsToolResult = {
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+  };
+  return context.maskValue ? requireDeps().maskedByHandler(result) : result;
+}
+
+export async function handleForensicsToolCall(
+  params: ForensicsToolCallParams,
+  context: ToolCallContext = { maskValue: undefined }
+): Promise<ForensicsToolResult> {
+  switch (params.name) {
+    case "summarize_job_failure": {
+      const args = SummarizeJobFailureSchema.parse(params.arguments);
+      const payload = await summarizeJobFailureInternal(
+        args.project_id,
+        args.job_id,
+        args.max_chars,
+        args.context_lines,
+        context
+      );
+      return finalizeForensicsResult(payload, context);
+    }
+
+    case "diagnose_failed_pipeline": {
+      const args = DiagnoseFailedPipelineSchema.parse(params.arguments);
+      const payload = await diagnoseFailedPipelineInternal(
+        args.project_id,
+        args.pipeline_id,
+        {
+          maxFailedJobs: args.max_failed_jobs,
+          compareWithLastGreen: args.compare_with_last_green,
+          includeFlakyHistory: args.include_flaky_history,
+          maxCharsPerJob: args.max_chars_per_job,
+        },
+        context
+      );
+      return finalizeForensicsResult(payload, context);
+    }
+
+    case "get_flaky_tests": {
+      const args = GetFlakyTestsSchema.parse(params.arguments);
+      const payload = await getFlakyTestsInternal(
+        args.project_id,
+        args.ref,
+        args.window_pipelines,
+        args.min_flip_count,
+        context
+      );
+      return finalizeForensicsResult(payload, context);
+    }
+
+    default:
+      throw new Error(`Unknown forensics tool: ${params.name}`);
+  }
+}

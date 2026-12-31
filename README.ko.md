@@ -5,7 +5,7 @@
 # GitLab MCP Server
 
 **에이전트 워크플로우에 최적화된 GitLab용 Model Context Protocol 서버 및 CLI.**
-기본 40개 도구(전체 `294`개) · PAT, OAuth 및 원격 HTTP · 셀프호스트 GitLab 지원.
+기본 40개 도구(전체 `297`개) · PAT, OAuth 및 원격 HTTP · 셀프호스트 GitLab 지원.
 
 [![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
@@ -42,7 +42,7 @@
 | GitLab UI에서 job 로그 찾기 | 페이지네이션과 함께 `get_pipeline_job_output` |
 | 매 턴마다 프로젝트 경로를 다시 설명 | `project_id=group%2Fproject`, `merge_request_iid=123` |
 
-- **기본은 가볍게, 필요할 때 294개 도구 확장** — 기본 40개(`core` 38개 + `discover_tools` + `help`)로 시작하고 CQRS식 묶음 없이 필요한 카테고리만 즉시 활성화합니다.
+- **기본은 가볍게, 필요할 때 297개 도구 확장** — 기본 40개(`core` 38개 + `discover_tools` + `help`)로 시작하고 CQRS식 묶음 없이 필요한 카테고리만 즉시 활성화합니다.
 - **2단계 MR 리뷰** — 변경 파일 목록을 먼저 조회한 뒤 필요한 파일 diff만 묶어서 가져옵니다.
 - **Agent Skill + CLI 내장** — [`skills/gitlab-mcp/`](./skills/gitlab-mcp/) 워크플로우 가이드와 터미널 전체 페이로드 출력용 CLI를 MCP와 동등한 경로로 제공합니다.
 - **유연한 인증과 전송 방식** — PAT, 로컬 OAuth2 브라우저/디바이스 플로우, MCP OAuth 프록시(Claude.ai), 요청별 원격 인증을 stdio 및 Streamable HTTP로 지원합니다.
@@ -54,7 +54,7 @@
 | | `@zereight/mcp-gitlab` | GitLab MCP A (커뮤니티 CQRS 방식) | GitLab 공식 MCP 서버 |
 | --- | --- | --- | --- |
 | **추천 대상** | AI 에이전트 워크플로우 | 엔터프라이즈 멀티 인스턴스 / 묶음 도구 | GitLab 내장, 별도 설치 불필요 |
-| **도구 모델** | 294개: 툴셋 291개 + `execute_graphql` + `discover_tools` + `help` | ~50–60개 묶음 `browse_*` / `manage_*` 도구 | HTTP 헤더로 툴셋 선택 |
+| **도구 모델** | 297개: 툴셋 294개 + `execute_graphql` + `discover_tools` + `help` | ~50–60개 묶음 `browse_*` / `manage_*` 도구 | HTTP 헤더로 툴셋 선택 |
 | **MR 리뷰** | 2단계 배치 diff | 구현마다 다름 | diff 포함 `get_merge_request` |
 | **Node.js** | `>=20.0.0` | 주로 `>=24` | `mcp-remote` 경유 stdio 시 Node.js 20+ |
 | **라이선스** | MIT | 구현마다 다름 | GitLab 일부 |
@@ -488,7 +488,7 @@ list_merge_request_changed_files 다음 배치 get_merge_request_file_diff를 �
 
 ## 도구
 
-머지 리퀘스트, 이슈, 파이프라인, 잡, 배포, 환경, 아티팩트, 마일스톤, 위키, 저장소, 브랜치, 릴리스, 태그, 라벨, 사용자, 이벤트, work item, 웹훅, 코드 검색, CI/CD 변수, dependency proxy, 취약점, 러너, 스니펫, GraphQL 실행에 걸쳐 **294개 도구**를 제공합니다. 기본으로는 **40개 도구**만 노출하고, 추가 툴셋 카테고리는 `discover_tools`로 필요할 때 활성화합니다(명시 전용 `api` — 위 주의 사항 참고 — 및 별도 `execute_graphql` 제외).
+머지 리퀘스트, 이슈, 파이프라인, 잡, CI/CD 실패 포렌식(`forensics` 옵트인 툴셋), 배포, 환경, 아티팩트, 마일스톤, 위키, 저장소, 브랜치, 릴리스, 태그, 라벨, 사용자, 이벤트, work item, 웹훅, 코드 검색, CI/CD 변수, dependency proxy, 취약점, 러너, 스니펫, GraphQL 실행에 걸쳐 **297개 도구**를 제공합니다. 기본으로는 **40개 도구**만 노출하고, 추가 툴셋 카테고리는 `discover_tools`로 필요할 때 활성화합니다(명시 전용 `api` — 위 주의 사항 참고 — 및 별도 `execute_graphql` 제외).
 
 - 읽기/쓰기 표시가 포함된 자동 생성 전체 카탈로그는 **[Tools Reference](./docs/tools/index.md)**에서 확인하세요.
 - **팁 (`project_id`):** 숫자 ID 또는 URL 인코딩된 경로를 전달하세요(예: `project_id=group%2Fproject`, 중첩 그룹은 `group%2Fsubgroup%2Fproject`, MR은 `merge_request_iid=123`).

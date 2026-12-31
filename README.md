@@ -5,7 +5,7 @@
 # GitLab MCP Server
 
 **Agent-workflow-optimized Model Context Protocol server and CLI for GitLab.**
-40 lean default tools (`294` total) · PAT, OAuth & Remote HTTP · Self-hosted ready.
+40 lean default tools (`297` total) · PAT, OAuth & Remote HTTP · Self-hosted ready.
 
 [![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
@@ -42,7 +42,7 @@
 | Hunt job logs in the GitLab UI | `get_pipeline_job_output` with pagination |
 | Re-explain the project path every turn | `project_id=group%2Fproject` and `merge_request_iid=123` |
 
-- **Lean by default, 294 tools when needed** — 40 default tools (`38 core` + `discover_tools` + `help`); expand on demand without CQRS-style wrapper grouping.
+- **Lean by default, 297 tools when needed** — 40 default tools (`38 core` + `discover_tools` + `help`); expand on demand without CQRS-style wrapper grouping.
 - **2-step MR review** — list changed paths first, then fetch batched diffs for only the files you care about.
 - **Built-in Agent Skill + CLI** — equal non-MCP workflow in [`skills/gitlab-mcp/`](./skills/gitlab-mcp/) plus full uncompacted payloads in your terminal.
 - **Flexible auth & transports** — PAT, local OAuth2 browser/device flow, MCP OAuth proxy (Claude.ai), and per-request remote auth over stdio or Streamable HTTP.
@@ -54,7 +54,7 @@
 | | `@zereight/mcp-gitlab` | GitLab MCP A (community CQRS-style) | GitLab official MCP server |
 | --- | --- | --- | --- |
 | **Best for** | AI agent workflows | Enterprise multi-instance / grouped tools | Built into GitLab, no separate install |
-| **Tool model** | 294 tools: 291 in toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 grouped `browse_*` / `manage_*` tools | Toolsets chosen with an HTTP header |
+| **Tool model** | 297 tools: 294 in toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 grouped `browse_*` / `manage_*` tools | Toolsets chosen with an HTTP header |
 | **MR review** | 2-step batched diff | Varies | `get_merge_request` with diffs |
 | **Node.js** | `>=20.0.0` | Often `>=24` | Node.js 20+ for stdio via `mcp-remote` |
 | **License** | MIT | Varies | Part of GitLab |
@@ -488,7 +488,7 @@ See the [v2 to v3 migration guide](./docs/migration/v2-to-v3.md).
 
 ## Tools
 
-The server ships **294 tools** across merge requests, issues, pipelines, jobs, deployments, environments, artifacts, milestones, wiki, repositories, branches, releases, tags, labels, users, events, work items, webhooks, code search, CI/CD variables, dependency proxy, vulnerabilities, runners, snippets, and GraphQL execution — exposing **40 lean tools** by default and activating additional toolset categories on demand via `discover_tools` (excluding explicit-only `api` — see the caution above — and standalone `execute_graphql`).
+The server ships **297 tools** across merge requests, issues, pipelines, jobs, CI/CD failure forensics (`forensics` opt-in toolset), deployments, environments, artifacts, milestones, wiki, repositories, branches, releases, tags, labels, users, events, work items, webhooks, code search, CI/CD variables, dependency proxy, vulnerabilities, runners, snippets, and GraphQL execution — exposing **40 lean tools** by default and activating additional toolset categories on demand via `discover_tools` (excluding explicit-only `api` — see the caution above — and standalone `execute_graphql`).
 
 - Browse the complete auto-generated catalog with read/write markers in **[Tools Reference](./docs/tools/index.md)**.
 - **Tip (`project_id`):** pass a numeric ID or URL-encoded path — e.g. `project_id=group%2Fproject` (nested groups: `group%2Fsubgroup%2Fproject`) and `merge_request_iid=123`.

@@ -1,0 +1,4 @@
+### Added
+
+- Opt-in read-only `forensics` toolset (RFC #1315, #1317) adding `summarize_job_failure`, `diagnose_failed_pipeline`, and `get_flaky_tests` (discoverable via `discover_tools` or `GITLAB_TOOLSETS=core,forensics`, with zero new default `core` tools).
+- Deterministic `re2js`-backed CI job log forensics with bounded streaming (10 MB full / 2 MB rolling tail fallback, 100 MB hard download cap), ANSI and GitLab section stripping, framework failure extractors (Jest, Vitest, Pytest, Go test, Node test, Gradle, Maven, Docker, OOM/timeout, runner errors), always-on secret scrubbing before truncation, last-green baseline diffing (pipeline variable key names only, never values), and flaky-test classification with optional `GITLAB_MCP_STATE_DIR` persistence (disabled in stateless and multi-user remote modes).

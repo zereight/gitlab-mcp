@@ -20,6 +20,7 @@ const pathBuildingSources = [
   readSource("../tools/search.ts"),
   readSource("../tools/vulnerabilities.ts"),
   readSource("../tools/orbit.ts"),
+  readSource("../tools/forensics.ts"),
   readSource("../tools/branches.ts"),
   readSource("../tools/ci.ts"),
   readSource("../tools/commits.ts"),

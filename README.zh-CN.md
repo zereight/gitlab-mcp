@@ -5,7 +5,7 @@
 # GitLab MCP Server
 
 **面向 AI 代理工作流优化的 GitLab Model Context Protocol 服务器与 CLI。**
-默认精简 40 个工具（共 `294` 个）· 支持 PAT、OAuth 与远程 HTTP · 适配自建 GitLab。
+默认精简 40 个工具（共 `297` 个）· 支持 PAT、OAuth 与远程 HTTP · 适配自建 GitLab。
 
 [![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
@@ -42,7 +42,7 @@
 | 在 GitLab UI 里翻 job 日志 | 带分页的 `get_pipeline_job_output` |
 | 每一轮都重新说明项目路径 | `project_id=group%2Fproject` 和 `merge_request_iid=123` |
 
-- **默认精简，按需扩展至 294 个工具** — 默认暴露 40 个核心工具（38 个 `core` + `discover_tools` + `help`），无需 CQRS 式合并封装即可按需激活。
+- **默认精简，按需扩展至 297 个工具** — 默认暴露 40 个核心工具（38 个 `core` + `discover_tools` + `help`），无需 CQRS 式合并封装即可按需激活。
 - **两步式 MR 审查** — 先列出变更文件路径，再只批量拉取关注文件的 diff。
 - **内置 Agent Skill + CLI** — [`skills/gitlab-mcp/`](./skills/gitlab-mcp/) 工作流指南加上无压缩终端完整输出 CLI，与 MCP 同等地位。
 - **灵活的认证与传输方式** — 通过 stdio 或 Streamable HTTP 支持 PAT、本地 OAuth2 浏览器/设备流、MCP OAuth 代理（Claude.ai）及按请求远程授权。
@@ -54,7 +54,7 @@
 | | `@zereight/mcp-gitlab` | GitLab MCP A（社区 CQRS 风格） | GitLab 官方 MCP 服务器 |
 | --- | --- | --- | --- |
 | **适用场景** | AI 代理工作流 | 企业多实例 / 分组工具 | GitLab 内置，无需单独安装 |
-| **工具模型** | 294 个工具：toolset 中 291 个 + `execute_graphql` + `discover_tools` + `help` | 约 50–60 个分组 `browse_*` / `manage_*` 工具 | 通过 HTTP 请求头选择工具集 |
+| **工具模型** | 297 个工具：toolset 中 294 个 + `execute_graphql` + `discover_tools` + `help` | 约 50–60 个分组 `browse_*` / `manage_*` 工具 | 通过 HTTP 请求头选择工具集 |
 | **MR 审查** | 两步批量 diff | 视实现而定 | 带 diff 的 `get_merge_request` |
 | **Node.js** | `>=20.0.0` | 通常 `>=24` | 通过 `mcp-remote` 跑 stdio 需 Node.js 20+ |
 | **许可证** | MIT | 视项目而定 | GitLab 的一部分 |
@@ -488,7 +488,7 @@ GitLab 合并请求、议题和流水线走此 MCP（@zereight/mcp-gitlab）。
 
 ## 工具
 
-服务器共提供 **294 个工具**，涵盖合并请求、议题、流水线、作业、部署、环境、制品、里程碑、Wiki、仓库、分支、发布、标签、Label、用户、事件、work item、Webhook、代码搜索、CI/CD 变量、Dependency Proxy、漏洞分类、Runner、代码片段及 GraphQL 执行——默认精简暴露 **40 个工具**，其他工具集类别通过 `discover_tools` 按需激活（不含显式专用的 `api` — 见上方警告 — 及独立的 `execute_graphql`）。
+服务器共提供 **297 个工具**，涵盖合并请求、议题、流水线、作业、CI/CD 故障取证（`forensics` 可选工具集）、部署、环境、制品、里程碑、Wiki、仓库、分支、发布、标签、Label、用户、事件、work item、Webhook、代码搜索、CI/CD 变量、Dependency Proxy、漏洞分类、Runner、代码片段及 GraphQL 执行——默认精简暴露 **40 个工具**，其他工具集类别通过 `discover_tools` 按需激活（不含显式专用的 `api` — 见上方警告 — 及独立的 `execute_graphql`）。
 
 - 含读/写标记的完整自动生成目录请查看 **[Tools Reference](./docs/tools/index.md)**。
 - **提示（`project_id`）：** 支持数字 ID 或 URL 编码路径，例如 `project_id=group%2Fproject`（嵌套群组：`group%2Fsubgroup%2Fproject`）与 `merge_request_iid=123`。

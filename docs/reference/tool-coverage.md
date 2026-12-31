@@ -8,9 +8,9 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 
 | | |
 | --- | ---: |
-| Tools | 294 |
-| Invoked | 212 |
-| Coverage | 72.1% |
+| Tools | 297 |
+| Invoked | 215 |
+| Coverage | 72.4% |
 
 ## By toolset
 
@@ -26,6 +26,7 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 | [Work Items](#workitems) | 5 | 18 | 27.8% |
 | [CI Lint](#ci) | 4 | 4 | 100.0% |
 | [Pipelines, Jobs & Deployments](#pipelines) | 34 | 58 | 58.6% |
+| [CI/CD Forensics](#forensics) | 3 | 3 | 100.0% |
 | [Milestones](#milestones) | 17 | 17 | 100.0% |
 | [Wiki](#wiki) | 10 | 10 | 100.0% |
 | [Releases](#releases) | 7 | 7 | 100.0% |
@@ -299,6 +300,14 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 - [x] [`list_project_runners`](../tools/pipelines.md#list_project_runners) — `test/test-runners.ts`
 - [x] [`get_runner`](../tools/pipelines.md#get_runner) — `test/test-runners.ts`
 
+## CI/CD Forensics
+
+<a id="forensics"></a>
+
+- [x] [`summarize_job_failure`](../tools/forensics.md#summarize_job_failure) — `test/forensics-stdio.test.ts`
+- [x] [`diagnose_failed_pipeline`](../tools/forensics.md#diagnose_failed_pipeline) — `test/forensics-stdio.test.ts`
+- [x] [`get_flaky_tests`](../tools/forensics.md#get_flaky_tests) — `test/forensics-stdio.test.ts`
+
 ## Milestones
 
 <a id="milestones"></a>
@@ -456,5 +465,5 @@ A tool counts as invoked when a test sends that name through MCP (`callTool` / `
 <a id="meta"></a>
 
 - [x] [`execute_graphql`](../tools/meta.md#execute_graphql) — `test/api-url-credentials.test.ts`, `test/live/execute-graphql-credential-fields.test.ts`, `test/test-audit-log.ts`, `test/test-dynamic-project-scope.ts`, `test/test-execute-graphql-credential-fields.ts`, `test/test-permission-mode.ts`
-- [x] [`discover_tools`](../tools/meta.md#discover_tools) — `test/lazy-tool-schemas-stdio.test.ts`, `test/streamable-http-sse-stream.test.ts`, `test/test-gitlab-api-request.ts`, `test/test-orbit.ts`, `test/test-permission-mode.ts`, `test/test-token-optimizations.ts`, `test/utils/tool-profile-server.test.ts`
+- [x] [`discover_tools`](../tools/meta.md#discover_tools) — `test/forensics-stdio.test.ts`, `test/lazy-tool-schemas-stdio.test.ts`, `test/streamable-http-sse-stream.test.ts`, `test/test-gitlab-api-request.ts`, `test/test-orbit.ts`, `test/test-permission-mode.ts`, `test/test-token-optimizations.ts`, `test/utils/tool-profile-server.test.ts`
 - [ ] [`help`](../tools/meta.md#help)

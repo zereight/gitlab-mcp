@@ -5,7 +5,7 @@ description: Use this skill when working with the GitLab MCP server tools for me
 
 # gitlab-mcp
 
-GitLab MCP server providing 294 tools: 291 tools across 24 toolsets, plus `execute_graphql`, the always-available `discover_tools` meta-tool, and `help`.
+GitLab MCP server providing 297 tools: 294 tools across 25 toolsets, plus `execute_graphql`, the always-available `discover_tools` meta-tool, and `help`.
 
 For exact generated parameter tables, see `docs/tools/`. Use this file for workflow shape and high-signal parameter hints.
 
@@ -36,6 +36,7 @@ For exact generated parameter tables, see `docs/tools/`. Use this file for workf
 | dependency_proxy (4 tools) | no | `GITLAB_TOOLSETS=dependency_proxy` |
 | vulnerabilities (4 tools) | no | `GITLAB_TOOLSETS=vulnerabilities` |
 | orbit (4 tools) | no | `GITLAB_TOOLSETS=orbit` |
+| forensics (3 tools) | no | `GITLAB_TOOLSETS=core,forensics` |
 | api (1 tool) | no | `GITLAB_TOOLSETS=api` only (not `all`, not `discover_tools`, not `GITLAB_TOOLS`) |
 
 Prefer `discover_tools` to list and activate an opt-in category for this session (except `api`). Session-only; with `OAUTH_STATELESS_MODE=true` persist a named `GITLAB_TOOLSETS` list (include `core` to keep the default set). `GITLAB_TOOLSETS=all` loads every discoverable toolset except `api` and costs ~66k schema tokens — avoid it. Restore the pre-lean default with `GITLAB_TOOLSETS=merge_requests,issues,repositories,branches,projects,labels,ci,groups,users`. Use `GITLAB_TOOLS` to enable individual tools outside their toolset, except explicit-only tools such as `gitlab_api_request`. `execute_graphql` is not in a toolset; enable it explicitly with `GITLAB_TOOLS=execute_graphql`. `USE_GITLAB_WIKI`, `USE_MILESTONE`, and `USE_PIPELINE` were removed in v3.0.0; active legacy settings stop startup. If you already set `GITLAB_TOOLSETS`, append the toolset to your existing list instead of replacing it. If `GITLAB_TOOLS` is unset, set `GITLAB_TOOLS=validate_ci_lint,validate_project_ci_lint`. If it is already set, append those two tools instead of replacing that list.
@@ -45,7 +46,7 @@ Prefer `discover_tools` to list and activate an opt-in category for this session
 The per-toolset counts above sum to 333 because the 38 `core` tools are each also listed
 in their full category (`get_branch` and `list_branches` additionally appear in both
 `merge_requests` and `branches`, and `set_time_estimate` and `add_spent_time` appear in both
-`merge_requests` and `issues`); the unique tool count across all toolsets is 291.
+`merge_requests` and `issues`); the unique tool count across all toolsets is 294.
 
 ## Key Workflows
 
@@ -102,7 +103,7 @@ Time tracking (issues and merge requests): `set_time_estimate` with `duration` (
 
 - Lint configs: `validate_ci_lint`, `validate_project_ci_lint`
 - Catalog: `list_ci_catalog_resources`, `get_ci_catalog_resource`
-- Pipelines/jobs/deployments: see reference/pipelines.md
+- Pipelines/jobs/deployments/forensics: see reference/pipelines.md
 - Wait for CI: `wait_for_pipeline` / `wait_for_job` return once the status is terminal; call them instead of polling `list_pipelines`, `get_pipeline`, or `list_pipeline_jobs` in a loop
 
 ### Work Items (see reference/work-items.md)

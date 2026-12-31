@@ -1,0 +1,1108 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import type { Response as UndiciResponse } from "undici";
+import { configureGitLabRequestContext } from "../../auth/request-context.js";
+import { createMaskingEngine } from "../../masking/engine.js";
+import { createLocalStateStore } from "../../state/store.js";
+import { configureForensicsTools, handleForensicsToolCall } from "../../tools/forensics.js";
+import {
+  classifyFailureReason,
+  classifyFlakyHistory,
+  deduplicateLines,
+  readBoundedJobTrace,
+  stripAnsiAndParseSections,
+  summarizeJobLog,
+  type PipelineTestObservation,
+} from "../../utils/forensics-log.js";
+
+// Assemble synthetic test secrets dynamically so static secret scanners do not trigger.
+const SYNTH_PAT = ["glpat", "AbCdEf1234567890XyZ"].join("-");
+const SYNTH_DOTTED_PAT = ["glpat", "AbCdEf1234567890.01.987654321"].join("-");
+const SYNTH_JOB_TOKEN = ["glcbt", "xyz9876543210abcdef.01.abcdef"].join("-");
+const SYNTH_BEARER_SUFFIX = "remainingSecretValue987654";
+const SYNTH_BEARER_SLASH = `Bearer ${["glpat", "abc12345"].join("-")}/${SYNTH_BEARER_SUFFIX}`;
+const SYNTH_PEM_BEGIN = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+const SYNTH_PEM_END = ["-----END", "PRIVATE KEY-----"].join(" ");
+const SYNTH_PEM_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDummyKeyBody12345";
+const SYNTH_PEM_BLOCK = `${SYNTH_PEM_BEGIN}\n${SYNTH_PEM_BODY}\n${SYNTH_PEM_END}`;
+
+function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const c of chunks) {
+        controller.enqueue(enc.encode(c));
+      }
+      controller.close();
+    },
+  });
+}
+
+function makeMockResponse(
+  body: unknown,
+  options: { status?: number; headers?: Record<string, string>; isText?: boolean } = {}
+): UndiciResponse {
+  const status = options.status ?? 200;
+  const headers = new Headers(options.headers ?? {});
+  const text = options.isText
+    ? String(body)
+    : typeof body === "string"
+      ? body
+      : JSON.stringify(body);
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (text.length > 0) {
+        controller.enqueue(enc.encode(text));
+      }
+      controller.close();
+    },
+  });
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? "OK" : "ERR",
+    headers,
+    body: stream,
+    async json() {
+      return JSON.parse(text);
+    },
+    async text() {
+      return text;
+    },
+  } as unknown as UndiciResponse;
+}
+
+describe("utils/forensics-log deterministic engine", () => {
+  it("strips ANSI escapes, carriage returns, and GitLab section markers", () => {
+    const raw = [
+      "\u001b[0Ksection_start:1700000000:prepare_script[collapsed=true]\r\u001b[0KPreparing environment",
+      "\u001b[32;1mRunning on runner-01\u001b[0m",
+      "section_end:1700000001:prepare_script",
+      "section_start:1700000002:step_script",
+      "$ npm test",
+      "downloading 10%\rdownloading 50%\rdownloading 100%",
+      "\u001b[31mFAIL src/app.test.ts\u001b[0m",
+      "section_end:1700000003:step_script",
+    ].join("\n");
+
+    const parsed = stripAnsiAndParseSections(raw);
+    assert.deepEqual(parsed.sections, ["prepare_script", "step_script"]);
+    assert.equal(
+      parsed.lines.some(l => l.text.includes("\u001b[")),
+      false
+    );
+    assert.equal(
+      parsed.lines.some(l => l.text === "downloading 100%" && l.section === "step_script"),
+      true
+    );
+    assert.equal(
+      parsed.lines.some(l => l.text === "FAIL src/app.test.ts" && l.section === "step_script"),
+      true
+    );
+  });
+
+  it("ignores after_script cleanup section when selecting failing_section and last_command", () => {
+    const log = [
+      "section_start:1:step_script",
+      "$ npm run test:unit",
+      "FAIL src/billing.test.ts",
+      "  ● Billing > calculates tax",
+      "    Expected: 10, Received: 11",
+      "$ echo cleanup-after-test-inside-script",
+      "section_end:2:step_script",
+      "section_start:3:after_script",
+      "$ rm -rf /tmp/build",
+      "ERROR: Job failed: exit code 1",
+      "section_end:4:after_script",
+    ].join("\n");
+
+    const summary = summarizeJobLog(log, { maxChars: 1800, contextLines: 3 });
+    assert.equal(summary.classification, "test_failure");
+    assert.deepEqual(summary.detected_frameworks, ["jest"]);
+    assert.equal(summary.failing_section, "step_script");
+    assert.equal(summary.last_command, "npm run test:unit");
+    assert.equal(summary.exit_code, 1);
+    assert.deepEqual(summary.failed_tests, ["Billing > calculates tax"]);
+  });
+
+  it("extracts failures across Jest, Vitest, Pytest, Go, Node test, Gradle, Maven, Docker, OOM, Timeout, Runner", () => {
+    // Jest (ignores "● Console")
+    const jest = summarizeJobLog(
+      "FAIL src/a.test.ts\n  ● Console\n  ● Auth > rejects expired token\nERROR: Job failed: exit code 1",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(jest.classification, "test_failure");
+    assert.deepEqual(jest.detected_frameworks, ["jest"]);
+    assert.deepEqual(jest.failed_tests, ["Auth > rejects expired token"]);
+
+    // Vitest
+    const vitest = summarizeJobLog(
+      " FAIL  src/math.test.ts > math > divides safely\n × math > divides safely\nAssertionError: expected NaN",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(vitest.classification, "test_failure");
+    assert.ok(vitest.detected_frameworks.includes("vitest"));
+    assert.ok(vitest.failed_tests.includes("src/math.test.ts > math > divides safely"));
+
+    // Pytest
+    const pytest = summarizeJobLog(
+      "FAILED tests/test_api.py::test_create_order - AssertionError\nE   assert 500 == 201",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(pytest.classification, "test_failure");
+    assert.deepEqual(pytest.detected_frameworks, ["pytest"]);
+    assert.deepEqual(pytest.failed_tests, ["tests/test_api.py::test_create_order"]);
+
+    // Go test
+    const goTest = summarizeJobLog(
+      "--- FAIL: TestTokenRefresh (0.04s)\nFAIL\tgithub.com/org/svc/auth\t0.15s",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(goTest.classification, "test_failure");
+    assert.deepEqual(goTest.detected_frameworks, ["go_test"]);
+    assert.deepEqual(goTest.failed_tests, ["TestTokenRefresh"]);
+
+    // Node test runner (ignores "✖ failing tests:")
+    const nodeTest = summarizeJobLog(
+      "✖ failing tests:\n✖ parses bounded log tail (12.4ms)\nnot ok 2 - rejects bad input",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(nodeTest.classification, "test_failure");
+    assert.deepEqual(nodeTest.detected_frameworks, ["node_test"]);
+    assert.deepEqual(nodeTest.failed_tests, ["parses bounded log tail", "rejects bad input"]);
+
+    // Gradle
+    const gradle = summarizeJobLog(
+      "com.example.OrderTest > createsInvoice FAILED\n> Task :app:test FAILED\n* What went wrong:",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(gradle.classification, "test_failure");
+    assert.ok(gradle.detected_frameworks.includes("gradle"));
+    assert.deepEqual(gradle.failed_tests, ["com.example.OrderTest > createsInvoice"]);
+
+    // Maven
+    const maven = summarizeJobLog(
+      "[ERROR] Failures:\n[ERROR]   com.example.OrderTest.createsInvoice:44 expected:<200> but was:<500>\n[ERROR] BUILD FAILURE",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(maven.classification, "test_failure");
+    assert.ok(maven.detected_frameworks.includes("maven"));
+    assert.deepEqual(maven.failed_tests, ["com.example.OrderTest.createsInvoice:44"]);
+
+    // Docker
+    const docker = summarizeJobLog(
+      '#12 ERROR: process "/bin/sh -c npm ci" did not complete successfully\nERROR: failed to solve: exit code: 1',
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(docker.classification, "docker_error");
+    assert.ok(docker.detected_frameworks.includes("docker"));
+
+    // OOM via exit code 137 (even without text "Out of memory")
+    const oom137 = summarizeJobLog(
+      "$ node --max-old-space-size=512 build.js\nERROR: Job failed: command terminated with exit code 137",
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(oom137.classification, "oom");
+    assert.equal(oom137.exit_code, 137);
+
+    // Timeout via failure_reason
+    const timeout = summarizeJobLog("$ long-running-task\nstill running...", {
+      maxChars: 1200,
+      contextLines: 2,
+      failureReason: "job_execution_timeout",
+    });
+    assert.equal(timeout.classification, "timeout");
+
+    // Runner error
+    const runner = summarizeJobLog(
+      "ERROR: Preparation failed: Cannot connect to the Docker daemon",
+      { maxChars: 1200, contextLines: 2, failureReason: "runner_system_failure" }
+    );
+    assert.equal(runner.classification, "runner_error");
+
+    assert.equal(classifyFailureReason("job_execution_timeout"), "timeout");
+    assert.equal(classifyFailureReason("runner_system_failure"), "runner_error");
+    assert.equal(classifyFailureReason("script_failure"), "script_error");
+    assert.equal(classifyFailureReason(null), "unknown");
+  });
+
+  it("deduplicates timestamped lines (including GitLab FF_TIMESTAMPS) and achieves high compression", () => {
+    const repeated = deduplicateLines([
+      "2026-12-31T10:00:01.100000Z 00O waiting for postgres...",
+      "2026-12-31T10:00:02.200000Z 00O waiting for postgres...",
+      "2026-12-31T10:00:03.300000Z 00O waiting for postgres...",
+      "2026-12-31T10:00:04.400000Z 00O postgres ready",
+    ]);
+    assert.equal(repeated.length, 2);
+    assert.match(repeated[0], /\[repeated 3 times\]$/);
+
+    const noisyLines = Array.from(
+      { length: 400 },
+      (_, i) => `2026-12-31T10:00:${String(i % 60).padStart(2, "0")}Z compiling module ${i} ... ok`
+    );
+    noisyLines.push(
+      "FAILED tests/test_checkout.py::test_discount",
+      "E   AssertionError: 90 != 100"
+    );
+    const rawLog = noisyLines.join("\n");
+
+    const summary = summarizeJobLog(rawLog, { maxChars: 600, contextLines: 2 });
+    assert.equal(summary.classification, "test_failure");
+    assert.ok(summary.excerpt.length <= 600);
+    assert.ok(
+      summary.compression_ratio > 10,
+      `expected >10x ratio, got ${summary.compression_ratio}`
+    );
+    assert.ok(summary.excerpt.includes("test_checkout.py::test_discount"));
+  });
+
+  it("scrubs GitLab tokens, Bearer headers, full PEM blocks, and truncated PEM tails even when MaskingEngine is off", () => {
+    // 1. Multi-line PEM spanning outside the failure window + tokens in command & error line
+    const fullLog = [
+      "section_start:1:step_script",
+      `$ curl -H "${SYNTH_BEARER_SLASH}" https://gitlab.example.com/api`,
+      SYNTH_PEM_BEGIN,
+      SYNTH_PEM_BODY,
+      "MoreBase64SecretLineAAAAAAAAAABBBBBBBBBBCCCCCCCCCC",
+      SYNTH_PEM_END,
+      `FAILED tests/test_auth.py::test_token_${SYNTH_PAT}`,
+      `E   got token ${SYNTH_DOTTED_PAT} and job token ${SYNTH_JOB_TOKEN}`,
+      "section_end:2:step_script",
+    ].join("\n");
+
+    const unmasked = summarizeJobLog(fullLog, {
+      maxChars: 1800,
+      contextLines: 10,
+      maskValue: undefined,
+    });
+    const serializedUnmasked = JSON.stringify(unmasked);
+    for (const secret of [
+      SYNTH_PAT,
+      SYNTH_DOTTED_PAT,
+      SYNTH_JOB_TOKEN,
+      SYNTH_BEARER_SUFFIX,
+      SYNTH_PEM_BODY,
+      "MoreBase64SecretLine",
+    ]) {
+      assert.equal(
+        serializedUnmasked.includes(secret),
+        false,
+        `secret leaked when masking off: ${secret}`
+      );
+    }
+
+    // 2. Colored ANSI PEM block
+    const coloredPemLog = [
+      `\u001b[33m${SYNTH_PEM_BEGIN}\u001b[0m`,
+      `\u001b[33m${SYNTH_PEM_BODY}\u001b[0m`,
+      `\u001b[33m${SYNTH_PEM_END}\u001b[0m`,
+      "ERROR: Job failed: exit code 1",
+    ].join("\n");
+    const coloredSummary = summarizeJobLog(coloredPemLog, { maxChars: 1200, contextLines: 5 });
+    assert.equal(coloredSummary.excerpt.includes(SYNTH_PEM_BODY), false);
+
+    // 3. Truncated trace starting mid-PEM body (BEGIN was before tail boundary)
+    const truncatedPemTail = [
+      "2026-12-31T10:00:00.000Z 00O " + SYNTH_PEM_BODY,
+      "2026-12-31T10:00:00.001Z 00O " + SYNTH_PEM_END,
+      "FAILED tests/test_ok.py::test_kept",
+      "ERROR: Job failed: exit code 1",
+    ].join("\n");
+    const truncSummary = summarizeJobLog(truncatedPemTail, {
+      maxChars: 1200,
+      contextLines: 5,
+      traceTruncated: true,
+    });
+    assert.equal(truncSummary.excerpt.includes(SYNTH_PEM_BODY), false);
+    assert.ok(truncSummary.excerpt.includes("test_kept"));
+
+    // 4. Truncated trace with normal failure lines BEFORE a stray END marker does NOT wipe the failure lines
+    const strayEndAfterFailure = [
+      "FAILED tests/test_early.py::test_must_survive",
+      "E   AssertionError: boom",
+      SYNTH_PEM_BODY,
+      SYNTH_PEM_END,
+    ].join("\n");
+    const straySummary = summarizeJobLog(strayEndAfterFailure, {
+      maxChars: 1200,
+      contextLines: 5,
+      traceTruncated: true,
+    });
+    assert.equal(straySummary.excerpt.includes(SYNTH_PEM_BODY), false);
+    assert.ok(straySummary.excerpt.includes("test_must_survive"));
+
+    // 5. MaskingEngine enabled (custom rule + built-in scrubbing)
+    const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-mask-"));
+    try {
+      const maskCfg = path.join(maskDir, "mask.json");
+      fs.writeFileSync(
+        maskCfg,
+        JSON.stringify({
+          rules: [
+            {
+              id: "corp-secret",
+              type: "regex",
+              pattern: "CORP_SECRET_[0-9]+",
+              replacement: "[CORP_MASKED]",
+            },
+          ],
+        }),
+        "utf8"
+      );
+      const engine = createMaskingEngine({ enabled: true, configPath: maskCfg });
+      assert.ok(engine);
+      const maskedSummary = summarizeJobLog(
+        `FAILED tests/t.py::test_x\nE   value=CORP_SECRET_99999 token=${SYNTH_PAT}`,
+        { maxChars: 1200, contextLines: 3, maskValue: v => engine.maskValue(v) }
+      );
+      assert.equal(maskedSummary.excerpt.includes("CORP_SECRET_99999"), false);
+      assert.ok(maskedSummary.excerpt.includes("[CORP_MASKED]"));
+      assert.equal(maskedSummary.excerpt.includes(SYNTH_PAT), false);
+    } finally {
+      fs.rmSync(maskDir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles bounded trace streaming (full, tail fallback, misreported Content-Length, hard cap, abort)", async () => {
+    // Full trace under limit
+    const small = await readBoundedJobTrace(makeStream(["line1\n", "line2\n"]), {
+      maxFullBytes: 1024,
+      tailBytes: 256,
+    });
+    assert.equal(small.traceTruncated, false);
+    assert.equal(small.truncationReason, "none");
+    assert.equal(small.text, "line1\nline2\n");
+
+    // Exceeds maxFullBytes -> rolling tail buffer drops partial leading line
+    const bigChunks = Array.from(
+      { length: 40 },
+      (_, i) => `row-${String(i).padStart(3, "0")}-${"x".repeat(30)}\n`
+    );
+    const big = await readBoundedJobTrace(makeStream(bigChunks), {
+      maxFullBytes: 500,
+      tailBytes: 200,
+      hardDownloadCapBytes: 10_000,
+    });
+    assert.equal(big.traceTruncated, true);
+    assert.equal(big.truncationReason, "tail_2mb_over_10mb_limit");
+    assert.ok(big.analyzedLogBytes <= 200);
+    assert.ok(big.text.includes("row-039-"));
+    assert.equal(big.text.includes("row-000-"), false);
+
+    // Misreported large Content-Length but tiny actual stream: does not drop first line
+    const misreported = await readBoundedJobTrace(makeStream(["first-line\nsecond-line\n"]), {
+      contentLength: 50_000,
+      maxFullBytes: 1000,
+      tailBytes: 500,
+    });
+    assert.equal(misreported.traceTruncated, false);
+    assert.equal(misreported.text, "first-line\nsecond-line\n");
+
+    // Hard download cap cancels reader cleanly
+    let pulledChunks = 0;
+    let cancelled = false;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulledChunks += 1;
+        controller.enqueue(new TextEncoder().encode("a".repeat(200) + "\n"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const capped = await readBoundedJobTrace(hugeStream, {
+      maxFullBytes: 500,
+      tailBytes: 250,
+      hardDownloadCapBytes: 1000,
+    });
+    assert.equal(capped.traceTruncated, true);
+    assert.equal(capped.truncationReason, "hard_download_cap");
+    assert.equal(cancelled, true);
+    assert.ok(pulledChunks <= 6);
+
+    // AbortSignal cancels stream and throws AbortError
+    const ac = new AbortController();
+    let abortCancelled = false;
+    const slowStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        ac.abort();
+        controller.enqueue(new TextEncoder().encode("chunk\n"));
+      },
+      cancel() {
+        abortCancelled = true;
+      },
+    });
+    await assert.rejects(
+      () => readBoundedJobTrace(slowStream, { signal: ac.signal }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError"
+    );
+    assert.equal(abortCancelled, true);
+  });
+
+  it("completes adversarial ReDoS / repeated-marker inputs in linear time (< 500 ms)", () => {
+    const adversarial =
+      `${SYNTH_PEM_BEGIN} `.repeat(16_000) +
+      "\n" +
+      "BEARER AAAAAAAA ".repeat(8_000) +
+      "\nERROR: Job failed: exit code 1";
+    const start = performance.now();
+    const summary = summarizeJobLog(adversarial, { maxChars: 800, contextLines: 2 });
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 500, `expected linear-time <500ms, got ${elapsed.toFixed(1)}ms`);
+    assert.equal(summary.exit_code, 1);
+  });
+
+  it("classifies flaky tests, new regressions, and infra errors deterministically", () => {
+    const observations: PipelineTestObservation[] = [
+      // Deliberately out of order to verify chronological sorting
+      {
+        pipelineId: 103,
+        sha: "sha-b",
+        ref: "main",
+        status: "failed",
+        createdAt: "2026-12-31T03:00:00Z",
+        outcomes: [
+          {
+            key: "suite::flaky",
+            name: "flaky",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: false,
+          },
+          {
+            key: "suite::regression",
+            name: "regression",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: false,
+          },
+          {
+            key: "suite::infra",
+            name: "infra",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: true,
+          },
+        ],
+      },
+      {
+        pipelineId: 101,
+        sha: "sha-a",
+        ref: "main",
+        status: "failed",
+        createdAt: "2026-12-31T01:00:00Z",
+        outcomes: [
+          {
+            key: "suite::flaky",
+            name: "flaky",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "fail",
+            infraError: false,
+          },
+          {
+            key: "suite::regression",
+            name: "regression",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "pass",
+            infraError: false,
+          },
+        ],
+      },
+      {
+        pipelineId: 102,
+        sha: "sha-a",
+        ref: "main",
+        status: "success",
+        createdAt: "2026-12-31T02:00:00Z",
+        outcomes: [
+          {
+            key: "suite::flaky",
+            name: "flaky",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "pass",
+            infraError: false,
+          },
+          {
+            key: "suite::regression",
+            name: "regression",
+            classname: null,
+            suite: "suite",
+            file: null,
+            status: "pass",
+            infraError: false,
+          },
+        ],
+      },
+    ];
+
+    const res = classifyFlakyHistory(observations, 2);
+    assert.equal(res.total_unique_tests, 3);
+    assert.equal(res.flaky_tests.length, 1);
+    assert.equal(res.flaky_tests[0].test_key, "suite::flaky");
+    assert.equal(res.flaky_tests[0].flip_count, 2);
+    assert.equal(res.flaky_tests[0].same_sha_flips, 1);
+
+    assert.equal(res.new_regressions.length, 1);
+    assert.equal(res.new_regressions[0].test_key, "suite::regression");
+    assert.equal(res.new_regressions[0].flip_count, 1);
+
+    assert.equal(res.infra_errors.length, 1);
+    assert.equal(res.infra_errors[0].test_key, "suite::infra");
+  });
+});
+
+describe("tools/forensics handlers (unit with mock fetch)", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function setupMockEnv(
+    handler: (
+      url: string,
+      init?: { signal?: AbortSignal }
+    ) => Promise<UndiciResponse> | UndiciResponse,
+    options: { stateDir?: string; defaultBranch?: string } = {}
+  ) {
+    configureGitLabRequestContext({
+      logger: {
+        info: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+        debug: () => undefined,
+      } as never,
+      getDefaultApiUrl: () => "https://gitlab.example.test/api/v4",
+      getDefaultAllowedProjectIds: () => [],
+      getDispatcherForUrl: () => undefined as never,
+      getOAuthAccessToken: () => null,
+    });
+    const markedResults = new WeakSet<object>();
+    configureForensicsTools({
+      getFetch: () => async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        return handler(url, init as { signal?: AbortSignal } | undefined);
+      },
+      handleGitLabError: async response => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+      },
+      getEffectiveProjectId: projectId => projectId || "123",
+      getDefaultBranchRef: async () => options.defaultBranch ?? "main",
+      createGitLabApiError: (msg, response) => new Error(`${msg} (${response?.status ?? 0})`),
+      maskedByHandler: result => {
+        markedResults.add(result);
+        return result;
+      },
+      getLocalStateDir: () => options.stateDir,
+    });
+    return { markedResults };
+  }
+
+  it("summarize_job_failure scrubs secrets, enforces read-only GET, and sets maskedByHandler when masking is active", async () => {
+    const requests: string[] = [];
+    const { markedResults } = setupMockEnv(url => {
+      requests.push(url);
+      if (url.endsWith("/jobs/55")) {
+        return makeMockResponse({
+          id: 55,
+          status: "failed",
+          stage: "test",
+          name: `unit-test-${SYNTH_PAT}`,
+          ref: "feat/x",
+          tag: false,
+          created_at: "2026-12-31T01:00:00Z",
+          allow_failure: false,
+          failure_reason: "script_failure",
+          web_url: "https://gitlab.example.test/group/proj/-/jobs/55",
+          runner: { id: 7, description: "shared-runner-01" },
+        });
+      }
+      if (url.endsWith("/jobs/55/trace")) {
+        return makeMockResponse(
+          [
+            "section_start:1:step_script",
+            `$ npm test --token=${SYNTH_PAT}`,
+            SYNTH_PEM_BLOCK,
+            "FAIL src/pay.test.ts",
+            "  ● Billing > charges card once",
+            `    Authorization: ${SYNTH_BEARER_SLASH}`,
+            "ERROR: Job failed: exit code 1",
+            "section_end:2:step_script",
+          ].join("\n"),
+          { isText: true }
+        );
+      }
+      return makeMockResponse({ message: "not found" }, { status: 404 });
+    });
+
+    const engine = createMaskingEngine({ enabled: true });
+    assert.ok(engine);
+    const result = await handleForensicsToolCall(
+      { name: "summarize_job_failure", arguments: { project_id: "group/proj", job_id: 55 } },
+      { maskValue: v => engine.maskValue(v) }
+    );
+    assert.equal(markedResults.has(result), true);
+    const text = result.content[0].text;
+    assert.equal(text.includes(SYNTH_PAT), false);
+    assert.equal(text.includes(SYNTH_PEM_BODY), false);
+    assert.equal(text.includes(SYNTH_BEARER_SUFFIX), false);
+
+    const parsed = JSON.parse(text);
+    assert.equal(parsed.classification, "test_failure");
+    assert.deepEqual(parsed.failed_tests, ["Billing > charges card once"]);
+    assert.equal(parsed.exit_code, 1);
+    assert.ok(parsed.untrusted_data_notice.includes("Untrusted CI job trace"));
+    assert.equal(requests.length, 2);
+  });
+
+  it("diagnose_failed_pipeline diffs against default_branch fallback, strips variable values, caps changed files at 50, and overlays older-pipeline flaky history", async () => {
+    const SECRET_VAR_VALUE = "ultra-secret-deploy-password-DO-NOT-LEAK";
+    const bigDiffs = Array.from({ length: 65 }, (_, i) => ({
+      old_path: `src/file-${i}.ts`,
+      new_path: `src/file-${i}.ts`,
+      new_file: false,
+      renamed_file: false,
+      deleted_file: false,
+      diff: "",
+    }));
+
+    setupMockEnv(
+      url => {
+        const u = new URL(url);
+        const p = u.pathname;
+        // Target pipeline 200 on feature/demo (older than 201 to test older-pipeline overlay!)
+        if (p.endsWith("/pipelines/200")) {
+          return makeMockResponse({
+            id: 200,
+            iid: 20,
+            project_id: 42,
+            sha: "sha-200",
+            ref: "feature/demo",
+            status: "failed",
+            source: "push",
+            created_at: "2026-12-31T02:00:00Z",
+            updated_at: "2026-12-31T02:05:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/200",
+          });
+        }
+        if (p.endsWith("/pipelines/200/jobs")) {
+          return makeMockResponse([
+            // Out of stage order + one allow_failure + one job whose trace 404s with timeout
+            {
+              id: 302,
+              status: "failed",
+              stage: "deploy",
+              name: "smoke",
+              ref: "feature/demo",
+              tag: false,
+              created_at: "2026-12-31T02:02:00Z",
+              allow_failure: true,
+              failure_reason: "script_failure",
+              web_url: "https://gitlab.example.test/p/-/jobs/302",
+              runner: { id: 9, description: "runner-new" },
+            },
+            {
+              id: 301,
+              status: "failed",
+              stage: "test",
+              name: "unit",
+              ref: "feature/demo",
+              tag: false,
+              created_at: "2026-12-31T02:01:00Z",
+              allow_failure: false,
+              failure_reason: "script_failure",
+              web_url: "https://gitlab.example.test/p/-/jobs/301",
+              runner: { id: 9, description: "runner-new" },
+            },
+            {
+              id: 300,
+              status: "failed",
+              stage: "build",
+              name: "compile",
+              ref: "feature/demo",
+              tag: false,
+              created_at: "2026-12-31T02:00:00Z",
+              allow_failure: false,
+              failure_reason: "job_execution_timeout",
+              web_url: "https://gitlab.example.test/p/-/jobs/300",
+              runner: { id: 8, description: "runner-a" },
+            },
+          ]);
+        }
+        if (p.endsWith("/jobs/300/trace")) {
+          return makeMockResponse({ message: "Not found" }, { status: 404 });
+        }
+        if (p.endsWith("/jobs/301/trace")) {
+          return makeMockResponse(
+            "FAILED tests/test_flaky.py::test_unstable\nERROR: Job failed: exit code 1",
+            { isText: true }
+          );
+        }
+        if (p.endsWith("/jobs/302/trace")) {
+          return makeMockResponse("ERROR: Job failed: exit code 2", { isText: true });
+        }
+        // Pipelines list: no green on feature/demo, green 150 on main; history has 198, 199, 200, 201
+        if (p.endsWith("/pipelines")) {
+          const ref = u.searchParams.get("ref");
+          const status = u.searchParams.get("status");
+          if (ref === "feature/demo" && status === "success") {
+            return makeMockResponse([]);
+          }
+          if (ref === "main" && status === "success") {
+            return makeMockResponse([
+              {
+                id: 150,
+                iid: 15,
+                project_id: 42,
+                sha: "sha-150",
+                ref: "main",
+                status: "success",
+                created_at: "2026-12-30T10:00:00Z",
+                updated_at: "2026-12-30T10:05:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/150",
+              },
+            ]);
+          }
+          return makeMockResponse([
+            {
+              id: 201,
+              iid: 21,
+              project_id: 42,
+              sha: "sha-201",
+              ref: "feature/demo",
+              status: "success",
+              created_at: "2026-12-31T03:00:00Z",
+              updated_at: "2026-12-31T03:05:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/201",
+            },
+            {
+              id: 200,
+              iid: 20,
+              project_id: 42,
+              sha: "sha-200",
+              ref: "feature/demo",
+              status: "failed",
+              created_at: "2026-12-31T02:00:00Z",
+              updated_at: "2026-12-31T02:05:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/200",
+            },
+            {
+              id: 199,
+              iid: 19,
+              project_id: 42,
+              sha: "sha-199",
+              ref: "feature/demo",
+              status: "success",
+              created_at: "2026-12-31T01:00:00Z",
+              updated_at: "2026-12-31T01:05:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/199",
+            },
+            {
+              id: 198,
+              iid: 18,
+              project_id: 42,
+              sha: "sha-198",
+              ref: "feature/demo",
+              status: "failed",
+              created_at: "2026-12-31T00:00:00Z",
+              updated_at: "2026-12-31T00:05:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/198",
+            },
+          ]);
+        }
+        if (p.endsWith("/repository/compare")) {
+          return makeMockResponse({
+            commits: [
+              { id: "c1", short_id: "c1", title: "change 1", created_at: "2026-12-31T01:00:00Z" },
+            ],
+            diffs: bigDiffs,
+            compare_timeout: false,
+            compare_same_ref: false,
+          });
+        }
+        if (p.endsWith("/pipelines/150/jobs")) {
+          return makeMockResponse([
+            {
+              id: 151,
+              status: "success",
+              stage: "test",
+              name: "unit",
+              ref: "main",
+              tag: false,
+              created_at: "2026-12-30T10:01:00Z",
+              allow_failure: false,
+              web_url: "https://gitlab.example.test/p/-/jobs/151",
+              runner: { id: 1, description: "runner-old" },
+            },
+          ]);
+        }
+        if (p.endsWith("/pipelines/200/variables")) {
+          return makeMockResponse([
+            { key: "NODE_ENV", value: "production", variable_type: "env_var" },
+            { key: "DEPLOY_SECRET", value: SECRET_VAR_VALUE, variable_type: "env_var" },
+          ]);
+        }
+        if (p.endsWith("/pipelines/150/variables")) {
+          return makeMockResponse([
+            { key: "NODE_ENV", value: "staging", variable_type: "env_var" },
+            { key: "LEGACY_FLAG", value: "old-secret", variable_type: "env_var" },
+          ]);
+        }
+        if (p.endsWith("/test_report")) {
+          const isPass = p.includes("/199/") || p.includes("/201/");
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "pytest",
+                test_cases: [
+                  {
+                    status: isPass ? "success" : "failed",
+                    name: "test_unstable",
+                    classname: "tests.test_flaky",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return makeMockResponse({}, { status: 404 });
+      },
+      { defaultBranch: "main" }
+    );
+
+    const result = await handleForensicsToolCall({
+      name: "diagnose_failed_pipeline",
+      arguments: { project_id: "42", pipeline_id: 200, max_failed_jobs: 3 },
+    });
+
+    const rawText = result.content[0].text;
+    // CRITICAL SECURITY INVARIANT: pipeline variable values MUST NEVER appear in output.
+    assert.equal(rawText.includes(SECRET_VAR_VALUE), false);
+    assert.equal(rawText.includes("old-secret"), false);
+
+    const parsed = JSON.parse(rawText);
+    // Ordering: blocking jobs earliest stage first (300 build, 301 test), then allow_failure (302 deploy)
+    assert.deepEqual(
+      parsed.failed_jobs.map((j: { job_id: number }) => j.job_id),
+      [300, 301, 302]
+    );
+    // Fallback classification when job 300 trace 404s uses classifyFailureReason -> "timeout"
+    assert.equal(parsed.failed_jobs[0].classification, "timeout");
+    assert.equal(parsed.baseline_diff.baseline_source, "default_branch");
+    assert.equal(parsed.baseline_diff.baseline_pipeline.id, 150);
+    assert.equal(parsed.baseline_diff.changed_files.length, 50);
+    assert.equal(parsed.baseline_diff.changed_files_total, 65);
+    assert.equal(parsed.baseline_diff.changed_files_truncated, true);
+    assert.equal(parsed.baseline_diff.runner_changes.length, 1);
+    assert.equal(parsed.baseline_diff.runner_changes[0].job_name, "unit");
+    assert.deepEqual(parsed.baseline_diff.variable_key_diff, {
+      status: "ok",
+      added_keys: ["DEPLOY_SECRET"],
+      removed_keys: ["LEGACY_FLAG"],
+      unchanged_key_count: 1,
+    });
+    // Flaky overlay STILL matches pipeline 200 even though newer pipeline 201 succeeded!
+    assert.ok(
+      parsed.flaky_context.classified_failures.some(
+        (f: { test_name: string; classification: string }) =>
+          f.test_name.includes("test_unstable") && f.classification === "known_flaky"
+      )
+    );
+  });
+
+  it("get_flaky_tests persists scrubbed history when GITLAB_MCP_STATE_DIR is set, skips local state on 403, and stops on duplicate pages", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-state-"));
+    tempDirs.push(stateDir);
+
+    let phase = 1;
+    let pipelinePagesFetched = 0;
+
+    setupMockEnv(
+      url => {
+        const u = new URL(url);
+        const p = u.pathname;
+        if (p.endsWith("/pipelines")) {
+          pipelinePagesFetched += 1;
+          if (phase === 1) {
+            return makeMockResponse([
+              {
+                id: 10,
+                iid: 10,
+                project_id: 99,
+                sha: "s1",
+                ref: "main",
+                status: "failed",
+                created_at: "2026-12-30T01:00:00Z",
+                updated_at: "2026-12-30T01:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/10",
+              },
+              {
+                id: 11,
+                iid: 11,
+                project_id: 99,
+                sha: "s1",
+                ref: "main",
+                status: "success",
+                created_at: "2026-12-30T02:00:00Z",
+                updated_at: "2026-12-30T02:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/11",
+              },
+            ]);
+          }
+          if (phase === 2) {
+            // Only pipeline 12 returned now — combined with stored 10 & 11 gives 2 flips!
+            return makeMockResponse([
+              {
+                id: 12,
+                iid: 12,
+                project_id: 99,
+                sha: "s2",
+                ref: "main",
+                status: "failed",
+                created_at: "2026-12-30T03:00:00Z",
+                updated_at: "2026-12-30T03:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/12",
+              },
+            ]);
+          }
+          // Phase 3: test_report returns 403 -> must NOT read cached data from disk
+          return makeMockResponse([
+            {
+              id: 13,
+              iid: 13,
+              project_id: 99,
+              sha: "s3",
+              ref: "main",
+              status: "failed",
+              created_at: "2026-12-30T04:00:00Z",
+              updated_at: "2026-12-30T04:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/13",
+            },
+          ]);
+        }
+        if (p.endsWith("/test_report")) {
+          if (phase === 3) {
+            return makeMockResponse({ message: "403 Forbidden" }, { status: 403 });
+          }
+          const isPass = p.includes("/11/");
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "unit",
+                test_cases: [
+                  {
+                    status: isPass ? "success" : "failed",
+                    name: `test_flaky_with_${SYNTH_PAT}`,
+                    classname: "AuthSpec",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return makeMockResponse({}, { status: 404 });
+      },
+      { stateDir }
+    );
+
+    // Run 1: stores pipelines 10 (fail) & 11 (pass) -> 1 flip (not yet >= 2)
+    const run1 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "99", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+        })
+      ).content[0].text
+    );
+    assert.equal(run1.summary.state_source, "api_and_local_state");
+    assert.equal(run1.summary.pipelines_analyzed, 2);
+    assert.equal(run1.flaky_tests.length, 0);
+
+    // Verify on-disk state file contains ZERO raw secrets
+    const store = createLocalStateStore({ rootDir: stateDir, maskValue: undefined });
+    const storedKeys = store.listKeys("forensics-flaky");
+    assert.equal(storedKeys.length, 1);
+    const diskText = fs.readFileSync(
+      path.join(stateDir, "v1", "forensics-flaky", `${storedKeys[0]}.json`),
+      "utf8"
+    );
+    assert.equal(diskText.includes(SYNTH_PAT), false);
+
+    // Run 2: API only returns pipeline 12 (fail), merged with stored 10 & 11 -> 2 flips -> known_flaky!
+    phase = 2;
+    const run2 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "99", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+        })
+      ).content[0].text
+    );
+    assert.equal(run2.summary.state_source, "api_and_local_state");
+    assert.equal(run2.summary.pipelines_analyzed, 3);
+    assert.equal(run2.flaky_tests.length, 1);
+    assert.equal(run2.flaky_tests[0].flip_count, 2);
+    assert.equal(run2.flaky_tests[0].same_sha_flips, 1);
+
+    // Run 3: 403 on test_report -> skips local state completely, returns 0 analyzed
+    phase = 3;
+    const run3 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "99", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+        })
+      ).content[0].text
+    );
+    assert.equal(run3.summary.state_source, "api_only");
+    assert.equal(run3.summary.pipelines_analyzed, 0);
+    assert.equal(run3.flaky_tests.length, 0);
+
+    // Duplicate-page guard check: returning a full 50-item page where only 25 are finished
+    // forces page 2, and repeating the same IDs must stop immediately at page 2 via !sawNewId.
+    pipelinePagesFetched = 0;
+    const repeatedPage = Array.from({ length: 50 }, (_, i) => ({
+      id: 1000 + i,
+      iid: 1000 + i,
+      project_id: 99,
+      sha: "s",
+      ref: "main",
+      status: i < 25 ? "failed" : "running",
+      created_at: "2026-12-30T01:00:00Z",
+      updated_at: "2026-12-30T01:01:00Z",
+      web_url: `https://gitlab.example.test/p/-/pipelines/${1000 + i}`,
+    }));
+    setupMockEnv(url => {
+      if (url.includes("/pipelines?")) {
+        pipelinePagesFetched += 1;
+        return makeMockResponse(repeatedPage);
+      }
+      return makeMockResponse({ test_suites: [] });
+    });
+    await handleForensicsToolCall({
+      name: "get_flaky_tests",
+      arguments: { project_id: "99", window_pipelines: 50 },
+    });
+    assert.equal(pipelinePagesFetched, 2, "duplicate-page guard must stop on repeated IDs");
+  });
+});
