@@ -88,6 +88,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     rateLimit,
     ipKeyGenerator,
     StreamableHTTPServerTransport,
+    createSessionEventStore,
     mcpAuthRouter,
     createOAuthMetadata,
     metadataHandler,
@@ -1029,6 +1030,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             // Create new transport for new session
             transport = new StreamableHTTPServerTransport({
               sessionIdGenerator: () => randomUUID(),
+              eventStore: createSessionEventStore(),
               onsessioninitialized: (newSessionId: string) => {
                 streamableTransports[newSessionId] = transport;
                 metrics.totalSessions++;
