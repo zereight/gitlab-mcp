@@ -59,14 +59,14 @@
 | **Node.js** | `>=20.0.0` | 주로 `>=24` | `mcp-remote` 경유 stdio 시 Node.js 20+ |
 | **라이선스** | MIT | 구현마다 다름 | GitLab 일부 |
 
-**`tools/list` 크기 (2026-12-29 실측):** 토큰 수는 compact JSON 기준 cl100k_base(`gpt-tokenizer`)으로 측정하며 `test/tools-list-budget.test.ts`(`npm run build && npm run test:mock`)가 검증합니다.
+**`tools/list` 크기 (2026-12-31 실측):** 토큰 수는 compact JSON 기준 cl100k_base(`gpt-tokenizer`)으로 측정하며 `test/tools-list-budget.test.ts`(`npm run build && npm run test:mock`)가 검증합니다.
 
 | 프로필 | 도구 수 | JSON 바이트 | `tools/list` 토큰 |
 | --- | ---: | ---: | ---: |
-| 기본 (`core` + `discover_tools` + `help`) | 40 | 49,809 | 10,816 |
-| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,801 | 10,599 |
+| 기본 (`core` + `discover_tools` + `help`) | 40 | 49,820 | 10,820 |
+| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,812 | 10,603 |
 | `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
-| `GITLAB_TOOLSETS=all` (`execute_graphql` 및 명시 전용 `api` 제외) | 292 | 306,065 | 66,114 |
+| `GITLAB_TOOLSETS=all` (`execute_graphql` 및 명시 전용 `api` 제외) | 295 | 309,669 | 66,914 |
 
 GitLab도 [공식 MCP 서버](https://docs.gitlab.com/user/model_context_protocol/mcp_server/)를 제공합니다(Free·Premium·Ultimate, GitLab 19.2에서 Free 확대·19.5 GA; GitLab.com은 최상위 그룹 Owner, Self-Managed/Dedicated는 인스턴스 관리자가 허용; HTTP `https://<gitlab.example.com>/api/v4/mcp` OAuth 2.0 DCR, stdio는 Node.js 20+ `mcp-remote`, `X-Gitlab-Enabled-Mcp-Server-Toolsets` 헤더로 툴셋 선택, 선택적 32자 접두사 `X-Gitlab-Mcp-Server-Tool-Name-Prefix`).
 

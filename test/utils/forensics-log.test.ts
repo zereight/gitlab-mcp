@@ -921,13 +921,527 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
       removed_keys: ["LEGACY_FLAG"],
       unchanged_key_count: 1,
     });
-    // Flaky overlay STILL matches pipeline 200 even though newer pipeline 201 succeeded!
-    assert.ok(
-      parsed.flaky_context.classified_failures.some(
-        (f: { test_name: string; classification: string }) =>
-          f.test_name.includes("test_unstable") && f.classification === "known_flaky"
-      )
+    // Flaky overlay STILL matches pipeline 200 even though newer pipeline 201 succeeded,
+    // and deduplicates pytest log identity against JUnit report key (no duplicate/contradictory entry)!
+    assert.equal(parsed.flaky_context.classified_failures.length, 1);
+    assert.equal(parsed.flaky_context.classified_failures[0].classification, "known_flaky");
+    assert.ok(parsed.flaky_context.classified_failures[0].test_name.includes("test_unstable"));
+    assert.equal(parsed.flaky_context.classified_failures[0].source, "test_report");
+  });
+
+  it("handles FF_TIMESTAMPS prefixes, Go build_error, pre-summary Pytest assertions, Jest Console headers, 150k anchors, exact hard cap, partial-line tail drops, trailing unterminated PEM, and 4096-straddling secrets", async () => {
+    // 1. FF_TIMESTAMPS stream prefix stripped before section & framework parsing
+    const ffLog = [
+      "2026-05-01T10:00:00.123456Z 01O section_start:1700000000:step_script",
+      "2026-05-01T10:00:01.000000Z 01O $ pytest -q",
+      "2026-05-01T10:00:02.000000Z 01O === FAILURES ===",
+      "2026-05-01T10:00:02.000001Z 01O E   AssertionError: pre_summary_detail_kept",
+      ...Array.from(
+        { length: 12 },
+        (_, i) => `2026-05-01T10:00:02.1000${String(i).padStart(2, "0")}Z 01O stdout noise ${i}`
+      ),
+      "2026-05-01T10:00:03.000000Z 01O FAILED tests/test_order.py::test_fn",
+      "2026-05-01T10:00:04.000000Z 00E ERROR: Job failed: exit code 1",
+      "2026-05-01T10:00:04.000001Z 01O section_end:1700000004:step_script",
+    ].join("\n");
+    const ffSummary = summarizeJobLog(ffLog, { maxChars: 1800, contextLines: 2 });
+    assert.equal(ffSummary.classification, "test_failure");
+    assert.deepEqual(ffSummary.detected_frameworks, ["pytest"]);
+    assert.equal(ffSummary.failing_section, "step_script");
+    assert.equal(ffSummary.last_command, "pytest -q");
+    assert.deepEqual(ffSummary.failed_tests, ["tests/test_order.py::test_fn"]);
+    assert.ok(ffSummary.excerpt.includes("pre_summary_detail_kept"));
+
+    // 2. Go [build failed] -> build_error; duration form -> test_failure
+    const goBuild = summarizeJobLog(
+      "FAIL\texample.com/app/pkg\t[build failed]\nERROR: Job failed: exit code 1",
+      {
+        maxChars: 1200,
+        contextLines: 2,
+      }
     );
+    assert.equal(goBuild.classification, "build_error");
+    const goTestPkg = summarizeJobLog(
+      "FAIL\texample.com/app/pkg\t0.15s\nERROR: Job failed: exit code 1",
+      {
+        maxChars: 1200,
+        contextLines: 2,
+      }
+    );
+    assert.equal(goTestPkg.classification, "test_failure");
+
+    // 3. Jest `● Console` header does NOT trigger test_failure before a TS build error
+    const consoleAndTs = summarizeJobLog(
+      [
+        "PASS src/ok.test.ts",
+        "  ● Console",
+        "    console.log debug",
+        "src/app.ts(10,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+        "ERROR: Job failed: exit code 2",
+      ].join("\n"),
+      { maxChars: 1200, contextLines: 2 }
+    );
+    assert.equal(consoleAndTs.classification, "build_error");
+    assert.equal(consoleAndTs.detected_frameworks.includes("jest"), false);
+
+    // 4. Dense log with 150,000 anchors does not throw RangeError in resolveLastCommand
+    const denseLog = Array.from({ length: 150_000 }, () => "error TS2322: bad").join("\n");
+    const denseSummary = summarizeJobLog(denseLog, { maxChars: 800, contextLines: 1 });
+    assert.equal(denseSummary.classification, "build_error");
+
+    // 5. Partial leading line discarded when tail has no newline or only final newline
+    const enc = new TextEncoder();
+    const noNlTail = await readBoundedJobTrace(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode("a".repeat(600) + "glpat-cut" + "SUFFIX_SECRET_12345"));
+          c.close();
+        },
+      }),
+      { maxFullBytes: 500, tailBytes: 100 }
+    );
+    assert.equal(noNlTail.text, "");
+    const finalNlTail = await readBoundedJobTrace(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode("a".repeat(600) + "glpat-cut" + "SUFFIX_SECRET_67890\n"));
+          c.close();
+        },
+      }),
+      { maxFullBytes: 500, tailBytes: 100 }
+    );
+    assert.equal(finalNlTail.text, "");
+
+    // 6. Exact hardDownloadCapBytes settles and cancels immediately without waiting for EOF
+    let exactCancelled = false;
+    let exactSent = false;
+    const exactStream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (!exactSent) {
+          exactSent = true;
+          c.enqueue(enc.encode("x".repeat(100)));
+        }
+      },
+      cancel() {
+        exactCancelled = true;
+      },
+    });
+    const exactRes = await readBoundedJobTrace(exactStream, {
+      maxFullBytes: 50,
+      tailBytes: 25,
+      hardDownloadCapBytes: 100,
+    });
+    assert.equal(exactRes.truncationReason, "hard_download_cap");
+    assert.equal(exactCancelled, true);
+
+    // 7. Unterminated trailing PEM block redacted when traceTruncated=true, keeping earlier failure
+    const trailingPemLog = [
+      "FAILED tests/test_keep.py::test_before_pem",
+      SYNTH_PEM_BEGIN,
+      SYNTH_PEM_BODY,
+      "unterminated-synthetic-key-body-999",
+    ].join("\n");
+    const trailingPemSummary = summarizeJobLog(trailingPemLog, {
+      maxChars: 1800,
+      contextLines: 5,
+      traceTruncated: true,
+    });
+    const trailingSerialized = JSON.stringify(trailingPemSummary);
+    assert.equal(trailingSerialized.includes(SYNTH_PEM_BODY), false);
+    assert.equal(trailingSerialized.includes("unterminated-synthetic-key-body-999"), false);
+    assert.deepEqual(trailingPemSummary.failed_tests, ["tests/test_keep.py::test_before_pem"]);
+
+    // Quoted grep mentioning BEGIN marker on a non-header line does NOT wipe following failure
+    const grepBeginLog = [
+      `$ grep "${SYNTH_PEM_BEGIN}" src/`,
+      "FAILED tests/test_after_grep.py::test_survives",
+    ].join("\n");
+    const grepBeginSummary = summarizeJobLog(grepBeginLog, {
+      maxChars: 1800,
+      contextLines: 3,
+      traceTruncated: true,
+    });
+    assert.deepEqual(grepBeginSummary.failed_tests, ["tests/test_after_grep.py::test_survives"]);
+
+    // 8. Custom mask rule straddling the 4096-char scan cut masks failed_tests before capping
+    const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-4096-"));
+    tempDirs.push(maskDir);
+    const maskCfg = path.join(maskDir, "mask.json");
+    fs.writeFileSync(
+      maskCfg,
+      JSON.stringify({
+        rules: [
+          {
+            id: "split-secret",
+            type: "regex",
+            pattern: "SECRET_SPLIT_[0-9]+_END",
+            replacement: "[SPLIT_MASKED]",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const engine = createMaskingEngine({ enabled: true, configPath: maskCfg });
+    assert.ok(engine);
+    const splitSecret = "SECRET_SPLIT_1234567890_END";
+    const longTestLine = `FAILED tests/t.py::test_${"a".repeat(4096 - 24 - 12)}${splitSecret}`;
+    const longSummary = summarizeJobLog(longTestLine, {
+      maxChars: 1800,
+      contextLines: 2,
+      maskValue: v => engine.maskValue(v),
+    });
+    assert.equal(longSummary.failed_tests.length, 1);
+    assert.equal(longSummary.failed_tests[0].includes("SECRET_SPLIT_"), false);
+    assert.ok(longSummary.failed_tests[0].includes("[SPLIT_MASKED]"));
+  });
+
+  it("analyzes >500 test cases live, marks partial persisted history, finds prior baseline past 20 newer greens, rejects future default-branch baselines, masks SHAs, and preserves build_error in overall category", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-big-"));
+    tempDirs.push(stateDir);
+    const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-sha-"));
+    tempDirs.push(maskDir);
+    const maskCfg = path.join(maskDir, "mask.json");
+    fs.writeFileSync(
+      maskCfg,
+      JSON.stringify({
+        rules: [
+          {
+            id: "sha",
+            type: "regex",
+            pattern: "SHA_SENSITIVE_[0-9]+",
+            replacement: "[MASKED_SHA]",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const shaEngine = createMaskingEngine({ enabled: true, configPath: maskCfg });
+    assert.ok(shaEngine);
+
+    let reportPhase = 1;
+    let diagMode: "build_and_flaky" | "flaky_only" | "future_default_only" = "build_and_flaky";
+
+    setupMockEnv(
+      url => {
+        const u = new URL(url);
+        const p = u.pathname;
+        // >500 test cases report (500 passing + 1 failing at index 501)
+        if (p.endsWith("/pipelines") && u.searchParams.get("ref") === "big-suite") {
+          if (reportPhase === 1) {
+            return makeMockResponse([
+              {
+                id: 50,
+                iid: 50,
+                project_id: 7,
+                sha: "s50",
+                ref: "big-suite",
+                status: "failed",
+                created_at: "2026-12-30T01:00:00Z",
+                updated_at: "2026-12-30T01:01:00Z",
+                web_url: "https://gitlab.example.test/p/-/pipelines/50",
+              },
+            ]);
+          }
+          return makeMockResponse([
+            {
+              id: 51,
+              iid: 51,
+              project_id: 7,
+              sha: "s51",
+              ref: "big-suite",
+              status: "success",
+              created_at: "2026-12-30T02:00:00Z",
+              updated_at: "2026-12-30T02:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/51",
+            },
+          ]);
+        }
+        if (p.endsWith("/pipelines/50/test_report")) {
+          const cases = Array.from({ length: 500 }, (_, i) => ({
+            status: "success",
+            name: `pass_${i}`,
+            classname: "LargeSuite",
+          }));
+          cases.push({ status: "failed", name: "fail_501", classname: "LargeSuite" });
+          return makeMockResponse({ test_suites: [{ name: "unit", test_cases: cases }] });
+        }
+        if (p.endsWith("/pipelines/51/test_report")) {
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "unit",
+                test_cases: [{ status: "success", name: "fail_501", classname: "LargeSuite" }],
+              },
+            ],
+          });
+        }
+
+        // diagnose_failed_pipeline scenarios
+        if (p.endsWith("/pipelines/200")) {
+          return makeMockResponse({
+            id: 200,
+            iid: 20,
+            project_id: 7,
+            sha: "SHA_SENSITIVE_200",
+            ref: "feat/old",
+            status: "failed",
+            source: "push",
+            created_at: "2026-12-31T02:00:00Z",
+            updated_at: "2026-12-31T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/200",
+          });
+        }
+        if (p.endsWith("/pipelines/200/jobs")) {
+          if (diagMode === "flaky_only") {
+            return makeMockResponse([
+              {
+                id: 2,
+                status: "failed",
+                stage: "test",
+                name: "pytest",
+                ref: "feat/old",
+                tag: false,
+                created_at: "2026-12-31T02:00:10Z",
+                allow_failure: false,
+                failure_reason: "script_failure",
+                web_url: "https://gitlab.example.test/p/-/jobs/2",
+              },
+            ]);
+          }
+          return makeMockResponse([
+            {
+              id: 1,
+              status: "failed",
+              stage: "build",
+              name: "tsc",
+              ref: "feat/old",
+              tag: false,
+              created_at: "2026-12-31T02:00:00Z",
+              allow_failure: false,
+              failure_reason: "script_failure",
+              web_url: "https://gitlab.example.test/p/-/jobs/1",
+            },
+            {
+              id: 2,
+              status: "failed",
+              stage: "test",
+              name: "pytest",
+              ref: "feat/old",
+              tag: false,
+              created_at: "2026-12-31T02:00:10Z",
+              allow_failure: false,
+              failure_reason: "script_failure",
+              web_url: "https://gitlab.example.test/p/-/jobs/2",
+            },
+          ]);
+        }
+        if (p.endsWith("/jobs/1/trace")) {
+          return makeMockResponse(
+            "src/a.ts(1,1): error TS2322: bad\nERROR: Job failed: exit code 2",
+            {
+              isText: true,
+            }
+          );
+        }
+        if (p.endsWith("/jobs/2/trace")) {
+          return makeMockResponse(
+            "FAILED tests/test_flaky.py::test_unstable\nERROR: Job failed: exit code 1",
+            {
+              isText: true,
+            }
+          );
+        }
+        if (
+          p.endsWith("/pipelines") &&
+          u.searchParams.get("status") === "success" &&
+          u.searchParams.get("ref") === "feat/old"
+        ) {
+          if (diagMode === "future_default_only") {
+            return makeMockResponse([]);
+          }
+          const page = Number(u.searchParams.get("page") || "1");
+          if (page === 1) {
+            return makeMockResponse(
+              Array.from({ length: 20 }, (_, i) => ({
+                id: 220 - i,
+                iid: 220 - i,
+                project_id: 7,
+                sha: `SHA_NEWER_${220 - i}`,
+                ref: "feat/old",
+                status: "success",
+                created_at: "2026-12-31T03:00:00Z",
+                updated_at: "2026-12-31T03:01:00Z",
+                web_url: `https://gitlab.example.test/p/-/pipelines/${220 - i}`,
+              }))
+            );
+          }
+          return makeMockResponse([
+            {
+              id: 190,
+              iid: 19,
+              project_id: 7,
+              sha: "SHA_SENSITIVE_190",
+              ref: "feat/old",
+              status: "success",
+              created_at: "2026-12-31T01:00:00Z",
+              updated_at: "2026-12-31T01:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/190",
+            },
+          ]);
+        }
+        if (
+          p.endsWith("/pipelines") &&
+          u.searchParams.get("status") === "success" &&
+          u.searchParams.get("ref") === "main"
+        ) {
+          // Only a FUTURE default-branch pipeline (id 250, created after 200)
+          return makeMockResponse([
+            {
+              id: 250,
+              iid: 25,
+              project_id: 7,
+              sha: "SHA_FUTURE_250",
+              ref: "main",
+              status: "success",
+              created_at: "2026-12-31T05:00:00Z",
+              updated_at: "2026-12-31T05:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/250",
+            },
+          ]);
+        }
+        if (p.endsWith("/pipelines")) {
+          return makeMockResponse([
+            {
+              id: 200,
+              iid: 20,
+              project_id: 7,
+              sha: "SHA_SENSITIVE_200",
+              ref: "feat/old",
+              status: "failed",
+              created_at: "2026-12-31T02:00:00Z",
+              updated_at: "2026-12-31T02:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/200",
+            },
+            {
+              id: 199,
+              iid: 19,
+              project_id: 7,
+              sha: "s199",
+              ref: "feat/old",
+              status: "success",
+              created_at: "2026-12-31T01:30:00Z",
+              updated_at: "2026-12-31T01:31:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/199",
+            },
+            {
+              id: 198,
+              iid: 18,
+              project_id: 7,
+              sha: "s198",
+              ref: "feat/old",
+              status: "failed",
+              created_at: "2026-12-31T01:00:00Z",
+              updated_at: "2026-12-31T01:01:00Z",
+              web_url: "https://gitlab.example.test/p/-/pipelines/198",
+            },
+          ]);
+        }
+        if (p.endsWith("/test_report")) {
+          const isPass = p.includes("/199/");
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "pytest",
+                test_cases: [
+                  {
+                    status: isPass ? "success" : "failed",
+                    name: "test_unstable",
+                    classname: "tests.test_flaky",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        if (p.endsWith("/repository/compare")) return makeMockResponse({ commits: [], diffs: [] });
+        if (p.endsWith("/variables") || p.endsWith("/jobs")) return makeMockResponse([]);
+        return makeMockResponse({}, { status: 404 });
+      },
+      { stateDir, defaultBranch: "main" }
+    );
+
+    // 1. Live analysis sees all 501 cases and captures fail_501; persistence caps disk copy & marks it
+    const live501 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "7", ref: "big-suite", window_pipelines: 5, min_flip_count: 1 },
+        })
+      ).content[0].text
+    );
+    assert.equal(live501.summary.total_unique_tests, 501);
+    assert.equal(live501.summary.new_regression_count, 1);
+    assert.equal(live501.summary.history_truncated, false);
+    assert.equal(live501.new_regressions[0].name, "fail_501");
+
+    // Next call loads pipeline 50 from disk: fail_501 was prioritized and flips -> known_flaky,
+    // AND summary explicitly reports history_truncated=true + truncated_pipelines_count=1.
+    reportPhase = 2;
+    const fromDisk = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "7", ref: "big-suite", window_pipelines: 5, min_flip_count: 1 },
+        })
+      ).content[0].text
+    );
+    assert.equal(fromDisk.summary.history_truncated, true);
+    assert.equal(fromDisk.summary.truncated_pipelines_count, 1);
+    assert.equal(fromDisk.flaky_tests.length, 1);
+    assert.equal(fromDisk.flaky_tests[0].name, "fail_501");
+
+    // 2. Prior same-ref green 190 found past 20 newer greens, both SHAs masked, build_error + known_flaky -> mixed
+    const diagMixed = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          { name: "diagnose_failed_pipeline", arguments: { project_id: "7", pipeline_id: 200 } },
+          { maskValue: v => shaEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(diagMixed.baseline_diff.baseline_source, "same_ref");
+    assert.equal(diagMixed.baseline_diff.baseline_pipeline.id, 190);
+    assert.equal(diagMixed.pipeline.sha, "[MASKED_SHA]");
+    assert.equal(diagMixed.baseline_diff.baseline_pipeline.sha, "[MASKED_SHA]");
+    assert.equal(diagMixed.flaky_context.classified_failures.length, 1);
+    assert.equal(diagMixed.flaky_context.classified_failures[0].classification, "known_flaky");
+    assert.equal(diagMixed.likely_category, "mixed");
+
+    // 3. When ONLY the flaky test job failed -> deduplicated to 1 failure and likely_category = known_flaky
+    diagMode = "flaky_only";
+    const diagFlaky = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          { name: "diagnose_failed_pipeline", arguments: { project_id: "7", pipeline_id: 200 } },
+          { maskValue: v => shaEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(diagFlaky.flaky_context.classified_failures.length, 1);
+    assert.equal(diagFlaky.likely_category, "known_flaky");
+
+    // 4. Default-branch fallback rejects future pipeline 250 -> baseline_source = none
+    diagMode = "future_default_only";
+    const diagNoFuture = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: { project_id: "7", pipeline_id: 200 },
+        })
+      ).content[0].text
+    );
+    assert.equal(diagNoFuture.baseline_diff.baseline_source, "none");
+    assert.equal(diagNoFuture.baseline_diff.baseline_pipeline, null);
   });
 
   it("get_flaky_tests persists scrubbed history when GITLAB_MCP_STATE_DIR is set, skips local state on 403, and stops on duplicate pages", async () => {

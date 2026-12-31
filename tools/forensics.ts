@@ -87,6 +87,7 @@ const fetch: FetchFn = (input, init) => requireDeps().getFetch()(input, init);
 
 const MAX_JOB_PAGES = 5;
 const MAX_PIPELINE_PAGES = 5;
+const MAX_BASELINE_PIPELINE_PAGES = 10;
 const MAX_VARIABLE_PAGES = 5;
 const MAX_CHANGED_FILES = 50;
 const JOB_FETCH_CONCURRENCY = 3;
@@ -298,15 +299,19 @@ async function fetchPipelinesPaginated(
     readonly ref?: string;
     readonly status?: string;
     readonly limit: number;
+    readonly perPage?: number;
+    readonly maxPages?: number;
     readonly finishedOnly?: boolean;
+    readonly predicate?: (pipeline: GitLabPipeline) => boolean;
     readonly signal?: AbortSignal;
   }
 ): Promise<GitLabPipeline[]> {
   const collected: GitLabPipeline[] = [];
   const seenIds = new Set<string>();
-  const perPage = Math.min(100, Math.max(20, options.limit));
+  const perPage = Math.min(100, Math.max(20, options.perPage ?? options.limit));
+  const maxPages = options.maxPages ?? MAX_PIPELINE_PAGES;
 
-  for (let page = 1; page <= MAX_PIPELINE_PAGES && collected.length < options.limit; page += 1) {
+  for (let page = 1; page <= maxPages && collected.length < options.limit; page += 1) {
     const url = new URL(`${getEffectiveApiUrl()}/projects/${encodedProjectId}/pipelines`);
     url.searchParams.set("per_page", String(perPage));
     url.searchParams.set("page", String(page));
@@ -336,17 +341,23 @@ async function fetchPipelinesPaginated(
       if (options.finishedOnly && pipeline.status !== "success" && pipeline.status !== "failed") {
         continue;
       }
+      if (options.predicate && !options.predicate(pipeline)) {
+        continue;
+      }
       collected.push(pipeline);
       if (collected.length >= options.limit) {
         break;
       }
     }
 
-    if (!sawNewId || batch.length < perPage) {
+    if (!sawNewId) {
       break;
     }
     const nextPage = response.headers.get("x-next-page");
     if (nextPage === "") {
+      break;
+    }
+    if (nextPage === null && batch.length < Math.min(perPage, 20)) {
       break;
     }
   }
@@ -596,12 +607,53 @@ function extractTestCaseOutcomes(
         status,
         infraError,
       });
-      if (outcomes.length >= MAX_STORED_OUTCOMES_PER_PIPELINE) {
-        return outcomes;
-      }
     }
   }
   return outcomes;
+}
+
+/**
+ * Applies the per-pipeline storage bound only when persisting flaky history to disk.
+ * Prioritizes all failing outcomes and any test key that has ever failed in the window
+ * so flaky transitions are preserved ahead of passing-only cases, and marks truncated
+ * snapshots explicitly via `outcomesTruncated: true`.
+ */
+function capObservationsForStorage(
+  observations: readonly PipelineTestObservation[],
+  maxPerPipeline: number
+): PipelineTestObservation[] {
+  const everFailedKeys = new Set<string>();
+  for (const obs of observations) {
+    for (const outcome of obs.outcomes) {
+      if (outcome.status === "fail") {
+        everFailedKeys.add(outcome.key);
+      }
+    }
+  }
+
+  return observations.map(obs => {
+    if (obs.outcomes.length <= maxPerPipeline) {
+      return obs;
+    }
+    const priority: PipelineTestCaseOutcome[] = [];
+    const passingOnly: PipelineTestCaseOutcome[] = [];
+    for (const outcome of obs.outcomes) {
+      if (outcome.status === "fail" || everFailedKeys.has(outcome.key)) {
+        priority.push(outcome);
+      } else {
+        passingOnly.push(outcome);
+      }
+    }
+    const kept =
+      priority.length >= maxPerPipeline
+        ? priority.slice(0, maxPerPipeline)
+        : [...priority, ...passingOnly.slice(0, maxPerPipeline - priority.length)];
+    return {
+      ...obs,
+      outcomes: kept,
+      outcomesTruncated: true,
+    };
+  });
 }
 
 interface FlakyAnalysisBundle {
@@ -611,6 +663,8 @@ interface FlakyAnalysisBundle {
   readonly pipelinesWithTestReports: number;
   readonly pipelinesAnalyzed: number;
   readonly stateSource: "api_only" | "api_and_local_state";
+  readonly historyTruncated: boolean;
+  readonly truncatedPipelinesCount: number;
   readonly stateWarning?: string;
 }
 
@@ -624,7 +678,8 @@ function isValidStoredObservation(value: unknown): value is PipelineTestObservat
     Number.isFinite(candidate.pipelineId) &&
     typeof candidate.sha === "string" &&
     typeof candidate.ref === "string" &&
-    Array.isArray(candidate.outcomes)
+    Array.isArray(candidate.outcomes) &&
+    (candidate.outcomesTruncated === undefined || typeof candidate.outcomesTruncated === "boolean")
   );
 }
 
@@ -735,7 +790,7 @@ async function analyzeFlakyTestsInternal(
         store.writeJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey, {
           project_id: effectiveProjectId,
           ref: ref ?? null,
-          observations: merged,
+          observations: capObservationsForStorage(merged, MAX_STORED_OUTCOMES_PER_PIPELINE),
         });
       }
 
@@ -753,8 +808,12 @@ async function analyzeFlakyTestsInternal(
 
   const classification = classifyFlakyHistory(allObservations, minFlipCount);
   const observationsByPipelineId = new Map<number, PipelineTestObservation>();
+  let truncatedPipelinesCount = 0;
   for (const obs of allObservations) {
     observationsByPipelineId.set(obs.pipelineId, obs);
+    if (obs.outcomesTruncated) {
+      truncatedPipelinesCount += 1;
+    }
   }
   return {
     classification,
@@ -763,6 +822,8 @@ async function analyzeFlakyTestsInternal(
     pipelinesWithTestReports,
     pipelinesAnalyzed: allObservations.length,
     stateSource,
+    historyTruncated: truncatedPipelinesCount > 0,
+    truncatedPipelinesCount,
     ...(stateWarning ? { stateWarning } : {}),
   };
 }
@@ -808,17 +869,22 @@ async function computeLastGreenBaselineDiff(
   context: ToolCallContext
 ): Promise<BaselineDiffPayload> {
   const currentId = parseNumericId(currentPipeline.id);
+  const currentCreatedMs = Date.parse(currentPipeline.created_at);
   const maskValue = context.maskValue;
 
-  const findPriorGreen = (candidates: readonly GitLabPipeline[]): GitLabPipeline | undefined =>
-    candidates.find(p => {
-      const pid = parseNumericId(p.id);
-      return (
-        pid > 0 &&
-        pid !== currentId &&
-        (pid < currentId || p.created_at <= currentPipeline.created_at)
-      );
-    });
+  const isPriorPipeline = (p: GitLabPipeline): boolean => {
+    const pid = parseNumericId(p.id);
+    if (pid <= 0 || pid === currentId) {
+      return false;
+    }
+    const pCreatedMs = Date.parse(p.created_at);
+    if (Number.isFinite(currentCreatedMs) && Number.isFinite(pCreatedMs)) {
+      if (pCreatedMs !== currentCreatedMs) {
+        return pCreatedMs < currentCreatedMs;
+      }
+    }
+    return pid < currentId;
+  };
 
   let baselineSource: "same_ref" | "default_branch" | "none" = "none";
   let baseline: GitLabPipeline | undefined;
@@ -826,10 +892,13 @@ async function computeLastGreenBaselineDiff(
   const sameRefGreens = await fetchPipelinesPaginated(encodedProjectId, {
     ref: currentPipeline.ref,
     status: "success",
-    limit: 20,
+    limit: 1,
+    perPage: 100,
+    maxPages: MAX_BASELINE_PIPELINE_PAGES,
+    predicate: isPriorPipeline,
     signal: context.signal,
   });
-  baseline = findPriorGreen(sameRefGreens);
+  baseline = sameRefGreens[0];
   if (baseline) {
     baselineSource = "same_ref";
   } else {
@@ -842,10 +911,13 @@ async function computeLastGreenBaselineDiff(
         const defaultGreens = await fetchPipelinesPaginated(encodedProjectId, {
           ref: defaultBranch,
           status: "success",
-          limit: 20,
+          limit: 1,
+          perPage: 100,
+          maxPages: MAX_BASELINE_PIPELINE_PAGES,
+          predicate: isPriorPipeline,
           signal: context.signal,
         });
-        baseline = defaultGreens.find(p => parseNumericId(p.id) !== currentId);
+        baseline = defaultGreens[0];
         if (baseline) {
           baselineSource = "default_branch";
         }
@@ -1006,7 +1078,7 @@ async function computeLastGreenBaselineDiff(
     baseline_source: baselineSource,
     baseline_pipeline: {
       id: baselineId,
-      sha: baseline.sha,
+      sha: scrubAndMaskForensicsValue(baseline.sha, maskValue),
       ref: scrubAndMaskForensicsValue(baseline.ref, maskValue),
       web_url: scrubAndMaskForensicsValue(baseline.web_url, maskValue),
       created_at: baseline.created_at,
@@ -1023,30 +1095,177 @@ async function computeLastGreenBaselineDiff(
   };
 }
 
-function matchTestClassification(
-  testName: string,
-  byKey: ReadonlyMap<string, ClassifiedTestRecord>
-): ClassifiedTestRecord | undefined {
-  const direct = byKey.get(testName);
-  if (direct) {
-    return direct;
+interface TestIdentityCandidate {
+  readonly key: string;
+  readonly name: string;
+  readonly classname: string | null;
+  readonly file: string | null;
+}
+
+interface ParsedLogTestIdentity {
+  readonly full: string;
+  readonly leaf: string;
+  readonly dottedScope: string | null;
+  readonly fileScope: string | null;
+  readonly tailWithoutFirst: string | null;
+}
+
+function normalizeModulePath(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replaceAll("\\", "/")
+    .replace(/^\.\//, "")
+    .replace(/\.(?:py|tsx?|jsx?|mjs|cjs|java|kt|go)$/, "")
+    .replaceAll("/", ".");
+}
+
+function stripTrailingCallParens(value: string): string {
+  return value.endsWith("()") ? value.slice(0, -2) : value;
+}
+
+function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
+  // MaskingEngine's default IPv6 rule replaces `::` with `[IP address]`; restore
+  // it only between non-whitespace characters for framework identity matching.
+  let normalized = rawTestName
+    .trim()
+    .toLowerCase()
+    .replace(/([^\s])\[ip address\]([^\s])/gi, "$1::$2");
+
+  // Strip Maven line suffix such as `com.example.OrderTest.createsInvoice:44`
+  const colonIdx = normalized.lastIndexOf(":");
+  if (
+    colonIdx > 0 &&
+    normalized.charCodeAt(colonIdx - 1) !== 58 &&
+    /^\d+$/.test(normalized.slice(colonIdx + 1))
+  ) {
+    normalized = normalized.slice(0, colonIdx);
   }
-  const needle = testName.trim().toLowerCase();
-  if (!needle) {
+
+  if (normalized.includes("::")) {
+    const parts = normalized.split("::").filter(Boolean);
+    const leaf = stripTrailingCallParens(parts[parts.length - 1] ?? normalized);
+    const scopeParts = parts.slice(0, -1);
+    return {
+      full: normalized,
+      leaf,
+      dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
+      fileScope: scopeParts[0] ? normalizeModulePath(scopeParts[0]) : null,
+      tailWithoutFirst: parts.length > 2 ? parts.slice(1).join("::") : null,
+    };
+  }
+
+  if (normalized.includes(" > ")) {
+    const parts = normalized
+      .split(" > ")
+      .map(p => p.trim())
+      .filter(Boolean);
+    const leaf = stripTrailingCallParens(parts[parts.length - 1] ?? normalized);
+    const scopeParts = parts.slice(0, -1);
+    return {
+      full: normalized,
+      leaf,
+      dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
+      fileScope: scopeParts[0] ? normalizeModulePath(scopeParts[0]) : null,
+      tailWithoutFirst: parts.length > 1 ? parts.slice(1).join(" > ") : null,
+    };
+  }
+
+  if (!normalized.includes(" ") && !normalized.includes("/") && normalized.includes(".")) {
+    const lastDot = normalized.lastIndexOf(".");
+    const scope = normalized.slice(0, lastDot);
+    const leaf = stripTrailingCallParens(normalized.slice(lastDot + 1));
+    return {
+      full: normalized,
+      leaf,
+      dottedScope: normalizeModulePath(scope),
+      fileScope: null,
+      tailWithoutFirst: null,
+    };
+  }
+
+  return {
+    full: normalized,
+    leaf: stripTrailingCallParens(normalized),
+    dottedScope: null,
+    fileScope: null,
+    tailWithoutFirst: null,
+  };
+}
+
+function scopesCompatible(logScope: string, candidateScope: string): boolean {
+  if (logScope === candidateScope) {
+    return true;
+  }
+  return candidateScope.endsWith(`.${logScope}`) || logScope.endsWith(`.${candidateScope}`);
+}
+
+function matchTestIdentity<T extends TestIdentityCandidate>(
+  testName: string,
+  candidates: readonly T[]
+): T | undefined {
+  const trimmed = testName.trim();
+  if (!trimmed || candidates.length === 0) {
     return undefined;
   }
-  for (const record of byKey.values()) {
-    const keyLower = record.test_key.toLowerCase();
-    const nameLower = record.name.toLowerCase();
-    if (keyLower === needle || nameLower === needle || keyLower.endsWith(`::${needle}`)) {
-      return record;
+  const logId = parseLogTestIdentity(trimmed);
+  let weakFallback: T | undefined;
+
+  for (const candidate of candidates) {
+    const keyLower = candidate.key.toLowerCase();
+    const recName = stripTrailingCallParens(candidate.name.trim().toLowerCase());
+    const recClass = candidate.classname ? normalizeModulePath(candidate.classname) : null;
+    const recFile = candidate.file ? normalizeModulePath(candidate.file) : null;
+
+    if (
+      keyLower === logId.full ||
+      keyLower.endsWith(`::${logId.full}`) ||
+      recName === logId.full ||
+      (logId.full.includes(" > ") && recName === logId.full.replaceAll(" > ", " "))
+    ) {
+      return candidate;
+    }
+
+    if (logId.tailWithoutFirst && recName === logId.tailWithoutFirst) {
+      if (
+        !logId.fileScope ||
+        (recClass && scopesCompatible(logId.fileScope, recClass)) ||
+        (recFile && scopesCompatible(logId.fileScope, recFile))
+      ) {
+        return candidate;
+      }
+    }
+
+    if (recName === logId.leaf) {
+      if (logId.dottedScope) {
+        if (
+          (recClass &&
+            (scopesCompatible(logId.dottedScope, recClass) ||
+              (logId.fileScope && scopesCompatible(logId.fileScope, recClass)))) ||
+          (recFile && logId.fileScope && scopesCompatible(logId.fileScope, recFile))
+        ) {
+          return candidate;
+        }
+        // Only fall back to bare leaf name when the report record has no scope metadata
+        // that contradicts the log scope.
+        if (!recClass && !recFile && !weakFallback) {
+          weakFallback = candidate;
+        }
+      } else if (!weakFallback) {
+        weakFallback = candidate;
+      }
     }
   }
-  return undefined;
+
+  return weakFallback;
 }
 
 function isInfraClassification(c: ForensicsClassification): boolean {
   return c === "oom" || c === "timeout" || c === "runner_error";
+}
+
+function isIndependentRegressionClassification(c: ForensicsClassification): boolean {
+  return c === "build_error" || c === "docker_error" || c === "script_error";
 }
 
 function deriveOverallRootCause(
@@ -1057,6 +1276,8 @@ function deriveOverallRootCause(
   for (const c of jobClassifications) {
     if (isInfraClassification(c)) {
       categories.add("infra_error");
+    } else if (isIndependentRegressionClassification(c)) {
+      categories.add("new_regression");
     }
   }
   for (const m of flakyMatches) {
@@ -1184,21 +1405,24 @@ async function diagnoseFailedPipelineInternal(
     readonly total_runs: number;
     readonly source: "test_report" | "job_log";
   }> = [];
-  const seenFailureNames = new Set<string>();
+  const seenReportKeys = new Set<string>();
+  const seenLogIdentities = new Set<string>();
 
   if (flakyBundle) {
     // 1. Matches from the target pipeline's own test report (works even if newer pipelines ran since)
     const targetObs = flakyBundle.observationsByPipelineId.get(pipelineId);
+    const targetFailingOutcomes: PipelineTestCaseOutcome[] = [];
     if (targetObs) {
       for (const outcome of targetObs.outcomes) {
         if (outcome.status !== "fail") {
           continue;
         }
         const keyLower = outcome.key.toLowerCase();
-        if (seenFailureNames.has(keyLower)) {
+        if (seenReportKeys.has(keyLower)) {
           continue;
         }
-        seenFailureNames.add(keyLower);
+        seenReportKeys.add(keyLower);
+        targetFailingOutcomes.push(outcome);
         const rec = flakyBundle.classification.by_key.get(outcome.key);
         if (rec) {
           classifiedFailures.push({
@@ -1219,28 +1443,53 @@ async function diagnoseFailedPipelineInternal(
         }
       }
     }
-    // 2. Cross-reference failed test names extracted from job logs
+
+    const classifiedCandidates: Array<
+      TestIdentityCandidate & { readonly record: ClassifiedTestRecord }
+    > = [];
+    for (const record of flakyBundle.classification.by_key.values()) {
+      classifiedCandidates.push({
+        key: record.test_key,
+        name: record.name,
+        classname: record.classname,
+        file: record.file,
+        record,
+      });
+    }
+
+    // 2. Cross-reference failed test names extracted from job logs (deduplicated against
+    //    normalized report keys so one test is never reported twice with conflicting labels)
     for (const jobSummary of jobSummaries) {
       if (!("failed_tests" in jobSummary)) {
         continue;
       }
       for (const testName of jobSummary.failed_tests) {
-        const lower = testName.toLowerCase();
-        if (seenFailureNames.has(lower)) {
+        const logKey = parseLogTestIdentity(testName).full;
+        if (seenLogIdentities.has(logKey)) {
           continue;
         }
-        const match = matchTestClassification(testName, flakyBundle.classification.by_key);
+        // Already covered by the target pipeline's own test report?
+        if (matchTestIdentity(testName, targetFailingOutcomes)) {
+          seenLogIdentities.add(logKey);
+          continue;
+        }
+        const match = matchTestIdentity(testName, classifiedCandidates);
         if (match) {
-          seenFailureNames.add(lower);
+          const matchedReportKey = match.record.test_key.toLowerCase();
+          seenLogIdentities.add(logKey);
+          if (seenReportKeys.has(matchedReportKey)) {
+            continue;
+          }
+          seenReportKeys.add(matchedReportKey);
           classifiedFailures.push({
             test_name: testName,
-            classification: match.classification,
-            flip_count: match.flip_count,
-            total_runs: match.total_runs,
+            classification: match.record.classification,
+            flip_count: match.record.flip_count,
+            total_runs: match.record.total_runs,
             source: "job_log",
           });
         } else if (!isInfraClassification(jobSummary.classification)) {
-          seenFailureNames.add(lower);
+          seenLogIdentities.add(logKey);
           classifiedFailures.push({
             test_name: testName,
             classification: "new_regression",
@@ -1263,10 +1512,10 @@ async function diagnoseFailedPipelineInternal(
     project_id: scrubAndMaskForensicsValue(effectiveProjectId, maskValue),
     pipeline: {
       id: pipelineId,
-      sha: pipeline.sha,
+      sha: scrubAndMaskForensicsValue(pipeline.sha, maskValue),
       ref: scrubAndMaskForensicsValue(pipeline.ref, maskValue),
       status: pipeline.status,
-      source: pipeline.source ?? null,
+      source: pipeline.source ? scrubAndMaskForensicsValue(pipeline.source, maskValue) : null,
       web_url: scrubAndMaskForensicsValue(pipeline.web_url, maskValue),
       created_at: pipeline.created_at,
       updated_at: pipeline.updated_at,
@@ -1279,6 +1528,10 @@ async function diagnoseFailedPipelineInternal(
     flaky_context: flakyBundle
       ? {
           state_source: flakyBundle.stateSource,
+          history_truncated: flakyBundle.historyTruncated,
+          ...(flakyBundle.truncatedPipelinesCount > 0
+            ? { truncated_pipelines_count: flakyBundle.truncatedPipelinesCount }
+            : {}),
           pipelines_analyzed: flakyBundle.pipelinesAnalyzed,
           pipelines_with_test_reports: flakyBundle.pipelinesWithTestReports,
           classified_failures: classifiedFailures.slice(0, 50),
@@ -1323,6 +1576,10 @@ async function getFlakyTestsInternal(
       new_regression_count: bundle.classification.new_regressions.length,
       infra_error_count: bundle.classification.infra_errors.length,
       state_source: bundle.stateSource,
+      history_truncated: bundle.historyTruncated,
+      ...(bundle.truncatedPipelinesCount > 0
+        ? { truncated_pipelines_count: bundle.truncatedPipelinesCount }
+        : {}),
       ...(bundle.stateWarning ? { state_warning: bundle.stateWarning } : {}),
     },
     flaky_tests: bundle.classification.flaky_tests,

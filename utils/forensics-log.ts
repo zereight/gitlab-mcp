@@ -44,6 +44,11 @@ const SECTION_MARKER_PATTERN = RE2JS.compile(
   "^section_(start|end):\\d+:([^\\[\\s]+)(?:\\[[^\\]]*\\])?(.*)$"
 );
 
+// GitLab Runner FF_TIMESTAMPS stream prefix (e.g. `2026-05-01T10:00:00.123456Z 01O `)
+const GITLAB_STREAM_PREFIX_PATTERN = RE2JS.compile(
+  "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})\\s+[0-9a-fA-F]{2}[OE]\\+?\\s+"
+);
+
 // Leading timestamps (including GitLab FF_TIMESTAMPS stream prefix like `00O `) stripped when deduplicating
 const TIMESTAMP_PREFIX_PATTERN = RE2JS.compile(
   "^\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?\\s+(?:[0-9a-fA-F]{2}[OE]\\+?\\s+)?|^\\[?\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\]?\\s+"
@@ -80,7 +85,8 @@ const DOCKER_ERROR_PATTERN = RE2JS.compile(
 
 // Test frameworks
 const GO_TEST_FAIL_PATTERN = RE2JS.compile("^---\\s+FAIL:\\s+(\\S+)");
-const GO_PKG_FAIL_PATTERN = RE2JS.compile("^FAIL\\s+(\\S+)\\s+(?:\\[build failed\\]|[0-9.]+s)");
+const GO_BUILD_FAIL_PATTERN = RE2JS.compile("^FAIL\\s+(\\S+)\\s+\\[build failed\\]");
+const GO_PKG_FAIL_PATTERN = RE2JS.compile("^FAIL\\s+(\\S+)\\s+[0-9.]+s");
 const GO_PANIC_PATTERN = RE2JS.compile("^panic:\\s+(.+)");
 
 const PYTEST_FAIL_PATTERN = RE2JS.compile("^(?:FAILED|ERROR)\\s+(\\S+::\\S+)");
@@ -312,9 +318,11 @@ export async function readBoundedJobTrace(
     }
     let chunk = rawChunk;
     let hitHardCap = false;
-    if (totalBytesRead + chunk.byteLength > hardDownloadCapBytes) {
+    if (totalBytesRead + chunk.byteLength >= hardDownloadCapBytes) {
       const allowed = Math.max(0, hardDownloadCapBytes - totalBytesRead);
-      chunk = chunk.subarray(0, allowed);
+      if (chunk.byteLength > allowed) {
+        chunk = chunk.subarray(0, allowed);
+      }
       hitHardCap = true;
     }
     totalBytesRead += chunk.byteLength;
@@ -378,12 +386,11 @@ export async function readBoundedJobTrace(
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let text = decoder.decode(finalBytes);
 
-  // Drop partial first line only when we actually discarded leading bytes.
+  // Discard the partial leading line in every case when bytes were dropped so a
+  // secret straddling the truncation boundary can never survive as a raw suffix.
   if (droppedLeadingBytes) {
     const firstNewline = text.indexOf("\n");
-    if (firstNewline !== -1 && firstNewline < text.length - 1) {
-      text = text.slice(firstNewline + 1);
-    }
+    text = firstNewline === -1 ? "" : text.slice(firstNewline + 1);
   }
 
   const reportedOriginal =
@@ -437,7 +444,11 @@ function parseSectionsFromAnsiFreeLog(withoutAnsi: string): ParsedJobLog {
       if (seg.length === 0) {
         continue;
       }
-      const trimmedLead = seg.startsWith("section_") ? seg : seg.trimStart();
+      const cleanedSeg = GITLAB_STREAM_PREFIX_PATTERN.matcher(seg).replaceFirst("");
+      if (cleanedSeg.length === 0) {
+        continue;
+      }
+      const trimmedLead = cleanedSeg.startsWith("section_") ? cleanedSeg : cleanedSeg.trimStart();
       if (trimmedLead.startsWith("section_start:") || trimmedLead.startsWith("section_end:")) {
         const m = SECTION_MARKER_PATTERN.matcher(trimmedLead);
         if (m.find()) {
@@ -463,7 +474,7 @@ function parseSectionsFromAnsiFreeLog(withoutAnsi: string): ParsedJobLog {
           continue;
         }
       }
-      visibleText = seg;
+      visibleText = cleanedSeg;
       visibleSection = sectionStack.length > 0 ? sectionStack[sectionStack.length - 1] : null;
     }
 
@@ -538,11 +549,27 @@ export function isInfraErrorText(text: string): boolean {
   );
 }
 
+function captureFullGroup(
+  pattern: RE2JS,
+  raw: string,
+  initialMatch: ReturnType<RE2JS["matcher"]>,
+  groupIndex: number
+): string | null {
+  if (raw.length <= MAX_LINE_SCAN_CHARS) {
+    return initialMatch.group(groupIndex);
+  }
+  const fullMatch = pattern.matcher(raw);
+  return fullMatch.find() ? fullMatch.group(groupIndex) : initialMatch.group(groupIndex);
+}
+
+const MAX_FAILED_TEST_NAME_CHARS = 8192;
+
 export function extractFailureSignals(
   lines: readonly ParsedLogLine[],
   failureReason?: string | null
 ): FailureExtractionResult {
   const anchors: FailureAnchor[] = [];
+  const pendingPytestAssertLines: number[] = [];
   const frameworks: string[] = [];
   const frameworkSet = new Set<string>();
   const failedTests: string[] = [];
@@ -642,12 +669,25 @@ export function extractFailureSignals(
     if (goTestMatch.find()) {
       hasTestFailure = true;
       addFramework("go_test");
-      const name = goTestMatch.group(1);
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(GO_TEST_FAIL_PATTERN, raw, goTestMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 80,
         category: "test_failure",
+        framework: "go_test",
+      });
+      continue;
+    }
+    if (GO_BUILD_FAIL_PATTERN.matcher(text).find()) {
+      hasBuildError = true;
+      addFramework("go_test");
+      anchors.push({
+        lineIndex: line.index,
+        priority: 75,
+        category: "build_error",
         framework: "go_test",
       });
       continue;
@@ -681,8 +721,10 @@ export function extractFailureSignals(
     if (pytestMatch.find()) {
       hasTestFailure = true;
       addFramework("pytest");
-      const name = pytestMatch.group(1);
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(PYTEST_FAIL_PATTERN, raw, pytestMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 80,
@@ -699,8 +741,11 @@ export function extractFailureSignals(
           category: "test_failure",
           framework: "pytest",
         });
+        continue;
       }
-      continue;
+      // Pytest prints `=== FAILURES ===` (`E   ...`) BEFORE `=== short test summary info ===`
+      // (`FAILED ...`). Retain candidate assertion lines until framework detection finishes.
+      pendingPytestAssertLines.push(line.index);
     }
 
     // Vitest (checked before Jest when " > " test path syntax is present)
@@ -708,8 +753,10 @@ export function extractFailureSignals(
     if (vitestFileMatch.find()) {
       hasTestFailure = true;
       addFramework("vitest");
-      const name = vitestFileMatch.group(1);
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(VITEST_FILE_PATTERN, raw, vitestFileMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 80,
@@ -722,8 +769,10 @@ export function extractFailureSignals(
     if (vitestTestMatch.find()) {
       hasTestFailure = true;
       addFramework("vitest");
-      const name = vitestTestMatch.group(1);
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(VITEST_TEST_PATTERN, raw, vitestTestMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 78,
@@ -748,11 +797,17 @@ export function extractFailureSignals(
     }
     const jestTestMatch = JEST_TEST_PATTERN.matcher(text);
     if (jestTestMatch.find()) {
+      const previewName = jestTestMatch.group(1);
+      if (!previewName || previewName.trim() === "Console") {
+        continue;
+      }
       hasTestFailure = true;
       addFramework("jest");
-      const name = jestTestMatch.group(1);
-      if (name && name.trim() !== "Console") {
-        addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(JEST_TEST_PATTERN, raw, jestTestMatch, 1);
+        if (name && name.trim() !== "Console") {
+          addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        }
       }
       anchors.push({
         lineIndex: line.index,
@@ -766,13 +821,16 @@ export function extractFailureSignals(
     // Node test runner
     const nodeTestMatch = NODE_TEST_FAIL_PATTERN.matcher(text);
     if (nodeTestMatch.find()) {
-      const name = nodeTestMatch.group(1);
-      if (name && name.trim().toLowerCase() === "failing tests:") {
+      const previewName = nodeTestMatch.group(1);
+      if (previewName && previewName.trim().toLowerCase() === "failing tests:") {
         continue;
       }
       hasTestFailure = true;
       addFramework("node_test");
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(NODE_TEST_FAIL_PATTERN, raw, nodeTestMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 80,
@@ -787,10 +845,12 @@ export function extractFailureSignals(
     if (gradleTestMatch.find()) {
       hasTestFailure = true;
       addFramework("gradle");
-      const cls = gradleTestMatch.group(1);
-      const method = gradleTestMatch.group(2);
-      if (cls && method) {
-        addUniqueCapped(failedTests, failedTestSet, `${cls} > ${method}`, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const cls = captureFullGroup(GRADLE_TEST_FAIL_PATTERN, raw, gradleTestMatch, 1);
+        const method = captureFullGroup(GRADLE_TEST_FAIL_PATTERN, raw, gradleTestMatch, 2);
+        if (cls && method) {
+          addUniqueCapped(failedTests, failedTestSet, `${cls} > ${method}`, MAX_FAILED_TESTS);
+        }
       }
       anchors.push({
         lineIndex: line.index,
@@ -820,8 +880,10 @@ export function extractFailureSignals(
     if (mavenTestMatch.find()) {
       hasTestFailure = true;
       addFramework("maven");
-      const name = mavenTestMatch.group(1);
-      if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      if (failedTests.length < MAX_FAILED_TESTS) {
+        const name = captureFullGroup(MAVEN_TEST_LINE_PATTERN, raw, mavenTestMatch, 1);
+        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+      }
       anchors.push({
         lineIndex: line.index,
         priority: 78,
@@ -863,6 +925,31 @@ export function extractFailureSignals(
     if (JOB_FAILED_PATTERN.matcher(text).find()) {
       hasScriptError = true;
       anchors.push({ lineIndex: line.index, priority: 60, category: "script_error" });
+    }
+  }
+
+  // Promote candidate Pytest assertion lines that appeared before the FAILED summary.
+  if (frameworkSet.has("pytest") && pendingPytestAssertLines.length > 0) {
+    const existingByLine = new Map<number, number>();
+    for (let i = 0; i < anchors.length; i += 1) {
+      existingByLine.set(anchors[i].lineIndex, i);
+    }
+    for (const lineIndex of pendingPytestAssertLines) {
+      const anchor: FailureAnchor = {
+        lineIndex,
+        priority: 70,
+        category: "test_failure",
+        framework: "pytest",
+      };
+      const existingIdx = existingByLine.get(lineIndex);
+      if (existingIdx !== undefined) {
+        if (anchors[existingIdx].priority < anchor.priority) {
+          anchors[existingIdx] = anchor;
+        }
+      } else {
+        existingByLine.set(lineIndex, anchors.length);
+        anchors.push(anchor);
+      }
     }
   }
 
@@ -975,7 +1062,9 @@ function resolveLastCommand(
 
   // Otherwise look up to the last non-cleanup failure anchor
   const maxAnchorLine =
-    anchors.length > 0 ? Math.max(...anchors.map(a => a.lineIndex)) : lines.length - 1;
+    anchors.length > 0
+      ? anchors.reduce((max, a) => (a.lineIndex > max ? a.lineIndex : max), 0)
+      : lines.length - 1;
   for (let i = Math.min(maxAnchorLine, lines.length - 1); i >= 0; i -= 1) {
     const line = lines[i];
     if (line.section && POST_FAILURE_SECTIONS.has(line.section)) {
@@ -1208,6 +1297,64 @@ function redactOrphanLeadingPemTail(text: string): string {
   return `${text.slice(0, cutStart)}[REDACTED_PEM_KEY]${text.slice(afterEnd)}`;
 }
 
+const MAX_PEM_LABEL_CHARS = 64;
+
+function isValidPemLabel(text: string, start: number, end: number): boolean {
+  if (end < start || end - start > MAX_PEM_LABEL_CHARS) {
+    return false;
+  }
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    const ok = (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 32;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Redacts an unterminated trailing PEM private key block whose END footer was
+ * removed by stream truncation (e.g. the 100 MiB hard download cap). Runs after
+ * `redactPemPrivateKeys` so every complete BEGIN..END pair is already scrubbed.
+ */
+function redactOrphanTrailingPem(text: string): string {
+  const BEGIN_PREFIX = "-----BEGIN ";
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const beginPos = text.indexOf(BEGIN_PREFIX, cursor);
+    if (beginPos === -1) {
+      return text;
+    }
+    const labelStart = beginPos + BEGIN_PREFIX.length;
+    const suffixPos = text.indexOf(PEM_END_SUFFIX, labelStart);
+    if (suffixPos === -1) {
+      return text;
+    }
+    if (!isValidPemLabel(text, labelStart, suffixPos)) {
+      cursor = labelStart;
+      continue;
+    }
+    const afterBegin = suffixPos + PEM_END_SUFFIX.length;
+    const nextNl = text.indexOf("\n", afterBegin);
+    const nextCr = text.indexOf("\r", afterBegin);
+    const lineBreak = nextNl === -1 ? nextCr : nextCr === -1 ? nextNl : Math.min(nextNl, nextCr);
+    if (lineBreak === -1) {
+      // Unterminated BEGIN on the final line of a truncated trace.
+      return `${text.slice(0, beginPos)}[REDACTED_PEM_KEY]`;
+    }
+    const restOfLine = text.slice(afterBegin, lineBreak).trim();
+    if (restOfLine.length === 0) {
+      // Recognized private-key header line with no matching END marker: redact to EOF.
+      return `${text.slice(0, beginPos)}[REDACTED_PEM_KEY]`;
+    }
+    cursor = afterBegin;
+  }
+
+  return text;
+}
+
 export function classifyFailureReason(failureReason?: string | null): ForensicsClassification {
   if (!failureReason) {
     return "unknown";
@@ -1235,7 +1382,10 @@ export function summarizeJobLog(rawLog: string, options: SummarizeJobLogOptions)
   const boundarySafeLog = options.traceTruncated
     ? redactOrphanLeadingPemTail(ansiFreeLog)
     : ansiFreeLog;
-  const pemSafeLog = redactPemPrivateKeys(boundarySafeLog);
+  const completePemSafeLog = redactPemPrivateKeys(boundarySafeLog);
+  const pemSafeLog = options.traceTruncated
+    ? redactOrphanTrailingPem(completePemSafeLog)
+    : completePemSafeLog;
   const parsed = parseSectionsFromAnsiFreeLog(pemSafeLog);
   const extracted = extractFailureSignals(parsed.lines, options.failureReason);
 
@@ -1257,13 +1407,19 @@ export function summarizeJobLog(rawLog: string, options: SummarizeJobLogOptions)
   const { excerpt, truncated: excerptTruncated } = truncateExcerpt(joinedExcerpt, options.maxChars);
 
   const scrubbedSection = extracted.failingSection
-    ? scrubAndMaskForensicsValue(extracted.failingSection, options.maskValue)
+    ? capLineLength(
+        scrubAndMaskForensicsValue(extracted.failingSection, options.maskValue),
+        MAX_EXCERPT_LINE_CHARS
+      )
     : null;
   const scrubbedCommand = extracted.lastCommand
-    ? scrubAndMaskForensicsValue(extracted.lastCommand, options.maskValue)
+    ? capLineLength(
+        scrubAndMaskForensicsValue(extracted.lastCommand, options.maskValue),
+        MAX_EXCERPT_LINE_CHARS
+      )
     : null;
   const scrubbedFailedTests = extracted.failedTests.map(name =>
-    scrubAndMaskForensicsValue(name, options.maskValue)
+    capLineLength(scrubAndMaskForensicsValue(name, options.maskValue), MAX_FAILED_TEST_NAME_CHARS)
   );
 
   const excerptBytes = Buffer.byteLength(excerpt, "utf8");
@@ -1312,6 +1468,7 @@ export interface PipelineTestObservation {
   readonly status: string;
   readonly createdAt: string;
   readonly outcomes: readonly PipelineTestCaseOutcome[];
+  readonly outcomesTruncated?: boolean;
 }
 
 export interface ClassifiedTestRecord {

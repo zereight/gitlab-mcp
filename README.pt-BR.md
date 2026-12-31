@@ -59,14 +59,14 @@
 | **Node.js** | `>=20.0.0` | Geralmente `>=24` | Node.js 20+ para stdio via `mcp-remote` |
 | **Licença** | MIT | Varia | Parte do GitLab |
 
-**Tamanho do `tools/list` (medido em 2026-12-29):** tokens calculados com cl100k_base sobre o JSON compacto (`gpt-tokenizer`), validados por `test/tools-list-budget.test.ts` (`npm run build && npm run test:mock`).
+**Tamanho do `tools/list` (medido em 2026-12-31):** tokens calculados com cl100k_base sobre o JSON compacto (`gpt-tokenizer`), validados por `test/tools-list-budget.test.ts` (`npm run build && npm run test:mock`).
 
 | Perfil | Ferramentas | Bytes JSON | Tokens `tools/list` |
 | --- | ---: | ---: | ---: |
-| Padrão (`core` + `discover_tools` + `help`) | 40 | 49,809 | 10,816 |
-| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,801 | 10,599 |
+| Padrão (`core` + `discover_tools` + `help`) | 40 | 49,820 | 10,820 |
+| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,812 | 10,603 |
 | `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
-| `GITLAB_TOOLSETS=all` (exclui `execute_graphql` e `api` explícito) | 292 | 306,065 | 66,114 |
+| `GITLAB_TOOLSETS=all` (exclui `execute_graphql` e `api` explícito) | 295 | 309,669 | 66,914 |
 
 O GitLab também oferece um [servidor MCP oficial](https://docs.gitlab.com/user/model_context_protocol/mcp_server/) (Free, Premium e Ultimate; passou de Premium para Free no GitLab 19.2 e GA na 19.5; no GitLab.com o Owner do grupo de nível superior libera o acesso e em Self-Managed/Dedicated o administrador controla; HTTP `https://<gitlab.example.com>/api/v4/mcp` com OAuth 2.0 DCR, stdio via `mcp-remote` em Node.js 20+, toolsets via `X-Gitlab-Enabled-Mcp-Server-Toolsets`, prefixo opcional de 32 caracteres via `X-Gitlab-Mcp-Server-Tool-Name-Prefix`).
 

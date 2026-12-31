@@ -102,6 +102,7 @@ trigger_pipeline             -> run a pipeline with a trigger token
 ## Failure Forensics (opt-in forensics toolset)
 
 Enable at runtime via `discover_tools` (category: forensics) or set GITLAB_TOOLSETS=core,forensics.
+If you already set GITLAB_TOOLSETS, append forensics to your existing list instead of replacing it.
 All three tools are strictly read-only.
 
 ```
@@ -110,8 +111,10 @@ diagnose_failed_pipeline   -> summarize earliest failed jobs + last-green baseli
 get_flaky_tests            -> classify tests across recent pipeline test reports (and optional GITLAB_MCP_STATE_DIR history) as known flaky, new regression, or infra error
 ```
 
-Per-job traces are bounded at 10 MB (tail-streaming the last 2 MB when larger) and scrubbed for
-GitLab tokens, Bearer credentials, and PEM private keys before truncation.
+Per-job traces are kept in full up to 10 MiB, switch to a rolling 2 MiB tail above 10 MiB, and stop
+reading at a 100 MiB hard download cap (for traces larger than 100 MiB, the summary covers the last
+2 MiB read up to that 100 MiB cap rather than the end of the trace). All extracted output is scrubbed
+for GitLab tokens, Bearer credentials, and PEM private keys before truncation.
 
 ## Common Patterns
 

@@ -59,14 +59,14 @@
 | **Node.js** | `>=20.0.0` | 通常 `>=24` | 通过 `mcp-remote` 跑 stdio 需 Node.js 20+ |
 | **许可证** | MIT | 视项目而定 | GitLab 的一部分 |
 
-**`tools/list` 体积（2026-12-29 实测）：** Token 数为紧凑 JSON 的 cl100k_base 计数（`gpt-tokenizer`），由 `test/tools-list-budget.test.ts`（`npm run build && npm run test:mock`）强制校验。
+**`tools/list` 体积（2026-12-31 实测）：** Token 数为紧凑 JSON 的 cl100k_base 计数（`gpt-tokenizer`），由 `test/tools-list-budget.test.ts`（`npm run build && npm run test:mock`）强制校验。
 
 | 配置档 | 工具数 | JSON 字节 | `tools/list` Token |
 | --- | ---: | ---: | ---: |
-| 默认（`core` + `discover_tools` + `help`） | 40 | 49,809 | 10,816 |
-| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,801 | 10,599 |
+| 默认（`core` + `discover_tools` + `help`） | 40 | 49,820 | 10,820 |
+| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,812 | 10,603 |
 | `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
-| `GITLAB_TOOLSETS=all`（不含 `execute_graphql` 与显式专用 `api`） | 292 | 306,065 | 66,114 |
+| `GITLAB_TOOLSETS=all`（不含 `execute_graphql` 与显式专用 `api`） | 295 | 309,669 | 66,914 |
 
 GitLab 也提供[官方 MCP 服务器](https://docs.gitlab.com/user/model_context_protocol/mcp_server/)（覆盖 Free、Premium 与 Ultimate，GitLab 19.2 扩展至 Free、19.5 GA；GitLab.com 由顶级群组 Owner 开放，Self-Managed/Dedicated 由实例管理员控制；远程 HTTP 端点 `https://<gitlab.example.com>/api/v4/mcp` 支持 OAuth 2.0 DCR，stdio 经 Node.js 20+ `mcp-remote`，工具集通过 `X-Gitlab-Enabled-Mcp-Server-Toolsets` 指定，可选 32 字符前缀 `X-Gitlab-Mcp-Server-Tool-Name-Prefix`）。
 
