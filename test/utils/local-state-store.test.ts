@@ -440,4 +440,295 @@ describe("When using LocalStateStore", () => {
     assert.throws(() => identityStore.writeJson("forensics", "undef", undefined), TypeError);
     assert.throws(() => identityStore.writeJson("forensics", "fn", () => "nope"), TypeError);
   });
+
+  it("should redact all documented GitLab token prefixes, underscore-prefixed tokens, and dotted routable tokens with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "all-tokens-root");
+    const tokens = [
+      ["glpat", "-", "12345678901234567890.01.987654321"].join(""),
+      ["gldt", "-", "deploy_secret123"].join(""),
+      ["glrt", "-", "runner_secret123"].join(""),
+      ["glptt", "-", "trigger.01.secret456"].join(""),
+      ["glft", "-", "feed_secret123"].join(""),
+      ["glimt", "-", "incoming_mail_secret789"].join(""),
+      ["gloas", "-", "oauth_secret123"].join(""),
+      ["glsoat", "-", "service_secret123"].join(""),
+      ["glcbt", "-", "ci_build_secret123"].join(""),
+      ["glagent", "-", "agent_secret123"].join(""),
+    ];
+    const nestedToken = ["glpat", "-", "nested.01.secret987"].join("");
+    const payload = {
+      tokens: tokens.map(token => `rejected ${token}.`),
+      embedded: `prefix_${nestedToken}.`,
+    };
+
+    // 1. Without MaskingEngine: built-in scrubber delegates to redactGitLabTokens
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "tokens-plain", payload);
+    const plainRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tokens-plain.json"),
+      "utf8"
+    );
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(plainRaw.includes(secret), false, `plain store leaked ${secret}`);
+    }
+    const plainRead = plainStore.readJson<{ tokens: string[]; embedded: string }>(
+      "forensics",
+      "tokens-plain"
+    );
+    assert.ok(plainRead);
+    assert.deepEqual(
+      plainRead.data.tokens,
+      tokens.map(() => "rejected [REDACTED_TOKEN].")
+    );
+    assert.equal(plainRead.data.embedded, "prefix_[REDACTED_TOKEN].");
+
+    // 2. With active MaskingEngine: dotted routable suffixes must not leak either
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "tokens-masked", payload);
+    const maskedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "tokens-masked.json"),
+      "utf8"
+    );
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(maskedRaw.includes(secret), false, `masked store leaked ${secret}`);
+    }
+    assert.equal(maskedRaw.includes("[Token masked].01"), false);
+  });
+
+  it("should redact complete Bearer values containing GitLab-like fragments while preserving trailing periods with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "bearer-fragment-root");
+    const shortFragmentBearer = `Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`;
+    const plusFragmentBearer = `Bearer ${["glpat", "-", "abc+remainingSecret123="].join("")}.`;
+    const longSlashBearer = `Bearer ${["glpat", "-", "12345678901234567890/remainingSecret456"].join("")}`;
+    const dottedSlashBearer = `Bearer ${["glpat", "-", "abc.01.xyz/remainingSecret789"].join("")}`;
+    const dottedPatSentence = `Bearer ${["glpat", "-", "12345678901234567890.01.987654321"].join("")}.`;
+    const bearerKey = `Bearer ${["glpat", "-", "abc/keySecret999"].join("")}`;
+    const payload = {
+      shortFragmentBearer,
+      plusFragmentBearer,
+      longSlashBearer,
+      dottedSlashBearer,
+      dottedPatSentence,
+      [bearerKey]: "v",
+    };
+
+    const assertNoBearerLeaks = (
+      raw: string,
+      data: Record<string, string>,
+      label: string
+    ): void => {
+      for (const secret of [
+        "remainingSecret123",
+        "remainingSecret456",
+        "remainingSecret789",
+        "keySecret999",
+        "01.987654321",
+        "glpat-",
+      ]) {
+        assert.equal(raw.includes(secret), false, `${label} leaked ${secret}: ${raw}`);
+      }
+      assert.equal(data.shortFragmentBearer, "Bearer [REDACTED]");
+      assert.equal(data.plusFragmentBearer, "Bearer [REDACTED].");
+      assert.equal(data.longSlashBearer, "Bearer [REDACTED]");
+      assert.equal(data.dottedSlashBearer, "Bearer [REDACTED]");
+      assert.equal(data.dottedPatSentence, "Bearer [REDACTED].");
+      assert.equal(data["Bearer [REDACTED]"], "v");
+    };
+
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "bearer-plain", payload);
+    const plainRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "bearer-plain.json"),
+      "utf8"
+    );
+    const plainRead = plainStore.readJson<Record<string, string>>("forensics", "bearer-plain");
+    assert.ok(plainRead);
+    assertNoBearerLeaks(plainRaw, plainRead.data, "plain store");
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "bearer-masked", payload);
+    const maskedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "bearer-masked.json"),
+      "utf8"
+    );
+    const maskedRead = maskedStore.readJson<Record<string, string>>("forensics", "bearer-masked");
+    assert.ok(maskedRead);
+    assertNoBearerLeaks(maskedRaw, maskedRead.data, "masked store");
+  });
+
+  it("should redact PEM blocks after Bearer and repeated Bearer prefixes in JSON and NDJSON with and without MaskingEngine", () => {
+    const rootDir = path.join(makeTempDir(), "bearer-pem-double-root");
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "SUPER_SECRET_PEM_BODY_LINE",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const payload = {
+      bearerNewlinePem: `Bearer\n${pem}`,
+      bearerSpacePem: `Bearer ${pem}`,
+      doubleBearer: "Bearer Bearer superSecretCred999",
+      doubleBearerDot: "Bearer Bearer superSecretCred999.",
+      doubleBearerShortFrag: `Bearer Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`,
+    };
+
+    const assertClean = (raw: string, data: Record<string, string>, label: string): void => {
+      for (const secret of [
+        "SUPER_SECRET_PEM_BODY_LINE",
+        "superSecretCred999",
+        "remainingSecret123",
+        "glpat-",
+      ]) {
+        assert.equal(raw.includes(secret), false, `${label} leaked ${secret}: ${raw}`);
+      }
+      assert.equal(data.bearerNewlinePem, "Bearer\n[REDACTED PRIVATE KEY]");
+      assert.equal(data.bearerSpacePem, "Bearer [REDACTED PRIVATE KEY]");
+      assert.equal(data.doubleBearer, "Bearer Bearer [REDACTED]");
+      assert.equal(data.doubleBearerDot, "Bearer Bearer [REDACTED].");
+      assert.equal(data.doubleBearerShortFrag, "Bearer Bearer [REDACTED]");
+    };
+
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "pem-double-plain", payload);
+    plainStore.appendNdjson("forensics", "pem-double-plain-log", payload);
+    const plainJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-plain.json"),
+      "utf8"
+    );
+    const plainNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-plain-log.ndjson"),
+      "utf8"
+    );
+    const plainRead = plainStore.readJson<Record<string, string>>("forensics", "pem-double-plain");
+    assert.ok(plainRead);
+    assertClean(plainJsonRaw, plainRead.data, "plain json");
+    assertClean(
+      plainNdjsonRaw,
+      (JSON.parse(plainNdjsonRaw.trim()) as { data: Record<string, string> }).data,
+      "plain ndjson"
+    );
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "pem-double-masked", payload);
+    maskedStore.appendNdjson("forensics", "pem-double-masked-log", payload);
+    const maskedJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-masked.json"),
+      "utf8"
+    );
+    const maskedNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-double-masked-log.ndjson"),
+      "utf8"
+    );
+    const maskedRead = maskedStore.readJson<Record<string, string>>(
+      "forensics",
+      "pem-double-masked"
+    );
+    assert.ok(maskedRead);
+    assertClean(maskedJsonRaw, maskedRead.data, "masked json");
+    assertClean(
+      maskedNdjsonRaw,
+      (JSON.parse(maskedNdjsonRaw.trim()) as { data: Record<string, string> }).data,
+      "masked ndjson"
+    );
+  });
+
+  it("should keep serialized JSON hidden/masked CI variable flags intact for MaskingEngine and handle 16k unmatched BEGIN headers in linear time", () => {
+    const rootDir = path.join(makeTempDir(), "pem-json-perf-root");
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const base64Pem = [begin, "MIIEvgIBADANBgkqhkiG9w0BAQEF", end].join("\n");
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+
+    const jsonLeafPlain = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_1",
+        note: begin,
+        hidden: true,
+        tail: end,
+      },
+    });
+    const jsonLeafWithBearer = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_2",
+        note: `Bearer ${begin}`,
+        masked: true,
+        tail: end,
+      },
+    });
+    const bearerBase64Pem = `Bearer\n${base64Pem}`;
+    const bearerPlusPem = `Bearer secret123456${base64Pem}`;
+    const bearerBeforeEnd = `${begin}\nMIIEvgIBADANBgkqhkiG9w0BAQEF\nBearer\n${end}`;
+
+    maskedStore.writeJson("forensics", "pem-json-masked", {
+      jsonLeafPlain,
+      jsonLeafWithBearer,
+      bearerBase64Pem,
+      bearerPlusPem,
+      bearerBeforeEnd,
+    });
+    maskedStore.appendNdjson("forensics", "pem-json-masked-log", {
+      jsonLeafPlain,
+      jsonLeafWithBearer,
+    });
+
+    const jsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-json-masked.json"),
+      "utf8"
+    );
+    const ndjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "pem-json-masked-log.ndjson"),
+      "utf8"
+    );
+    for (const secret of [
+      "TOP_SECRET_CI_VALUE_1",
+      "TOP_SECRET_CI_VALUE_2",
+      "MIIEvgIBADANBgkqhkiG9w0BAQEF",
+      "secret123456",
+    ]) {
+      assert.equal(jsonRaw.includes(secret), false, `masked json leaked ${secret}: ${jsonRaw}`);
+    }
+    assert.equal(ndjsonRaw.includes("TOP_SECRET_CI_VALUE_1"), false);
+    assert.equal(ndjsonRaw.includes("TOP_SECRET_CI_VALUE_2"), false);
+
+    // Broad nested PEM scrubbing still redacts both bodies when MaskingEngine is off
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    const nested = `${begin}\nBODY1_SECRET\n"quoted"\n${begin}\nBODY2_SECRET\n${end}`;
+    plainStore.writeJson("forensics", "pem-nested-plain", { nested });
+    const nestedRead = plainStore.readJson<{ nested: string }>("forensics", "pem-nested-plain");
+    assert.equal(nestedRead?.data.nested, "[REDACTED PRIVATE KEY]");
+
+    // 16k unmatched BEGIN headers must complete in linear time (both flagged and unflagged)
+    const manyBegins = `${begin}\n`.repeat(16_000);
+    const startMs = Date.now();
+    maskedStore.writeJson("forensics", "pem-perf-flagged", {
+      key: "CONFIG",
+      hidden: true,
+      value: manyBegins,
+    });
+    plainStore.writeJson("forensics", "pem-perf-unflagged", { note: manyBegins });
+    const elapsedMs = Date.now() - startMs;
+    assert.ok(elapsedMs < 500, `Expected linear PEM handling <500ms, got ${elapsedMs}ms`);
+  });
 });

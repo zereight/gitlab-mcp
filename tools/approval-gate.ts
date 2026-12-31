@@ -22,29 +22,17 @@ import {
 } from "../config-approval.js";
 import type { MaskingEngine } from "../masking/index.js";
 import { extractAuditResourceIds, type AuditApprovalDecision } from "../utils/audit-log.js";
+import {
+  redactBearerTokens,
+  redactGitLabTokens,
+  redactPemPrivateKeys,
+} from "../utils/redact-sensitive.js";
 import { redactUrlSecretsInError } from "../utils/redact-url.js";
 
 const SENSITIVE_ARG_KEY =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|authorization|cookie|credential)/i;
 const SENSITIVE_VARIABLE_NAME =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|auth|cookie|credential|cert|pem)/i;
-const BUILTIN_PREVIEW_SECRET_PATTERNS: readonly {
-  readonly pattern: RegExp;
-  readonly replacement: string;
-}[] = [
-  {
-    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replacement: "[REDACTED PRIVATE KEY]",
-  },
-  {
-    pattern: /\bgl(?:pat|dt|rt|pt|ft|oas|soat)-[A-Za-z0-9._-]{10,}/gi,
-    replacement: "[REDACTED_TOKEN]",
-  },
-  {
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-    replacement: "Bearer [REDACTED]",
-  },
-];
 const MAX_STRING_PREVIEW_CHARS = 120;
 const MAX_SUMMARY_JSON_CHARS = 800;
 const MAX_OBJECT_PREVIEW_ENTRIES = 50;
@@ -152,11 +140,7 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
 }
 
 function scrubSecretStringForPreview(text: string): string {
-  let scrubbed = text;
-  for (const rule of BUILTIN_PREVIEW_SECRET_PATTERNS) {
-    scrubbed = scrubbed.replace(rule.pattern, rule.replacement);
-  }
-  return scrubbed;
+  return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
 }
 
 function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
@@ -220,18 +204,17 @@ function uniquePreviewKey(
 function boundApprovalPreviewInput(
   value: unknown,
   depth: number,
-  budget: PreviewWorkBudget
+  budget: PreviewWorkBudget,
+  preScrubBearer: boolean
 ): BoundedPreviewResult {
   if (depth > 4 || budget.remaining <= 0) {
     return { value: "[TRUNCATED]" };
   }
   budget.remaining -= 1;
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    value === null
-  ) {
+  if (typeof value === "string") {
+    return { value: preScrubBearer ? redactBearerTokens(value) : value };
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return { value };
   }
   if (Array.isArray(value)) {
@@ -239,7 +222,12 @@ function boundApprovalPreviewInput(
     const items: unknown[] = [];
     let children: Map<string | number, PreviewTruncationMeta> | undefined;
     for (let i = 0; i < keptItems.length; i += 1) {
-      const boundedItem = boundApprovalPreviewInput(keptItems[i], depth + 1, budget);
+      const boundedItem = boundApprovalPreviewInput(
+        keptItems[i],
+        depth + 1,
+        budget,
+        preScrubBearer
+      );
       items.push(boundedItem.value);
       if (boundedItem.meta) {
         children ??= new Map();
@@ -279,7 +267,12 @@ function boundApprovalPreviewInput(
       if (SENSITIVE_ARG_KEY.test(rawKey) || (redactValueField && rawKey === "value")) {
         childValue = "[REDACTED]";
       } else {
-        const boundedChild = boundApprovalPreviewInput(record[rawKey], depth + 1, budget);
+        const boundedChild = boundApprovalPreviewInput(
+          record[rawKey],
+          depth + 1,
+          budget,
+          preScrubBearer
+        );
         childValue = boundedChild.value;
         if (boundedChild.meta) {
           children ??= new Map();
@@ -303,7 +296,8 @@ function boundApprovalPreviewInput(
         : undefined;
     return { value: out, meta };
   }
-  return { value: String(value) };
+  const text = String(value);
+  return { value: preScrubBearer ? redactBearerTokens(text) : text };
 }
 
 function sanitizeValueForApprovalPreview(
@@ -397,9 +391,14 @@ export function buildMaskedApprovalArgs(
   if (!args) {
     return {};
   }
-  const bounded = boundApprovalPreviewInput(args, 0, {
-    remaining: MAX_PREVIEW_NODES,
-  });
+  const bounded = boundApprovalPreviewInput(
+    args,
+    0,
+    {
+      remaining: MAX_PREVIEW_NODES,
+    },
+    Boolean(maskingEngine)
+  );
   const masked = maskingEngine
     ? (maskingEngine.maskValue(bounded.value) as Record<string, unknown>)
     : (bounded.value as Record<string, unknown>);
@@ -420,7 +419,8 @@ function maskApprovalTargetValue(
   if (value === undefined) {
     return undefined;
   }
-  const masked = maskingEngine ? maskingEngine.maskValue(value) : value;
+  const preScrubbed = maskingEngine ? redactBearerTokens(value) : value;
+  const masked = maskingEngine ? maskingEngine.maskValue(preScrubbed) : preScrubbed;
   const text = typeof masked === "string" ? masked : String(masked);
   return sanitizeValueForApprovalPreview(text, 0, { remaining: 2 }) as string;
 }
