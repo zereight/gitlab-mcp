@@ -94,6 +94,83 @@ describe("When redactUrlSecretsInText runs", () => {
         'see "https://gitlab.example/a?token=[REDACTED]", \'https://gitlab.example/b?access_token=[REDACTED]\', <https://gitlab.example/c?password=[REDACTED]>, `https://gitlab.example/d?job_token=[REDACTED]`'
       );
     });
+
+    it("should redact complete values containing leading or embedded backticks and apostrophes", () => {
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=`secret`tail"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password='leading_secret"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=abc'def&page=1"),
+        "https://gitlab.example/?password=[REDACTED]&page=1"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=abc`def"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("see 'https://gitlab.example/?password=o'reilly' now"),
+        "see 'https://gitlab.example/?password=[REDACTED]' now"
+      );
+      assert.equal(
+        redactUrlSecretsInText("see `https://gitlab.example/?password=a`b` now"),
+        "see `https://gitlab.example/?password=[REDACTED]` now"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials("https://gitlab.example/?password='leading_secret"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials("https://gitlab.example/?password=`secret`tail"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+    });
+
+    it("should preserve JSON escape sequences and redact multiple URLs in one JSON string", () => {
+      const escapedJson = JSON.stringify({
+        key: "CONFIG",
+        value: 'curl "https://gitlab.example/?private_token=opaque_x" -u bob:hunter2',
+        masked: true,
+      });
+      const redactedEscaped = redactUrlSecretsInText(escapedJson);
+      assert.deepEqual(JSON.parse(redactedEscaped), {
+        key: "CONFIG",
+        value: 'curl "https://gitlab.example/?private_token=[REDACTED]" -u bob:hunter2',
+        masked: true,
+      });
+
+      const multiUrlJson = JSON.stringify({
+        first: "https://gitlab.example/?page=1",
+        second: "https://gitlab.example/?token=tok_one",
+        third: "https://gitlab.example/?private_token=tok_two",
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(multiUrlJson)), {
+        first: "https://gitlab.example/?page=1",
+        second: "https://gitlab.example/?token=[REDACTED]",
+        third: "https://gitlab.example/?private_token=[REDACTED]",
+      });
+
+      const trailingSlashJson = JSON.stringify({
+        url: "https://gitlab.example/?password=secret\\",
+        hidden: true,
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(trailingSlashJson)), {
+        url: "https://gitlab.example/?password=[REDACTED]",
+        hidden: true,
+      });
+
+      // Linear-time guard on long repetitive query strings
+      const hostile = `?${"password=a&".repeat(40_000)}`;
+      const startMs = Date.now();
+      const out = redactUrlSecretsInText(hostile);
+      const elapsedMs = Date.now() - startMs;
+      assert.ok(elapsedMs < 500, `Expected linear query redaction <500ms, got ${elapsedMs}ms`);
+      assert.equal(out.includes("=a&"), false);
+    });
   });
 
   describe("with multiple URLs", () => {

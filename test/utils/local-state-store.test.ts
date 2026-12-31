@@ -818,5 +818,31 @@ describe("When using LocalStateStore", () => {
     assert.ok(maskedRead);
     assert.equal(maskedRead.data.ipInPass, "https://[REDACTED]@gitlab.example/repo.git");
     assert.equal(maskedRead.data.patInPass, "https://[REDACTED]@gitlab.example/repo.git");
+
+    // Serialized JSON carrying an escaped-quote URL before a secret suffix must remain valid JSON so MaskingEngine masks the entire flagged CI variable value
+    const escapedCiVar = JSON.stringify({
+      key: "CONFIG",
+      value: 'curl "https://gitlab.example/?private_token=opaque_ci_x" -u bob:hunter2_secret',
+      masked: true,
+    });
+    maskedStore.writeJson("forensics", "url-escaped-ci", {
+      escapedCiVar,
+      backtickUrl: "https://gitlab.example/?password=`bt_secret`tail",
+      apostropheUrl: "https://gitlab.example/?password='ap_secret",
+    });
+    const escapedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-escaped-ci.json"),
+      "utf8"
+    );
+    for (const secret of [
+      "opaque_ci_x",
+      "bob:hunter2_secret",
+      "hunter2_secret",
+      "bt_secret",
+      "tail",
+      "ap_secret",
+    ]) {
+      assert.equal(escapedRaw.includes(secret), false, `escaped ci store leaked ${secret}`);
+    }
   });
 });

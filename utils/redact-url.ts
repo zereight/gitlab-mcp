@@ -466,19 +466,165 @@ export function stripUrlUserinfo(url: string): {
   return { url: addedRootSlash ? serialized.slice(0, -1) : serialized, hadUserinfo: true };
 }
 
-function redactSensitiveQuery(url: string): string {
-  // The name cannot hold a separator, so a run of "?" is not rescanned from each one.
-  // Stop before quote/bracket delimiters so a URL inside prose or serialized JSON
-  // cannot consume the closing quote or following fields.
-  return url.replace(
-    /([?&#])([^=&\s#?"'<>`]+)=[^&\s#"'<>`]+/g,
-    (match, separator: string, rawName: string) => {
-      if (!isSensitiveQueryName(rawName)) {
-        return match;
-      }
-      return `${separator}${rawName}=[REDACTED]`;
-    }
+const QUERY_PARAM_HEADER_PATTERN = /([?&#])([^=&\s#?"<>]+)=/g;
+const TRAILING_PROSE_PUNCTUATION = new Set([",", ";", ".", ")", "]", "}"]);
+
+function isAsciiAlphanumeric(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) // a-z
   );
+}
+
+function isOnlyTrailingProsePunctuation(text: string, from: number, to: number): boolean {
+  for (let i = from; i < to; i += 1) {
+    if (!TRAILING_PROSE_PUNCTUATION.has(text[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findSensitiveQueryValueEnd(
+  text: string,
+  valueStart: number,
+  opener: string | undefined,
+  openerBackslashes: number
+): number {
+  let rawEnd = valueStart;
+  while (rawEnd < text.length) {
+    const ch = text[rawEnd];
+    if (ch === "&" || ch === "#" || WHITESPACE_PATTERN.test(ch)) {
+      break;
+    }
+    rawEnd += 1;
+  }
+
+  let valueEnd = rawEnd;
+  let backslashes = 0;
+  for (let i = valueStart; i < rawEnd; i += 1) {
+    const ch = text[i];
+    if (ch === "\\") {
+      backslashes += 1;
+      continue;
+    }
+    if (ch === '"') {
+      if (backslashes % 2 === 0) {
+        valueEnd = i;
+        break;
+      }
+      const keepBackslashes =
+        opener === '"' && openerBackslashes > 0 && openerBackslashes <= backslashes
+          ? openerBackslashes
+          : 1;
+      const escapeStart = i - keepBackslashes;
+      if (
+        escapeStart > valueStart &&
+        ((opener === '"' && openerBackslashes > 0) ||
+          isOnlyTrailingProsePunctuation(text, i + 1, rawEnd))
+      ) {
+        valueEnd = escapeStart;
+        break;
+      }
+    }
+    backslashes = 0;
+  }
+
+  if (opener === "'" || opener === "`" || opener === "<") {
+    const closer = opener === "<" ? ">" : opener;
+    let trimEnd = valueEnd;
+    while (trimEnd > valueStart && TRAILING_PROSE_PUNCTUATION.has(text[trimEnd - 1])) {
+      trimEnd -= 1;
+    }
+    if (trimEnd > valueStart && text[trimEnd - 1] === closer) {
+      valueEnd = trimEnd - 1;
+    }
+  }
+
+  return valueEnd;
+}
+
+function redactSensitiveQuery(url: string): string {
+  if (!url.includes("=")) {
+    return url;
+  }
+  QUERY_PARAM_HEADER_PATTERN.lastIndex = 0;
+  const parts: string[] = [];
+  let copyFrom = 0;
+  let scanCursor = 0;
+  let opener: string | undefined;
+  let openerBackslashes = 0;
+  let inQuery = false;
+  let scanBackslashes = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = QUERY_PARAM_HEADER_PATTERN.exec(url)) !== null) {
+    const matchIndex = match.index;
+    const rawName = match[2];
+    const valueStart = QUERY_PARAM_HEADER_PATTERN.lastIndex;
+
+    for (let i = scanCursor; i < matchIndex; i += 1) {
+      const ch = url[i];
+      if (ch === "\\") {
+        scanBackslashes += 1;
+        continue;
+      }
+      if (WHITESPACE_PATTERN.test(ch)) {
+        opener = undefined;
+        openerBackslashes = 0;
+        inQuery = false;
+      } else if (ch === '"') {
+        const isEscaped = scanBackslashes % 2 === 1;
+        if (inQuery && (!isEscaped || (opener === '"' && openerBackslashes > 0))) {
+          opener = undefined;
+          openerBackslashes = 0;
+          inQuery = false;
+        } else if (!inQuery) {
+          opener = '"';
+          openerBackslashes = isEscaped ? scanBackslashes : 0;
+        }
+      } else if (
+        inQuery &&
+        ((opener === "'" && ch === "'") ||
+          (opener === "`" && ch === "`") ||
+          (opener === "<" && ch === ">"))
+      ) {
+        opener = undefined;
+        openerBackslashes = 0;
+        inQuery = false;
+      } else if ((ch === "'" || ch === "`" || ch === "<") && !inQuery) {
+        if (i === 0 || !isAsciiAlphanumeric(url.charCodeAt(i - 1))) {
+          opener = ch;
+          openerBackslashes = 0;
+        }
+      } else if (ch === "?" || ch === "#") {
+        inQuery = true;
+      }
+      scanBackslashes = 0;
+    }
+    scanCursor = matchIndex;
+    inQuery = true;
+    scanBackslashes = 0;
+
+    if (!isSensitiveQueryName(rawName)) {
+      continue;
+    }
+
+    const valueEnd = findSensitiveQueryValueEnd(url, valueStart, opener, openerBackslashes);
+    if (valueEnd > valueStart) {
+      parts.push(url.slice(copyFrom, valueStart), REDACTED);
+      copyFrom = valueEnd;
+      QUERY_PARAM_HEADER_PATTERN.lastIndex = valueEnd;
+      scanCursor = valueEnd;
+    }
+  }
+
+  if (copyFrom === 0) {
+    return url;
+  }
+  parts.push(url.slice(copyFrom));
+  return parts.join("");
 }
 
 function isSensitiveQueryName(rawName: string): boolean {

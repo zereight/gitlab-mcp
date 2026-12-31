@@ -615,6 +615,35 @@ describe("When masking arguments for approval prompts and webhooks", () => {
       }
       assert.equal(maskedPreview.ipInPass, "https://[REDACTED]@gitlab.example/repo.git");
       assert.equal(maskedPreview.patInPass, "https://[REDACTED]@gitlab.example/repo.git");
+
+      // Escaped-quote URL inside a serialized flagged CI variable must keep JSON valid so MaskingEngine masks trailing credentials
+      const escapedCiPreview = buildMaskedApprovalArgs(
+        {
+          payload: JSON.stringify({
+            key: "CONFIG",
+            value:
+              'curl "https://gitlab.example/?private_token=opaque_prev_x" -u bob:hunter2_prev_secret',
+            masked: true,
+          }),
+          backtickUrl: "https://gitlab.example/?password=`bt_prev_secret`tail",
+          apostropheUrl: "https://gitlab.example/?password='ap_prev_secret",
+        },
+        engine
+      );
+      const escapedPreviewJson = JSON.stringify(escapedCiPreview);
+      for (const secret of [
+        "opaque_prev_x",
+        "bob:hunter2_prev_secret",
+        "hunter2_prev_secret",
+        "bt_prev_secret",
+        "ap_prev_secret",
+      ]) {
+        assert.equal(
+          escapedPreviewJson.includes(secret),
+          false,
+          `escaped ci preview leaked ${secret}: ${escapedPreviewJson}`
+        );
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
