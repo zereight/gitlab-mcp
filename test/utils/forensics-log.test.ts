@@ -1870,7 +1870,7 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     const modPytest = await diagnoseOnce();
     assert.equal(modPytest.flaky_context.classified_failures[0].classification, "known_flaky");
 
-    // Vitest file + describe chain -> known_flaky
+    // Vitest file + describe chain -> known_flaky (both chain name and leaf-only report name with file-level classname)
     traceLine = "FAIL src/math.test.ts > math > divides safely";
     historyCases = [
       { name: "math > divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
@@ -1878,11 +1878,58 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     const vitestMatch = await diagnoseOnce();
     assert.equal(vitestMatch.flaky_context.classified_failures[0].classification, "known_flaky");
 
-    // Jest describe + test -> known_flaky
+    // Vitest leaf-only report name with file-level classname/file -> matches known_flaky (no false new_regression)
+    historyCases = [
+      { name: "divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
+    ];
+    const vitestLeafOnly = await diagnoseOnce();
+    assert.equal(vitestLeafOnly.flaky_context.classified_failures.length, 1);
+    assert.equal(vitestLeafOnly.flaky_context.classified_failures[0].classification, "known_flaky");
+    assert.equal(vitestLeafOnly.likely_category, "known_flaky");
+
+    // Vitest `×` line with trailing reporter duration (5ms) -> stripped at capture and matches history
+    traceLine = " × math > divides safely 5ms";
+    historyCases = [
+      { name: "math > divides safely", classname: "src/math.test.ts", file: "src/math.test.ts" },
+    ];
+    const vitestCrossDur = await diagnoseOnce();
+    assert.equal(vitestCrossDur.flaky_context.classified_failures.length, 1);
+    assert.equal(vitestCrossDur.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // Jest describe + test with both ASCII `>` and Jest's Unicode `›` separator + `✕ (12 ms)` duration
     traceLine = "  ● Checkout > charges card";
     historyCases = [{ name: "charges card", classname: "Checkout", file: "src/checkout.test.ts" }];
     const jestMatch = await diagnoseOnce();
     assert.equal(jestMatch.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    traceLine = "  ● Checkout › charges card";
+    const jestGuillemet = await diagnoseOnce();
+    assert.equal(jestGuillemet.flaky_context.classified_failures.length, 1);
+    assert.equal(jestGuillemet.flaky_context.classified_failures[0].classification, "known_flaky");
+    assert.equal(
+      jestGuillemet.flaky_context.classified_failures[0].test_name,
+      "Checkout › charges card"
+    );
+
+    traceLine = "    ✕ charges card (12 ms)";
+    const jestCrossDur = await diagnoseOnce();
+    assert.equal(jestCrossDur.flaky_context.classified_failures.length, 1);
+    assert.equal(jestCrossDur.flaky_context.classified_failures[0].classification, "known_flaky");
+    assert.equal(jestCrossDur.flaky_context.classified_failures[0].test_name, "charges card");
+
+    // Jest `✕ (12 ms)` + `● Checkout › charges card` together WITHOUT history -> emitted once as new_regression
+    traceLine = "    ✕ charges card (12 ms)\n  ● Checkout › charges card";
+    historyCases = [];
+    const jestBothNoHistory = await diagnoseOnce();
+    assert.equal(jestBothNoHistory.flaky_context.classified_failures.length, 1);
+    assert.equal(
+      jestBothNoHistory.flaky_context.classified_failures[0].test_name,
+      "Checkout › charges card"
+    );
+    assert.equal(
+      jestBothNoHistory.flaky_context.classified_failures[0].classification,
+      "new_regression"
+    );
 
     // Missing classname -> file-only fallback still matches same file
     traceLine = "FAILED tests/test_shared.py::TestNew::test_check";
@@ -1892,5 +1939,207 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
       noClassFallback.flaky_context.classified_failures[0].classification,
       "known_flaky"
     );
+
+    // 4. Opaque refId prevents masked refs (e.g. deploy/10.0.0.1 vs deploy/10.0.0.2 -> deploy/[IP address])
+    //    from collapsing into phantom flips, never persists raw refs, and excludes legacy records lacking refId.
+    const maskStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-refid-"));
+    tempDirs.push(maskStateDir);
+    const defaultMaskEngine = createMaskingEngine({ enabled: true });
+    assert.ok(defaultMaskEngine);
+
+    const legacyStore = createLocalStateStore({
+      rootDir: maskStateDir,
+      maskValue: v => defaultMaskEngine.maskValue(v),
+    });
+    const seedPipelines = [
+      {
+        id: 40,
+        iid: 40,
+        project_id: 77,
+        sha: "s40",
+        ref: "deploy/10.0.0.2",
+        status: "failed",
+        created_at: "2026-12-31T04:00:00Z",
+        updated_at: "2026-12-31T04:01:00Z",
+        web_url: "https://gitlab.example.test/p/-/pipelines/40",
+      },
+      {
+        id: 39,
+        iid: 39,
+        project_id: 77,
+        sha: "s39",
+        ref: "deploy/10.0.0.1",
+        status: "success",
+        created_at: "2026-12-31T03:00:00Z",
+        updated_at: "2026-12-31T03:01:00Z",
+        web_url: "https://gitlab.example.test/p/-/pipelines/39",
+      },
+      {
+        id: 38,
+        iid: 38,
+        project_id: 77,
+        sha: "s38",
+        ref: "deploy/10.0.0.2",
+        status: "failed",
+        created_at: "2026-12-31T02:00:00Z",
+        updated_at: "2026-12-31T02:01:00Z",
+        web_url: "https://gitlab.example.test/p/-/pipelines/38",
+      },
+      {
+        id: 37,
+        iid: 37,
+        project_id: 77,
+        sha: "s37",
+        ref: "deploy/10.0.0.1",
+        status: "success",
+        created_at: "2026-12-31T01:00:00Z",
+        updated_at: "2026-12-31T01:01:00Z",
+        web_url: "https://gitlab.example.test/p/-/pipelines/37",
+      },
+    ];
+    setupMockEnv(
+      url => {
+        const p = new URL(url).pathname;
+        if (p.endsWith("/pipelines")) {
+          return makeMockResponse(seedPipelines);
+        }
+        if (p.endsWith("/test_report")) {
+          const fail = p.includes("/38/") || p.includes("/40/");
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "unit",
+                test_cases: [
+                  {
+                    status: fail ? "failed" : "success",
+                    name: "test_deploy",
+                    classname: "DeploySpec",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return makeMockResponse({}, { status: 404 });
+      },
+      { stateDir: maskStateDir }
+    );
+
+    const maskedRun1 = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          {
+            name: "get_flaky_tests",
+            arguments: { project_id: "77", window_pipelines: 10, min_flip_count: 2 },
+          },
+          { maskValue: v => defaultMaskEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(maskedRun1.flaky_tests.length, 0);
+    assert.equal(maskedRun1.new_regressions.length, 1);
+    assert.equal(maskedRun1.new_regressions[0].flip_count, 0);
+
+    // Confirm raw IP refs were NOT persisted to disk, while opaque refId was stored
+    const savedKeys = legacyStore.listKeys("forensics-flaky");
+    assert.equal(savedKeys.length, 1);
+    const savedRaw = fs.readFileSync(
+      path.join(maskStateDir, "v1", "forensics-flaky", `${savedKeys[0]}.json`),
+      "utf8"
+    );
+    assert.equal(savedRaw.includes("10.0.0.1"), false);
+    assert.equal(savedRaw.includes("10.0.0.2"), false);
+    assert.ok(savedRaw.includes('"refId":"ref_') || savedRaw.includes('"refId": "ref_'));
+
+    // Inject a legacy observation without refId on disk (pipeline 10) and re-run -> excluded cleanly
+    const parsedDisk = legacyStore.readJson<{
+      project_id: string;
+      ref: string | null;
+      observations: Array<Record<string, unknown>>;
+    }>("forensics-flaky", savedKeys[0]);
+    assert.ok(parsedDisk);
+    legacyStore.writeJson("forensics-flaky", savedKeys[0], {
+      ...parsedDisk.data,
+      observations: [
+        {
+          pipelineId: 10,
+          sha: "legacy",
+          ref: "deploy/[IP address]",
+          status: "failed",
+          createdAt: "2026-12-30T00:00:00Z",
+          outcomes: [
+            {
+              key: "unit::DeploySpec::test_deploy",
+              name: "test_deploy",
+              classname: "DeploySpec",
+              suite: "unit",
+              file: null,
+              status: "fail",
+              infraError: false,
+            },
+          ],
+        },
+        ...parsedDisk.data.observations,
+      ],
+    });
+    const maskedRun2 = JSON.parse(
+      (
+        await handleForensicsToolCall(
+          {
+            name: "get_flaky_tests",
+            arguments: { project_id: "77", window_pipelines: 10, min_flip_count: 2 },
+          },
+          { maskValue: v => defaultMaskEngine.maskValue(v) }
+        )
+      ).content[0].text
+    );
+    assert.equal(maskedRun2.summary.pipelines_analyzed, 4);
+    assert.equal(maskedRun2.flaky_tests.length, 0);
+
+    // 5. Explicit contract test for no-ref project-wide latest_status: when the latest overall
+    //    pipeline passed on `main` (and neither branch flipped), test is neither flaky nor regression.
+    const latestPassOnMain = classifyFlakyHistory(
+      [
+        {
+          pipelineId: 1,
+          sha: "f1",
+          ref: "feature/x",
+          status: "failed",
+          createdAt: "2026-12-31T01:00:00Z",
+          outcomes: [
+            {
+              key: "suite::t",
+              name: "t",
+              classname: null,
+              suite: "suite",
+              file: null,
+              status: "fail",
+              infraError: false,
+            },
+          ],
+        },
+        {
+          pipelineId: 2,
+          sha: "m1",
+          ref: "main",
+          status: "success",
+          createdAt: "2026-12-31T02:00:00Z",
+          outcomes: [
+            {
+              key: "suite::t",
+              name: "t",
+              classname: null,
+              suite: "suite",
+              file: null,
+              status: "pass",
+              infraError: false,
+            },
+          ],
+        },
+      ],
+      2
+    );
+    assert.equal(latestPassOnMain.flaky_tests.length, 0);
+    assert.equal(latestPassOnMain.new_regressions.length, 0);
   });
 });

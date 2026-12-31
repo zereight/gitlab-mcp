@@ -94,9 +94,13 @@ const PYTEST_ASSERT_PATTERN = RE2JS.compile("^E\\s+(.+)");
 
 const VITEST_FILE_PATTERN = RE2JS.compile("^\\s*FAIL\\s+(.+\\s+>\\s+.+)");
 const VITEST_TEST_PATTERN = RE2JS.compile("^\\s*×\\s+(.+)");
+const VITEST_DURATION_SUFFIX_PATTERN = RE2JS.compile(
+  "\\s+(?:\\(\\d+(?:\\.\\d+)?\\s*(?:ms|s)\\)|\\d+(?:\\.\\d+)?\\s*(?:ms|s))$"
+);
 
 const JEST_FILE_PATTERN = RE2JS.compile("^\\s*FAIL\\s+(\\S+)");
-const JEST_TEST_PATTERN = RE2JS.compile("^\\s*[●✕]\\s+(.+)");
+const JEST_TEST_PATTERN = RE2JS.compile("^\\s*([●✕])\\s+(.+)");
+const JEST_CROSS_DURATION_SUFFIX_PATTERN = RE2JS.compile("\\s+\\(\\d+(?:\\.\\d+)?\\s*(?:ms|s)\\)$");
 
 const NODE_TEST_FAIL_PATTERN = RE2JS.compile(
   "^\\s*(?:✖|not ok \\d+\\s+-)\\s+(.+?)(?:\\s+\\([0-9.]+ms\\))?$"
@@ -770,8 +774,13 @@ export function extractFailureSignals(
       hasTestFailure = true;
       addFramework("vitest");
       if (failedTests.length < MAX_FAILED_TESTS) {
-        const name = captureFullGroup(VITEST_TEST_PATTERN, raw, vitestTestMatch, 1);
-        if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        const rawName = captureFullGroup(VITEST_TEST_PATTERN, raw, vitestTestMatch, 1);
+        if (rawName) {
+          const name = VITEST_DURATION_SUFFIX_PATTERN.matcher(rawName.trim())
+            .replaceFirst("")
+            .trim();
+          if (name) addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        }
       }
       anchors.push({
         lineIndex: line.index,
@@ -797,16 +806,24 @@ export function extractFailureSignals(
     }
     const jestTestMatch = JEST_TEST_PATTERN.matcher(text);
     if (jestTestMatch.find()) {
-      const previewName = jestTestMatch.group(1);
+      const marker = jestTestMatch.group(1);
+      const previewName = jestTestMatch.group(2);
       if (!previewName || previewName.trim() === "Console") {
         continue;
       }
       hasTestFailure = true;
       addFramework("jest");
       if (failedTests.length < MAX_FAILED_TESTS) {
-        const name = captureFullGroup(JEST_TEST_PATTERN, raw, jestTestMatch, 1);
-        if (name && name.trim() !== "Console") {
-          addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+        const rawName = captureFullGroup(JEST_TEST_PATTERN, raw, jestTestMatch, 2);
+        if (rawName && rawName.trim() !== "Console") {
+          const trimmedName = rawName.trim();
+          const name =
+            marker === "✕"
+              ? JEST_CROSS_DURATION_SUFFIX_PATTERN.matcher(trimmedName).replaceFirst("").trim()
+              : trimmedName;
+          if (name && name !== "Console") {
+            addUniqueCapped(failedTests, failedTestSet, name, MAX_FAILED_TESTS);
+          }
         }
       }
       anchors.push({
@@ -1490,7 +1507,9 @@ export interface PipelineTestCaseOutcome {
 export interface PipelineTestObservation {
   readonly pipelineId: number;
   readonly sha: string;
+  readonly shaId?: string;
   readonly ref: string;
+  readonly refId?: string;
   readonly status: string;
   readonly createdAt: string;
   readonly outcomes: readonly PipelineTestCaseOutcome[];
@@ -1585,16 +1604,21 @@ export function classifyFlakyHistory(
         accByKey.set(outcome.key, acc);
       }
 
-      // Count transitions independently per ref so interleaved branches (e.g. main=pass,
-      // feature=fail, main=pass, feature=fail) do not create phantom flips.
-      const prevForRef = acc.lastByRef.get(obs.ref);
+      // Count transitions independently per ref using the opaque `refId` (derived from the
+      // unmasked ref) when available so masked refs (e.g. `deploy/[IP address]`) never collide
+      // across distinct branches. Note: `latest_status` and `latest_pipeline_id` intentionally
+      // reflect the latest project-wide observation in the analyzed window (pass `ref` to scope
+      // status checks to a single branch).
+      const refGroupKey = obs.refId ?? obs.ref;
+      const shaGroupKey = obs.shaId ?? obs.sha;
+      const prevForRef = acc.lastByRef.get(refGroupKey);
       if (prevForRef !== undefined && prevForRef.status !== outcome.status) {
         acc.flipCount += 1;
-        if (prevForRef.sha && prevForRef.sha === obs.sha) {
+        if (prevForRef.sha && prevForRef.sha === shaGroupKey) {
           acc.sameShaFlips += 1;
         }
       }
-      acc.lastByRef.set(obs.ref, { status: outcome.status, sha: obs.sha });
+      acc.lastByRef.set(refGroupKey, { status: outcome.status, sha: shaGroupKey });
       if (outcome.status === "pass") {
         acc.passCount += 1;
       } else {

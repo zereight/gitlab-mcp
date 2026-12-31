@@ -668,6 +668,18 @@ interface FlakyAnalysisBundle {
   readonly stateWarning?: string;
 }
 
+const OPAQUE_REF_ID_PATTERN = /^ref_[0-9a-f]{24}$/;
+const OPAQUE_SHA_ID_PATTERN = /^sha_[0-9a-f]{24}$/;
+
+function buildOpaqueIdentity(kind: "ref" | "sha", rawValue: string): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${kind}\0${rawValue}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `${kind}_${hash}`;
+}
+
 function isValidStoredObservation(value: unknown): value is PipelineTestObservation {
   if (!value || typeof value !== "object") {
     return false;
@@ -677,7 +689,11 @@ function isValidStoredObservation(value: unknown): value is PipelineTestObservat
     typeof candidate.pipelineId === "number" &&
     Number.isFinite(candidate.pipelineId) &&
     typeof candidate.sha === "string" &&
+    (candidate.shaId === undefined ||
+      (typeof candidate.shaId === "string" && OPAQUE_SHA_ID_PATTERN.test(candidate.shaId))) &&
     typeof candidate.ref === "string" &&
+    typeof candidate.refId === "string" &&
+    OPAQUE_REF_ID_PATTERN.test(candidate.refId) &&
     Array.isArray(candidate.outcomes) &&
     (candidate.outcomesTruncated === undefined || typeof candidate.outcomesTruncated === "boolean")
   );
@@ -742,8 +758,10 @@ async function analyzeFlakyTestsInternal(
     pipelinesWithTestReports += 1;
     fetchedObservations.push({
       pipelineId: pid,
-      sha: pipeline.sha,
+      sha: scrubAndMaskForensicsValue(pipeline.sha, context.maskValue),
+      shaId: buildOpaqueIdentity("sha", pipeline.sha),
       ref: scrubAndMaskForensicsValue(pipeline.ref, context.maskValue),
+      refId: buildOpaqueIdentity("ref", pipeline.ref),
       status: pipeline.status,
       createdAt: pipeline.created_at,
       outcomes,
@@ -775,7 +793,12 @@ async function analyzeFlakyTestsInternal(
         if (!isValidStoredObservation(rawObs)) {
           continue;
         }
-        const obs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
+        const maskedObs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
+        const obs: PipelineTestObservation = {
+          ...maskedObs,
+          refId: rawObs.refId,
+          ...(rawObs.shaId ? { shaId: rawObs.shaId } : {}),
+        };
         mergedById.set(obs.pipelineId, obs);
       }
       for (const obs of fetchedObservations) {
@@ -1108,6 +1131,7 @@ interface ParsedLogTestIdentity {
   readonly dottedScope: string | null;
   readonly fileScope: string | null;
   readonly tailWithoutFirst: string | null;
+  readonly separator: "::" | " > " | "." | null;
 }
 
 function isLikelyFilePathSegment(segment: string): boolean {
@@ -1125,7 +1149,7 @@ function normalizeModulePath(value: string): string {
     .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/\.(?:py|tsx?|jsx?|mjs|cjs|java|kt|go)$/, "")
-    .replace(/\s+>\s+/g, ".")
+    .replace(/\s+[>›]\s+/g, ".")
     .replaceAll("/", ".");
 }
 
@@ -1134,11 +1158,12 @@ function stripTrailingCallParens(value: string): string {
 }
 
 function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
-  // MaskingEngine's default IPv6 rule replaces `::` with `[IP address]`; restore
-  // it only between non-whitespace characters for framework identity matching.
+  // Normalize Jest's ` › ` separator to ` > ` for matching only (never alters stored test_name),
+  // and restore MaskingEngine's IPv6 `[IP address]` replacement of `::` between non-space chars.
   let normalized = rawTestName
     .trim()
     .toLowerCase()
+    .replace(/\s+›\s+/g, " > ")
     .replace(/([^\s])\[ip address\]([^\s])/gi, "$1::$2");
 
   // Strip Maven line suffix such as `com.example.OrderTest.createsInvoice:44`
@@ -1162,6 +1187,7 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
       dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
       fileScope: firstIsFile ? normalizeModulePath(scopeParts[0]) : null,
       tailWithoutFirst: parts.length > 2 ? parts.slice(1).join("::") : null,
+      separator: "::",
     };
   }
 
@@ -1179,6 +1205,7 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
       dottedScope: scopeParts.length > 0 ? scopeParts.map(normalizeModulePath).join(".") : null,
       fileScope: firstIsFile ? normalizeModulePath(scopeParts[0]) : null,
       tailWithoutFirst: firstIsFile && parts.length > 2 ? parts.slice(1).join(" > ") : null,
+      separator: " > ",
     };
   }
 
@@ -1192,6 +1219,7 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
       dottedScope: normalizeModulePath(scope),
       fileScope: null,
       tailWithoutFirst: null,
+      separator: ".",
     };
   }
 
@@ -1201,7 +1229,41 @@ function parseLogTestIdentity(rawTestName: string): ParsedLogTestIdentity {
     dottedScope: null,
     fileScope: null,
     tailWithoutFirst: null,
+    separator: null,
   };
+}
+
+function deduplicateJobFailedTests(failedTests: readonly string[]): string[] {
+  if (failedTests.length <= 1) {
+    return [...failedTests];
+  }
+  const parsed = failedTests.map(raw => ({ raw, id: parseLogTestIdentity(raw) }));
+  const scopedLeaves = new Set<string>();
+  const fileQualifiedTails = new Set<string>();
+  for (const entry of parsed) {
+    if (entry.id.dottedScope) {
+      scopedLeaves.add(entry.id.leaf);
+    }
+    if (entry.id.fileScope && entry.id.tailWithoutFirst) {
+      fileQualifiedTails.add(entry.id.tailWithoutFirst);
+    }
+  }
+  const kept: string[] = [];
+  const seenFull = new Set<string>();
+  for (const entry of parsed) {
+    if (!entry.id.dottedScope && scopedLeaves.has(entry.id.leaf)) {
+      continue;
+    }
+    if (!entry.id.fileScope && fileQualifiedTails.has(entry.id.full)) {
+      continue;
+    }
+    if (seenFull.has(entry.id.full)) {
+      continue;
+    }
+    seenFull.add(entry.id.full);
+    kept.push(entry.raw);
+  }
+  return kept;
 }
 
 function scopesCompatible(logScope: string, candidateScope: string): boolean {
@@ -1224,8 +1286,13 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
   let weakFallback: T | undefined;
 
   for (const candidate of candidates) {
-    const keyLower = candidate.key.toLowerCase();
-    const recName = stripTrailingCallParens(candidate.name.trim().toLowerCase());
+    const keyLower = candidate.key.toLowerCase().replace(/\s+›\s+/g, " > ");
+    const recName = stripTrailingCallParens(
+      candidate.name
+        .trim()
+        .toLowerCase()
+        .replace(/\s+›\s+/g, " > ")
+    );
     const recClass = candidate.classname ? normalizeModulePath(candidate.classname) : null;
     const recFile = candidate.file ? normalizeModulePath(candidate.file) : null;
 
@@ -1258,13 +1325,27 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
     if (recName === logId.leaf) {
       if (logId.dottedScope) {
         if (recClass) {
-          // Record has class/module metadata: require compatibility with the full log scope
-          // so a different class in the same file never inherits another class's history.
+          // Record has class/module metadata: prefer full-scope compatibility first.
           if (
             scopesCompatible(logId.dottedScope, recClass) &&
             (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile))
           ) {
             return candidate;
+          }
+          // Allow file-level `classname` metadata (e.g. Vitest/Jest JUnit reports where
+          // `classname` is the test file path rather than a describe/class chain) while
+          // continuing to reject conflicting class metadata such as `TestOld` vs `TestNew`.
+          const isFileLevelClassname = Boolean(
+            candidate.classname &&
+            logId.fileScope &&
+            scopesCompatible(logId.fileScope, recClass) &&
+            (isLikelyFilePathSegment(candidate.classname) ||
+              (recFile !== null && recClass === recFile && logId.separator === " > "))
+          );
+          if (isFileLevelClassname) {
+            if (!fileOnlyFallback) {
+              fileOnlyFallback = candidate;
+            }
           }
           continue;
         }
@@ -1485,13 +1566,14 @@ async function diagnoseFailedPipelineInternal(
       });
     }
 
-    // 2. Cross-reference failed test names extracted from job logs (deduplicated against
-    //    normalized report keys so one test is never reported twice with conflicting labels)
+    // 2. Cross-reference failed test names extracted from job logs (deduplicated per job for
+    //    bare `✕` / scope-only `×` duplicates and against normalized report keys so one test is
+    //    never reported twice with conflicting labels)
     for (const jobSummary of jobSummaries) {
       if (!("failed_tests" in jobSummary)) {
         continue;
       }
-      for (const testName of jobSummary.failed_tests) {
+      for (const testName of deduplicateJobFailedTests(jobSummary.failed_tests)) {
         const logKey = parseLogTestIdentity(testName).full;
         if (seenLogIdentities.has(logKey)) {
           continue;
