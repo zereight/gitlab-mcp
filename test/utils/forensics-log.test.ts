@@ -13,6 +13,7 @@ import {
   classifyFlakyHistory,
   deduplicateLines,
   readBoundedJobTrace,
+  scrubAndMaskForensicsValue,
   stripAnsiAndParseSections,
   summarizeJobLog,
   type PipelineTestObservation,
@@ -367,6 +368,86 @@ describe("utils/forensics-log deterministic engine", () => {
     }
   });
 
+  it("neutralizes GitLab token bodies before masking so a custom prefix-rewriting rule cannot strand them", () => {
+    const body = "AbCdEf1234567890XyZ987";
+    const dottedBody = "QrStUv1234567890.01.13579mnbvc";
+    const pat = ["glpat", body].join("-");
+    const dottedPat = ["glpat", dottedBody].join("-");
+    const shortPat = ["glpat", "Short123"].join("-");
+    const input = {
+      line: `E   token=${pat} routable=${dottedPat} short=${shortPat}`,
+      nested: [`Authorization: Bearer ${pat}`, SYNTH_PEM_BLOCK],
+    };
+    const assertNoTokenBody = (serialized: string, label: string) => {
+      for (const secret of [body, "QrStUv1234567890", "13579mnbvc", "Short123", SYNTH_PEM_BODY]) {
+        assert.equal(serialized.includes(secret), false, `${label} leaked ${secret}`);
+      }
+    };
+
+    const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-prefix-"));
+    try {
+      // 1. Built-in gitlab-token rule disabled + custom rule that rewrites only the prefix.
+      //    Previously produced `PAT:<live token body>`, which the post-mask scrub cannot match.
+      const prefixCfg = path.join(maskDir, "prefix.json");
+      fs.writeFileSync(
+        prefixCfg,
+        JSON.stringify({
+          builtins: { "gitlab-token": { enabled: false } },
+          rules: [{ id: "pat-prefix", type: "regex", pattern: "glpat-", replacement: "PAT:" }],
+        }),
+        "utf8"
+      );
+      const prefixEngine = createMaskingEngine({ enabled: true, configPath: prefixCfg });
+      assert.ok(prefixEngine);
+      const prefixOut = scrubAndMaskForensicsValue(input, v => prefixEngine.maskValue(v));
+      assertNoTokenBody(JSON.stringify(prefixOut), "prefix-rewriting rule");
+      assert.ok(prefixOut.line.includes("PAT:"));
+      const prefixSummary = summarizeJobLog(`FAILED tests/t.py::test_x\nE   token=${pat}`, {
+        maxChars: 1200,
+        contextLines: 3,
+        maskValue: v => prefixEngine.maskValue(v),
+      });
+      assertNoTokenBody(JSON.stringify(prefixSummary), "summarizeJobLog with prefix rule");
+
+      // 2. Default configuration is unchanged: the built-in rule still emits its configured
+      //    replacement for full tokens, and short literals still get the unconditional scrub.
+      const defaultEngine = createMaskingEngine({ enabled: true });
+      assert.ok(defaultEngine);
+      const defaultOut = scrubAndMaskForensicsValue(input, v => defaultEngine.maskValue(v));
+      assert.equal(
+        defaultOut.line,
+        "E   token=[Token masked] routable=[Token masked] short=[REDACTED_TOKEN]"
+      );
+      assert.equal(defaultOut.nested[0], "Authorization: Bearer [REDACTED]");
+      assertNoTokenBody(JSON.stringify(defaultOut), "default masking");
+
+      // 3. A configured built-in replacement is preserved.
+      const customReplacementCfg = path.join(maskDir, "replacement.json");
+      fs.writeFileSync(
+        customReplacementCfg,
+        JSON.stringify({ builtins: { "gitlab-token": { replacement: "<tok>" } } }),
+        "utf8"
+      );
+      const replacementEngine = createMaskingEngine({
+        enabled: true,
+        configPath: customReplacementCfg,
+      });
+      assert.ok(replacementEngine);
+      assert.equal(
+        scrubAndMaskForensicsValue(`t=${pat}`, v => replacementEngine.maskValue(v)),
+        "t=<tok>"
+      );
+
+      // 4. Masking off is unchanged.
+      assert.equal(
+        scrubAndMaskForensicsValue(`t=${pat} s=${shortPat}`, undefined),
+        "t=[REDACTED_TOKEN] s=[REDACTED_TOKEN]"
+      );
+    } finally {
+      fs.rmSync(maskDir, { recursive: true, force: true });
+    }
+  });
+
   it("handles bounded trace streaming (full, tail fallback, misreported Content-Length, hard cap, abort)", async () => {
     // Full trace under limit
     const small = await readBoundedJobTrace(makeStream(["line1\n", "line2\n"]), {
@@ -564,6 +645,60 @@ describe("utils/forensics-log deterministic engine", () => {
 
     assert.equal(res.infra_errors.length, 1);
     assert.equal(res.infra_errors[0].test_key, "suite::infra");
+  });
+  it("groups flaky history by opaque testId so colliding masked display keys stay separate", () => {
+    const mk = (
+      pipelineId: number,
+      testId: string | undefined,
+      status: "pass" | "fail"
+    ): PipelineTestObservation => ({
+      pipelineId,
+      sha: `s${pipelineId}`,
+      ref: "main",
+      refId: "ref_000000000000000000000000",
+      status: status === "pass" ? "success" : "failed",
+      createdAt: "2026-12-31T00:00:00Z",
+      outcomes: [
+        {
+          key: "net::test_connect[[IP address]]",
+          ...(testId ? { testId } : {}),
+          name: "test_connect[[IP address]]",
+          classname: null,
+          suite: "net",
+          file: null,
+          status,
+          infraError: false,
+        },
+      ],
+    });
+    const idA = "tc_aaaaaaaaaaaaaaaaaaaaaaaa";
+    const idB = "tc_bbbbbbbbbbbbbbbbbbbbbbbb";
+    const separated = classifyFlakyHistory(
+      [mk(1, idA, "pass"), mk(2, idB, "fail"), mk(3, idA, "pass"), mk(4, idB, "fail")],
+      2
+    );
+    assert.equal(separated.total_unique_tests, 2);
+    assert.equal(separated.flaky_tests.length, 0);
+    assert.equal(separated.new_regressions.length, 1);
+    assert.equal(separated.new_regressions[0].flip_count, 0);
+    assert.equal(separated.new_regressions[0].fail_count, 2);
+    // Display key stays the masked name; the opaque identity only keys `by_key`.
+    assert.equal(separated.new_regressions[0].test_key, "net::test_connect[[IP address]]");
+    assert.deepEqual([...separated.by_key.keys()], [idB]);
+
+    // Legacy outcomes without testId keep grouping by display key.
+    const legacy = classifyFlakyHistory(
+      [
+        mk(1, undefined, "pass"),
+        mk(2, undefined, "fail"),
+        mk(3, undefined, "pass"),
+        mk(4, undefined, "fail"),
+      ],
+      2
+    );
+    assert.equal(legacy.total_unique_tests, 1);
+    assert.equal(legacy.flaky_tests.length, 1);
+    assert.equal(legacy.flaky_tests[0].flip_count, 3);
   });
 });
 
@@ -2345,5 +2480,170 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(hexRun2.summary.pipelines_analyzed, 4);
     assert.equal(hexRun2.flaky_tests.length, 1);
     assert.equal(hexRun2.flaky_tests[0].flip_count, 3);
+  });
+  it("keeps tests with colliding masked names separate across live analysis, persistence, reload, and legacy state", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-testid-"));
+    tempDirs.push(stateDir);
+    // Default IP masking plus a custom hex rule that would mangle an unprotected opaque id.
+    const maskCfg = path.join(stateDir, "mask.json");
+    fs.writeFileSync(
+      maskCfg,
+      JSON.stringify({
+        rules: [
+          {
+            id: "hex",
+            type: "regex",
+            pattern: "[0-9a-f]{24,64}",
+            replacement: "[hash masked]",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const engine = createMaskingEngine({ enabled: true, configPath: maskCfg });
+    assert.ok(engine);
+    const maskValue = <T>(v: T): T => engine.maskValue(v);
+
+    const mkPipeline = (id: number) => ({
+      id,
+      iid: id,
+      project_id: 91,
+      sha: `sha-${id}`,
+      ref: "main",
+      status: id % 2 === 0 ? "failed" : "success",
+      created_at: `2026-12-31T0${id - 60}:00:00Z`,
+      updated_at: `2026-12-31T0${id - 60}:01:00Z`,
+      web_url: `https://gitlab.example.test/p/-/pipelines/${id}`,
+    });
+    let apiPipelineIds = [64, 63, 62, 61];
+    let bothTestsInReport = false;
+    setupMockEnv(
+      url => {
+        const p = new URL(url).pathname;
+        if (p.endsWith("/pipelines")) {
+          return makeMockResponse(apiPipelineIds.map(mkPipeline));
+        }
+        const reportMatch = /\/pipelines\/(\d+)\/test_report$/.exec(p);
+        if (reportMatch) {
+          // Odd pipelines run only the always-passing first test; even pipelines run only
+          // the always-failing second test. Both names mask to `test_connect[[IP address]]`.
+          const even = Number(reportMatch[1]) % 2 === 0;
+          const passing = { status: "success", name: "test_connect[10.0.0.1]", classname: "Net" };
+          const failing = { status: "failed", name: "test_connect[10.0.0.2]", classname: "Net" };
+          const testCases = bothTestsInReport ? [passing, failing] : [even ? failing : passing];
+          return makeMockResponse({ test_suites: [{ name: "unit", test_cases: testCases }] });
+        }
+        return makeMockResponse({}, { status: 404 });
+      },
+      { stateDir }
+    );
+    const run = async (useMask: boolean) =>
+      JSON.parse(
+        (
+          await handleForensicsToolCall(
+            {
+              name: "get_flaky_tests",
+              arguments: { project_id: "91", ref: "main", window_pipelines: 10, min_flip_count: 2 },
+            },
+            { maskValue: useMask ? maskValue : undefined }
+          )
+        ).content[0].text
+      );
+    const assertSeparated = (result: ReturnType<typeof JSON.parse>, label: string) => {
+      assert.equal(result.summary.total_unique_tests, 2, label);
+      assert.equal(result.flaky_tests.length, 0, label);
+      assert.equal(result.new_regressions.length, 1, label);
+      assert.equal(result.new_regressions[0].flip_count, 0, label);
+      assert.equal(result.new_regressions[0].pass_count, 0, label);
+      // Display names stay masked and no opaque identity is added to the output.
+      assert.equal(result.new_regressions[0].test_key, "unit::Net::test_connect[[IP address]]");
+      assert.equal(result.new_regressions[0].name, "test_connect[[IP address]]");
+      const serialized = JSON.stringify(result);
+      assert.equal(serialized.includes("10.0.0."), false, label);
+      assert.equal(serialized.includes("tc_"), false, label);
+      assert.equal(serialized.includes("testId"), false, label);
+    };
+
+    // 1. Live analysis with masking: previously one test, `known_flaky` with three flips.
+    const run1 = await run(true);
+    assert.equal(run1.summary.pipelines_analyzed, 4);
+    assertSeparated(run1, "live masked run");
+    assert.equal(run1.new_regressions[0].fail_count, 2);
+
+    // 2. Persisted state carries intact opaque ids (despite the hex rule) and no raw names.
+    const store = createLocalStateStore({ rootDir: stateDir, maskValue: undefined });
+    const keys = store.listKeys("forensics-flaky");
+    assert.equal(keys.length, 1);
+    const statePath = path.join(stateDir, "v1", "forensics-flaky", `${keys[0]}.json`);
+    const diskText = fs.readFileSync(statePath, "utf8");
+    assert.equal(diskText.includes("10.0.0."), false);
+    const diskIds = new Set(
+      [...diskText.matchAll(/"testId":\s*"(tc_[0-9a-f]{24})"/g)].map(m => m[1])
+    );
+    assert.equal(diskIds.size, 2);
+    assert.equal([...diskText.matchAll(/"testId"/g)].length, 4);
+
+    // 3. Reload: the API now returns only a newer pipeline; older ones come from disk and
+    //    still split by identity after being re-masked on load.
+    apiPipelineIds = [65];
+    const run2 = await run(true);
+    assert.equal(run2.summary.state_source, "api_and_local_state");
+    assert.equal(run2.summary.pipelines_analyzed, 5);
+    assertSeparated(run2, "reloaded masked run");
+    assert.equal(run2.new_regressions[0].fail_count, 2);
+
+    // 4. Legacy state (outcomes persisted without testId, names already masked). While the
+    //    live window has a single test behind the masked name, legacy outcomes adopt its
+    //    identity; once two tests share the name they cannot be attributed and are dropped
+    //    rather than merged. Raw names are never needed or restored.
+    const stored = store.readJson<{ observations: Array<Record<string, unknown>> }>(
+      "forensics-flaky",
+      keys[0]
+    );
+    assert.ok(stored);
+    const writeLegacy = () =>
+      store.writeJson("forensics-flaky", keys[0], {
+        ...stored.data,
+        observations: stored.data.observations
+          .filter(obs => (obs.pipelineId as number) <= 64)
+          .map(obs => ({
+            ...obs,
+            outcomes: (obs.outcomes as Array<Record<string, unknown>>).map(
+              ({ testId: _testId, ...legacyOutcome }) => legacyOutcome
+            ),
+          })),
+      });
+
+    writeLegacy();
+    apiPipelineIds = [65];
+    const adopted = await run(true);
+    assert.equal(adopted.summary.pipelines_analyzed, 5);
+    assert.equal(adopted.summary.total_unique_tests, 1);
+    assert.equal(adopted.flaky_tests.length, 1);
+    assert.equal(adopted.flaky_tests[0].total_runs, 5);
+    assert.equal(JSON.stringify(adopted).includes("10.0.0."), false);
+
+    writeLegacy();
+    apiPipelineIds = [66, 65];
+    bothTestsInReport = true;
+    const ambiguous = await run(true);
+    assert.equal(ambiguous.summary.pipelines_analyzed, 6);
+    assert.equal(ambiguous.summary.total_unique_tests, 2);
+    assert.equal(ambiguous.flaky_tests.length, 0);
+    assert.equal(ambiguous.new_regressions.length, 1);
+    assert.equal(ambiguous.new_regressions[0].total_runs, 2);
+    assert.equal(ambiguous.new_regressions[0].flip_count, 0);
+    const finalDiskText = fs.readFileSync(statePath, "utf8");
+    assert.equal(finalDiskText.includes("10.0.0."), false);
+
+    // 5. Without masking (fresh state) the names differ and the result matches the masked runs.
+    fs.rmSync(statePath);
+    apiPipelineIds = [64, 63, 62, 61];
+    bothTestsInReport = false;
+    const unmasked = await run(false);
+    assert.equal(unmasked.summary.total_unique_tests, 2);
+    assert.equal(unmasked.flaky_tests.length, 0);
+    assert.equal(unmasked.new_regressions.length, 1);
+    assert.equal(unmasked.new_regressions[0].test_key, "unit::Net::test_connect[10.0.0.2]");
   });
 });

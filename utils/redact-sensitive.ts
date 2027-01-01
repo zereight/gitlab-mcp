@@ -170,6 +170,25 @@ export function redactGitLabTokens(text: string, replacement = "[REDACTED]"): st
   return text.replace(GITLAB_TOKEN_PATTERN, () => replacement);
 }
 
+const GITLAB_TOKEN_BODY_CHAR_PATTERN = /[A-Za-z0-9_]/g;
+
+/**
+ * Overwrites the secret body of every GitLab token literal with `X` while keeping its
+ * prefix, length, and `-`/`.` structure. The neutralized literal still matches a token
+ * pattern exactly where the original did (so a later masking or redaction pass emits its
+ * usual replacement), but a pass that rewrites only the prefix can no longer strand a
+ * live token body.
+ */
+export function neutralizeGitLabTokenBodies(text: string): string {
+  return text.replace(GITLAB_TOKEN_PATTERN, token => {
+    const bodyStart = token.indexOf("-") + 1;
+    return (
+      token.slice(0, bodyStart) +
+      token.slice(bodyStart).replace(GITLAB_TOKEN_BODY_CHAR_PATTERN, "X")
+    );
+  });
+}
+
 /**
  * Redacts the same secret fields when GitLab returns a non-JSON body.
  * JSON responses keep using {@link redactSensitiveGitLabFields}.

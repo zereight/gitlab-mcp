@@ -39,6 +39,7 @@ import { createLocalStateStore } from "../state/store.js";
 import {
   classifyFailureReason,
   classifyFlakyHistory,
+  getTestHistoryGroupKey,
   FORENSICS_TRACE_HARD_DOWNLOAD_CAP_BYTES,
   FORENSICS_TRACE_MAX_BYTES,
   FORENSICS_TRACE_TAIL_BYTES,
@@ -601,6 +602,12 @@ function extractTestCaseOutcomes(
       const classname = tc.classname ? scrubAndMaskForensicsValue(tc.classname, maskValue) : null;
       const file = tc.file ? scrubAndMaskForensicsValue(tc.file, maskValue) : null;
       const key = buildTestCaseKey(suiteName, classname, name);
+      // Identity is derived from the unmasked components so tests whose masked display
+      // names collide (e.g. parametrized IPs) keep separate histories.
+      const testId = buildOpaqueIdentity(
+        "tc",
+        [suite.name || "", tc.classname || "", tc.name || "(unnamed)"].join("\0")
+      );
       const infraError =
         status === "fail" && typeof tc.system_output === "string"
           ? isInfraErrorText(tc.system_output)
@@ -608,6 +615,7 @@ function extractTestCaseOutcomes(
 
       outcomes.push({
         key,
+        testId,
         name,
         classname,
         suite: suiteName,
@@ -634,7 +642,7 @@ function capObservationsForStorage(
   for (const obs of observations) {
     for (const outcome of obs.outcomes) {
       if (outcome.status === "fail") {
-        everFailedKeys.add(outcome.key);
+        everFailedKeys.add(getTestHistoryGroupKey(outcome));
       }
     }
   }
@@ -646,7 +654,7 @@ function capObservationsForStorage(
     const priority: PipelineTestCaseOutcome[] = [];
     const passingOnly: PipelineTestCaseOutcome[] = [];
     for (const outcome of obs.outcomes) {
-      if (outcome.status === "fail" || everFailedKeys.has(outcome.key)) {
+      if (outcome.status === "fail" || everFailedKeys.has(getTestHistoryGroupKey(outcome))) {
         priority.push(outcome);
       } else {
         passingOnly.push(outcome);
@@ -678,8 +686,9 @@ interface FlakyAnalysisBundle {
 
 const OPAQUE_REF_ID_PATTERN = /^ref_[0-9a-f]{24}$/;
 const OPAQUE_SHA_ID_PATTERN = /^sha_[0-9a-f]{24}$/;
+const OPAQUE_TEST_ID_PATTERN = /^tc_[0-9a-f]{24}$/;
 
-function buildOpaqueIdentity(kind: "ref" | "sha", rawValue: string): string {
+function buildOpaqueIdentity(kind: "ref" | "sha" | "tc", rawValue: string): string {
   const hash = crypto
     .createHash("sha256")
     .update(`${kind}\0${rawValue}`)
@@ -688,15 +697,98 @@ function buildOpaqueIdentity(kind: "ref" | "sha", rawValue: string): string {
   return `${kind}_${hash}`;
 }
 
+/** Reads the validated opaque `testId` of each outcome (undefined where absent/invalid). */
+function readOutcomeTestIds(outcomes: unknown): Array<string | undefined> {
+  if (!Array.isArray(outcomes)) {
+    return [];
+  }
+  return outcomes.map(outcome => {
+    const testId =
+      outcome && typeof outcome === "object" ? (outcome as Record<string, unknown>).testId : null;
+    return typeof testId === "string" && OPAQUE_TEST_ID_PATTERN.test(testId) ? testId : undefined;
+  });
+}
+
+/**
+ * Re-applies saved opaque `testId`s onto masked outcomes by position and drops any
+ * `testId` that was not validated before masking, so a masking rule can neither rewrite
+ * an identity nor leave a mangled one behind.
+ */
+function restoreOutcomeTestIds(
+  outcomes: unknown,
+  testIds: ReadonlyArray<string | undefined>
+): unknown {
+  if (!Array.isArray(outcomes)) {
+    return outcomes;
+  }
+  const aligned = outcomes.length === testIds.length;
+  return outcomes.map((outcome, idx) => {
+    if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) {
+      return outcome;
+    }
+    const { testId: _masked, ...rest } = outcome as Record<string, unknown>;
+    const saved = aligned ? testIds[idx] : undefined;
+    return saved ? { ...rest, testId: saved } : rest;
+  });
+}
+
+/**
+ * Upgrades legacy outcomes (persisted before `testId` existed) without ever needing their
+ * raw names: a legacy outcome adopts the identity of the one known test sharing its masked
+ * display key. When several distinct tests share that display key the legacy outcome cannot
+ * be attributed (it may already be a merge of them), so it is dropped from history. Legacy
+ * outcomes with no identified counterpart keep grouping by display key as before.
+ */
+function adoptLegacyTestIdentities(
+  observations: readonly PipelineTestObservation[]
+): PipelineTestObservation[] {
+  const idsByDisplayKey = new Map<string, Set<string>>();
+  let hasLegacy = false;
+  for (const obs of observations) {
+    for (const outcome of obs.outcomes) {
+      if (!outcome.testId) {
+        hasLegacy = true;
+        continue;
+      }
+      let ids = idsByDisplayKey.get(outcome.key);
+      if (!ids) {
+        ids = new Set();
+        idsByDisplayKey.set(outcome.key, ids);
+      }
+      ids.add(outcome.testId);
+    }
+  }
+  if (!hasLegacy) {
+    return [...observations];
+  }
+  return observations.map(obs => {
+    if (obs.outcomes.every(outcome => outcome.testId)) {
+      return obs;
+    }
+    const outcomes: PipelineTestCaseOutcome[] = [];
+    for (const outcome of obs.outcomes) {
+      const ids = outcome.testId ? undefined : idsByDisplayKey.get(outcome.key);
+      if (!ids) {
+        outcomes.push(outcome);
+      } else if (ids.size === 1) {
+        outcomes.push({ ...outcome, testId: [...ids][0] });
+      }
+    }
+    return { ...obs, outcomes };
+  });
+}
+
 /**
  * Wraps the active masking callback for local state persistence so display values
  * (`project_id`, `ref`, `sha`, `outcomes`, etc.) are masked by all configured rules
- * while validated internal opaque identities (`refId`, `shaId`) stay intact even under
- * custom rules that match hex strings (e.g. `[0-9a-f]{24,64}`).
+ * while validated internal opaque identities (`refId`, `shaId`, per-outcome `testId`)
+ * stay intact even under custom rules that match hex strings (e.g. `[0-9a-f]{24,64}`).
  */
 function createForensicsStateMasker(maskValue: ForensicsMaskFn): ForensicsMaskFn {
   return <T>(value: T): T => {
-    const savedIdentities: Array<{ refId?: string; shaId?: string } | undefined> = [];
+    const savedIdentities: Array<
+      { refId?: string; shaId?: string; testIds: Array<string | undefined> } | undefined
+    > = [];
     if (
       value &&
       typeof value === "object" &&
@@ -714,7 +806,7 @@ function createForensicsStateMasker(maskValue: ForensicsMaskFn): ForensicsMaskFn
             typeof rec.shaId === "string" && OPAQUE_SHA_ID_PATTERN.test(rec.shaId)
               ? rec.shaId
               : undefined;
-          savedIdentities.push(refId || shaId ? { refId, shaId } : undefined);
+          savedIdentities.push({ refId, shaId, testIds: readOutcomeTestIds(rec.outcomes) });
         } else {
           savedIdentities.push(undefined);
         }
@@ -737,10 +829,14 @@ function createForensicsStateMasker(maskValue: ForensicsMaskFn): ForensicsMaskFn
         if (!saved || !obs || typeof obs !== "object" || Array.isArray(obs)) {
           return obs;
         }
+        const maskedObsRec = obs as Record<string, unknown>;
         return {
-          ...(obs as Record<string, unknown>),
+          ...maskedObsRec,
           ...(saved.refId ? { refId: saved.refId } : {}),
           ...(saved.shaId ? { shaId: saved.shaId } : {}),
+          ...(Array.isArray(maskedObsRec.outcomes)
+            ? { outcomes: restoreOutcomeTestIds(maskedObsRec.outcomes, saved.testIds) }
+            : {}),
         };
       });
       return {
@@ -867,10 +963,16 @@ async function analyzeFlakyTestsInternal(
           continue;
         }
         const maskedObs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
-        // Recompute each outcome's composite key from its masked (suite, classname, name)
-        // components so storage masking (e.g. built-in IPv6 masking on `::`) cannot split
-        // persisted keys from live API keys on reload.
-        const rebuiltOutcomes = maskedObs.outcomes.map(o => ({
+        // Recompute each outcome's composite display key from its masked (suite, classname,
+        // name) components so storage masking (e.g. built-in IPv6 masking on `::`) cannot
+        // split persisted keys from live API keys on reload, and carry the validated opaque
+        // `testId` over from the stored record so re-masking cannot alter history identity.
+        const rebuiltOutcomes = (
+          restoreOutcomeTestIds(
+            maskedObs.outcomes,
+            readOutcomeTestIds(rawObs.outcomes)
+          ) as PipelineTestCaseOutcome[]
+        ).map(o => ({
           ...o,
           key: buildTestCaseKey(o.suite, o.classname, o.name),
         }));
@@ -886,9 +988,11 @@ async function analyzeFlakyTestsInternal(
         mergedById.set(obs.pipelineId, obs);
       }
 
-      const merged = [...mergedById.values()]
-        .sort((a, b) => a.pipelineId - b.pipelineId)
-        .slice(-MAX_STORED_PIPELINES);
+      const merged = adoptLegacyTestIdentities(
+        [...mergedById.values()]
+          .sort((a, b) => a.pipelineId - b.pipelineId)
+          .slice(-MAX_STORED_PIPELINES)
+      );
 
       if (fetchedObservations.length > 0) {
         store.writeJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey, {
@@ -1576,6 +1680,7 @@ async function diagnoseFailedPipelineInternal(
     readonly source: "test_report" | "job_log";
   }> = [];
   const seenReportKeys = new Set<string>();
+  const seenTargetOutcomes = new Set<string>();
   const seenLogIdentities = new Set<string>();
 
   if (flakyBundle) {
@@ -1587,13 +1692,17 @@ async function diagnoseFailedPipelineInternal(
         if (outcome.status !== "fail") {
           continue;
         }
+        // Deduplicate by opaque identity when available so distinct tests whose masked
+        // display keys collide are each reported; legacy outcomes fall back to the key.
         const keyLower = outcome.key.toLowerCase();
-        if (seenReportKeys.has(keyLower)) {
+        const dedupeKey = outcome.testId ?? keyLower;
+        if (seenTargetOutcomes.has(dedupeKey)) {
           continue;
         }
+        seenTargetOutcomes.add(dedupeKey);
         seenReportKeys.add(keyLower);
         targetFailingOutcomes.push(outcome);
-        const rec = flakyBundle.classification.by_key.get(outcome.key);
+        const rec = flakyBundle.classification.by_key.get(getTestHistoryGroupKey(outcome));
         if (rec) {
           classifiedFailures.push({
             test_name: rec.test_key,

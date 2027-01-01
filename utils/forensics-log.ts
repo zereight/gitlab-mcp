@@ -15,6 +15,7 @@
  */
 import { RE2JS } from "re2js";
 import {
+  neutralizeGitLabTokenBodies,
   redactBearerTokens,
   redactGitLabTokens,
   redactPemPrivateKeys,
@@ -163,18 +164,18 @@ export function scrubForensicsText(text: string): string {
   return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
 }
 
-function scrubBearerDeep(value: unknown): unknown {
+function scrubPreMaskDeep(value: unknown): unknown {
   if (typeof value === "string") {
-    return redactBearerTokens(value);
+    return neutralizeGitLabTokenBodies(redactBearerTokens(value));
   }
   if (Array.isArray(value)) {
-    return value.map(item => scrubBearerDeep(item));
+    return value.map(item => scrubPreMaskDeep(item));
   }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
       Object.defineProperty(out, key, {
-        value: scrubBearerDeep(v),
+        value: scrubPreMaskDeep(v),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -211,10 +212,12 @@ function scrubBuiltinDeep(value: unknown): unknown {
  * Masks (when MaskingEngine is enabled) and unconditionally scrubs built-in secrets
  * (GitLab tokens, Bearer credentials, PEM private keys) across an arbitrary value.
  * Preserves PEM markers during the pre-mask Bearer pass so custom/built-in rules
- * never split a Bearer token or corrupt a PEM block.
+ * never split a Bearer token or corrupt a PEM block, and neutralizes GitLab token
+ * bodies before masking so a custom rule that rewrites a token prefix cannot leave
+ * the body behind for the post-mask scrub to miss.
  */
 export function scrubAndMaskForensicsValue<T>(value: T, maskValue: ForensicsMaskFn | undefined): T {
-  const afterMask = maskValue ? maskValue(scrubBearerDeep(value)) : value;
+  const afterMask = maskValue ? maskValue(scrubPreMaskDeep(value)) : value;
   return scrubBuiltinDeep(afterMask) as T;
 }
 
@@ -1584,7 +1587,14 @@ export function summarizeJobLog(rawLog: string, options: SummarizeJobLogOptions)
 export type FlakyTestCategory = "known_flaky" | "new_regression" | "infra_error";
 
 export interface PipelineTestCaseOutcome {
+  /** Display key built from the masked (suite, classname, name); not a stable identity. */
   readonly key: string;
+  /**
+   * Opaque identity derived from the unmasked (suite, classname, name) so tests whose
+   * masked names collide (e.g. `test_connect[10.0.0.1]` / `test_connect[10.0.0.2]`)
+   * keep separate histories. Absent on legacy persisted outcomes.
+   */
+  readonly testId?: string;
   readonly name: string;
   readonly classname: string | null;
   readonly suite: string | null;
@@ -1634,6 +1644,15 @@ export interface FlakyClassificationResult {
 
 const MAX_CLASSIFIED_RESULTS = 50;
 
+/**
+ * History grouping key for a test outcome: the opaque pre-masking identity when present,
+ * otherwise the (masked) display key for legacy outcomes. This is also the key of
+ * `FlakyClassificationResult.by_key`.
+ */
+export function getTestHistoryGroupKey(outcome: PipelineTestCaseOutcome): string {
+  return outcome.testId ?? outcome.key;
+}
+
 export function classifyFlakyHistory(
   observations: readonly PipelineTestObservation[],
   minFlipCount: number
@@ -1642,6 +1661,7 @@ export function classifyFlakyHistory(
   const ordered = [...observations].sort((a, b) => a.pipelineId - b.pipelineId);
 
   interface Accumulator {
+    displayKey: string;
     name: string;
     classname: string | null;
     suite: string | null;
@@ -1666,16 +1686,18 @@ export function classifyFlakyHistory(
     // exact same key, reduce deterministically).
     const perPipeline = new Map<string, PipelineTestCaseOutcome>();
     for (const outcome of obs.outcomes) {
-      const existing = perPipeline.get(outcome.key);
+      const groupKey = getTestHistoryGroupKey(outcome);
+      const existing = perPipeline.get(groupKey);
       if (!existing || (existing.status === "pass" && outcome.status === "fail")) {
-        perPipeline.set(outcome.key, outcome);
+        perPipeline.set(groupKey, outcome);
       }
     }
 
-    for (const outcome of perPipeline.values()) {
-      let acc = accByKey.get(outcome.key);
+    for (const [groupKey, outcome] of perPipeline.entries()) {
+      let acc = accByKey.get(groupKey);
       if (!acc) {
         acc = {
+          displayKey: outcome.key,
           name: outcome.name,
           classname: outcome.classname,
           suite: outcome.suite,
@@ -1690,7 +1712,7 @@ export function classifyFlakyHistory(
           latestInfraError: false,
           pipelineIds: [],
         };
-        accByKey.set(outcome.key, acc);
+        accByKey.set(groupKey, acc);
       }
 
       // Count transitions independently per ref using the opaque `refId` (derived from the
@@ -1749,7 +1771,7 @@ export function classifyFlakyHistory(
     }
 
     const record: ClassifiedTestRecord = {
-      test_key: key,
+      test_key: acc.displayKey,
       name: acc.name,
       classname: acc.classname,
       suite: acc.suite,
