@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { GITLAB_TOKEN_PREFIX_GROUP } from "../utils/redact-sensitive.js";
 
 export type MaskRule =
   | {
@@ -79,8 +80,10 @@ const BUILTIN_RULES: MaskRule[] = [
     type: "regex",
     // GitLab token prefixes documented at
     // https://docs.gitlab.com/security/token_overview/#token-prefixes
-    pattern: "\\bgl(?:pat|rt|ptt|dt|cbt|soat|oas|agent|ft|imt)-[A-Za-z0-9_-]{20,}\\b",
-    flags: "g",
+    // Matches both opaque tokens (20+ chars) and dotted routable tokens
+    // (e.g. glpat-<payload>.01.<suffix>) without consuming trailing sentence punctuation.
+    pattern: `${GITLAB_TOKEN_PREFIX_GROUP}-(?:[A-Za-z0-9_-]{20,}(?:\\.[A-Za-z0-9_-]+)*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+){2,})`,
+    flags: "gi",
     replacement: "[Token masked]",
   },
   {

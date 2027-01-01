@@ -204,6 +204,260 @@ describe("When masking arguments for approval prompts and webhooks", () => {
     assert.equal(serialized.includes("MIIE_FAKE_KEY"), false);
   });
 
+  it("should redact all documented GitLab token prefixes, underscore-prefixed tokens, and dotted routable tokens with and without MaskingEngine", () => {
+    const tokens = [
+      ["glpat", "-", "12345678901234567890.01.987654321"].join(""),
+      ["gldt", "-", "deploy_secret123"].join(""),
+      ["glrt", "-", "runner_secret123"].join(""),
+      ["glptt", "-", "trigger.01.secret456"].join(""),
+      ["glft", "-", "feed_secret123"].join(""),
+      ["glimt", "-", "incoming_mail_secret789"].join(""),
+      ["gloas", "-", "oauth_secret123"].join(""),
+      ["glsoat", "-", "service_secret123"].join(""),
+      ["glcbt", "-", "ci_build_secret123"].join(""),
+      ["glagent", "-", "agent_secret123"].join(""),
+    ];
+    const nestedToken = ["glpat", "-", "nested.01.secret987"].join("");
+    const rawArgs: Record<string, unknown> = {
+      messages: tokens.map(token => `rejected ${token}.`),
+      embedded: `prefix_${nestedToken}.`,
+    };
+
+    const plainPreview = buildMaskedApprovalArgs(rawArgs);
+    const plainJson = JSON.stringify(plainPreview);
+    for (const secret of [...tokens, nestedToken, "01.987654321", "01.secret456", "01.secret987"]) {
+      assert.equal(plainJson.includes(secret), false, `plain preview leaked ${secret}`);
+    }
+    assert.deepEqual(
+      plainPreview.messages,
+      tokens.map(() => "rejected [REDACTED_TOKEN].")
+    );
+    assert.equal(plainPreview.embedded, "prefix_[REDACTED_TOKEN].");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-mask-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      const maskedPreview = buildMaskedApprovalArgs(rawArgs, engine);
+      const maskedJson = JSON.stringify(maskedPreview);
+      for (const secret of [
+        ...tokens,
+        nestedToken,
+        "01.987654321",
+        "01.secret456",
+        "01.secret987",
+      ]) {
+        assert.equal(maskedJson.includes(secret), false, `masked preview leaked ${secret}`);
+      }
+      assert.equal(maskedJson.includes("[Token masked].01"), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should redact complete Bearer values containing GitLab-like fragments while preserving trailing periods with and without MaskingEngine", () => {
+    const shortFragmentBearer = `Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`;
+    const plusFragmentBearer = `Bearer ${["glpat", "-", "abc+remainingSecret123="].join("")}.`;
+    const longSlashBearer = `Bearer ${["glpat", "-", "12345678901234567890/remainingSecret456"].join("")}`;
+    const dottedSlashBearer = `Bearer ${["glpat", "-", "abc.01.xyz/remainingSecret789"].join("")}`;
+    const dottedPatSentence = `Bearer ${["glpat", "-", "12345678901234567890.01.987654321"].join("")}.`;
+    const bearerKey = `Bearer ${["glpat", "-", "abc/keyTail999"].join("")}`;
+    const rawArgs: Record<string, unknown> = {
+      shortFragmentBearer,
+      plusFragmentBearer,
+      longSlashBearer,
+      dottedSlashBearer,
+      dottedPatSentence,
+      [bearerKey]: "v",
+    };
+
+    const assertNoBearerLeaks = (preview: Record<string, unknown>, label: string): void => {
+      const json = JSON.stringify(preview);
+      for (const secret of [
+        "remainingSecret123",
+        "remainingSecret456",
+        "remainingSecret789",
+        "keyTail999",
+        "01.987654321",
+        "glpat-",
+      ]) {
+        assert.equal(json.includes(secret), false, `${label} leaked ${secret}: ${json}`);
+      }
+      assert.equal(preview.shortFragmentBearer, "Bearer [REDACTED]");
+      assert.equal(preview.plusFragmentBearer, "Bearer [REDACTED].");
+      assert.equal(preview.longSlashBearer, "Bearer [REDACTED]");
+      assert.equal(preview.dottedSlashBearer, "Bearer [REDACTED]");
+      assert.equal(preview.dottedPatSentence, "Bearer [REDACTED].");
+      assert.equal(preview["Bearer [REDACTED]"], "v");
+    };
+
+    assertNoBearerLeaks(buildMaskedApprovalArgs(rawArgs), "plain approval preview");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-bearer-mask-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      assertNoBearerLeaks(buildMaskedApprovalArgs(rawArgs, engine), "masked approval preview");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should redact PEM blocks after Bearer and repeated Bearer prefixes in previews and targets with and without MaskingEngine", async () => {
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "SUPER_SECRET_PEM_BODY_LINE",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const rawArgs: Record<string, unknown> = {
+      bearerNewlinePem: `Bearer\n${pem}`,
+      bearerSpacePem: `Bearer ${pem}`,
+      doubleBearer: "Bearer Bearer superSecretCred999",
+      doubleBearerDot: "Bearer Bearer superSecretCred999.",
+      doubleBearerShortFrag: `Bearer Bearer ${["glpat", "-", "abc/remainingSecret123"].join("")}`,
+    };
+
+    const assertClean = (preview: Record<string, unknown>, label: string): void => {
+      const json = JSON.stringify(preview);
+      for (const secret of [
+        "SUPER_SECRET_PEM_BODY_LINE",
+        "superSecretCred999",
+        "remainingSecret123",
+        "glpat-",
+      ]) {
+        assert.equal(json.includes(secret), false, `${label} leaked ${secret}: ${json}`);
+      }
+      assert.equal(preview.bearerNewlinePem, "Bearer\n[REDACTED PRIVATE KEY]");
+      assert.equal(preview.bearerSpacePem, "Bearer [REDACTED PRIVATE KEY]");
+      assert.equal(preview.doubleBearer, "Bearer Bearer [REDACTED]");
+      assert.equal(preview.doubleBearerDot, "Bearer Bearer [REDACTED].");
+      assert.equal(preview.doubleBearerShortFrag, "Bearer Bearer [REDACTED]");
+    };
+
+    assertClean(buildMaskedApprovalArgs(rawArgs), "plain approval preview");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-pem-bearer-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      assertClean(buildMaskedApprovalArgs(rawArgs, engine), "masked approval preview");
+
+      // Target masking must also scrub PEM before Bearer and handle repeated Bearer prefixes
+      for (const maskingEngine of [undefined, engine]) {
+        let webhookBody = "";
+        const outcome = await evaluateToolApproval(
+          {
+            config: {
+              mode: "webhook",
+              webhookUrl: "https://approvals.example.com/decide",
+              timeoutMs: 10_000,
+            },
+            toolName: "delete_issue",
+            args: { project_id: "1", issue_iid: 2 },
+            target: {
+              projectId: `Bearer\n${pem}`,
+              groupId: "Bearer Bearer superSecretCred999.",
+            },
+            maskingEngine,
+          },
+          {
+            fetchWebhook: async (_url, init) => {
+              webhookBody = init.body;
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ status: "approved", approver: "ops" }),
+              };
+            },
+          }
+        );
+        assert.equal(outcome.approved, true);
+        assert.equal(webhookBody.includes("SUPER_SECRET_PEM_BODY_LINE"), false);
+        assert.equal(webhookBody.includes("superSecretCred999"), false);
+        const parsed = JSON.parse(webhookBody) as Record<string, unknown>;
+        assert.equal(parsed.project_id, "Bearer\n[REDACTED PRIVATE KEY]");
+        assert.equal(parsed.group_id, "Bearer Bearer [REDACTED].");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should preserve serialized JSON CI variable flags for MaskingEngine and handle 16k unmatched BEGIN headers in linear time", () => {
+    const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+    const end = ["-----END ", "PRIVATE KEY-----"].join("");
+    const base64Pem = [begin, "MIIEvgIBADANBgkqhkiG9w0BAQEF", end].join("\n");
+
+    const jsonLeafPlain = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_1",
+        note: begin,
+        hidden: true,
+        tail: end,
+      },
+    });
+    const jsonLeafWithBearer = JSON.stringify({
+      var: {
+        key: "SECRET",
+        value: "TOP_SECRET_CI_VALUE_2",
+        note: `Bearer ${begin}`,
+        masked: true,
+        tail: end,
+      },
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-approval-pem-json-"));
+    try {
+      const engine = createMaskingEngine({ enabled: true, workspaceDir: dir });
+      assert.ok(engine);
+      const preview = buildMaskedApprovalArgs(
+        {
+          jsonLeafPlain,
+          jsonLeafWithBearer,
+          bearerBase64Pem: `Bearer\n${base64Pem}`,
+          bearerPlusPem: `Bearer secret123456${base64Pem}`,
+          bearerBeforeEnd: `${begin}\nMIIEvgIBADANBgkqhkiG9w0BAQEF\nBearer\n${end}`,
+        },
+        engine
+      );
+      const serialized = JSON.stringify(preview);
+      for (const secret of [
+        "TOP_SECRET_CI_VALUE_1",
+        "TOP_SECRET_CI_VALUE_2",
+        "MIIEvgIBADANBgkqhkiG9w0BAQEF",
+        "secret123456",
+      ]) {
+        assert.equal(
+          serialized.includes(secret),
+          false,
+          `masked preview leaked ${secret}: ${serialized}`
+        );
+      }
+
+      // Broad nested PEM scrubbing still redacts both bodies when MaskingEngine is off
+      const nestedPreview = buildMaskedApprovalArgs({
+        nested: `${begin}\nBODY1_SECRET\n"quoted"\n${begin}\nBODY2_SECRET\n${end}`,
+      });
+      assert.equal(nestedPreview.nested, "[REDACTED PRIVATE KEY]");
+
+      // 16k unmatched BEGIN headers and 8k repeated uppercase Bearer tokens must stay linear
+      const manyBegins = `${begin}\n`.repeat(16_000);
+      const repeatedBearers = "BEARER AAAAAAAA ".repeat(8_000);
+      const startMs = Date.now();
+      buildMaskedApprovalArgs({ note: manyBegins }, engine);
+      buildMaskedApprovalArgs({ note: manyBegins });
+      const maskedBearers = buildMaskedApprovalArgs({ note: repeatedBearers }, engine);
+      const plainBearers = buildMaskedApprovalArgs({ note: repeatedBearers });
+      const elapsedMs = Date.now() - startMs;
+      assert.equal(String(maskedBearers.note).includes("AAAAAAAA"), false);
+      assert.equal(String(plainBearers.note).includes("AAAAAAAA"), false);
+      assert.ok(elapsedMs < 500, `Expected linear PEM/Bearer handling <500ms, got ${elapsedMs}ms`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should bound preview work in linear time for thousands of colliding secret-shaped keys", () => {
     const hugeArgs: Record<string, unknown> = {};
     for (let i = 0; i < 5000; i += 1) {

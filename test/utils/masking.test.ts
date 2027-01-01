@@ -160,6 +160,27 @@ describe("response masking", () => {
     );
   });
 
+  test("masks dotted routable GitLab tokens in full while preserving trailing punctuation and ignoring short non-tokens", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mask-"));
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: workspace });
+    assert.ok(engine);
+
+    const routableLong = ["glpat", "-", "12345678901234567890.01.987654321"].join("");
+    const routableShortPrefix = ["glptt", "-", "trigger.01.secret456"].join("");
+    const prefixed = `prefix_${["glpat", "-", "nested.01.secret987"].join("")}`;
+    const upper = ["GLPAT", "-", "ABCDEFGHIJKLMNOPQRST.01.XYZ123456"].join("");
+
+    assert.equal(engine.maskText(`Failed with ${routableLong}.`), "Failed with [Token masked].");
+    assert.equal(
+      engine.maskText(`Trigger ${routableShortPrefix}, ${prefixed}, and ${upper}.`),
+      "Trigger [Token masked], prefix_[Token masked], and [Token masked]."
+    );
+    assert.equal(
+      engine.maskText("Docs mention glpat-example and glpat-foo.bar."),
+      "Docs mention glpat-example and glpat-foo.bar."
+    );
+  });
+
   test("covers the full union of overlapping secrets without merging adjacent matches", t => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mask-"));
     const configPath = path.join(workspace, "rules.json");
