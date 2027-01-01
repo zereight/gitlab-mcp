@@ -477,18 +477,26 @@ function isAsciiAlphanumeric(code: number): boolean {
   );
 }
 
+function getQuoteEscapeLevel(backslashes: number): number {
+  let level = 0;
+  let remaining = backslashes;
+  while ((remaining & 1) === 1) {
+    level = level * 2 + 1;
+    remaining = Math.floor(remaining / 2);
+  }
+  return level;
+}
+
 function findSensitiveQueryValueEnd(
   text: string,
   valueStart: number,
   rawEnd: number,
   nonPunctEnd: number,
-  inDoubleQuote: boolean,
-  inEscapedDoubleQuote: boolean,
-  escapedQuoteBackslashes: number,
+  quoteStack: readonly number[],
   tokenOpener: string | undefined
 ): number {
   let valueEnd = rawEnd;
-  if (inDoubleQuote) {
+  if (quoteStack.length > 0) {
     let backslashes = 0;
     for (let i = valueStart; i < rawEnd; i += 1) {
       const ch = text[i];
@@ -497,19 +505,9 @@ function findSensitiveQueryValueEnd(
         continue;
       }
       if (ch === '"') {
-        if (backslashes % 2 === 0) {
-          valueEnd = i;
-          break;
-        }
-        const keepBackslashes =
-          inEscapedDoubleQuote &&
-          escapedQuoteBackslashes > 0 &&
-          escapedQuoteBackslashes <= backslashes
-            ? escapedQuoteBackslashes
-            : 1;
-        const escapeStart = i - keepBackslashes;
-        if (escapeStart > valueStart && (inEscapedDoubleQuote || i + 1 >= nonPunctEnd)) {
-          valueEnd = escapeStart;
+        const level = getQuoteEscapeLevel(backslashes);
+        if (quoteStack.includes(level)) {
+          valueEnd = i - level;
           break;
         }
       }
@@ -543,9 +541,7 @@ function redactSensitiveQuery(url: string): string {
   let scanCursor = 0;
   let cachedRawEnd = 0;
   let cachedNonPunctEnd = 0;
-  let inDoubleQuote = false;
-  let inEscapedDoubleQuote = false;
-  let escapedQuoteBackslashes = 0;
+  const quoteStack: number[] = [];
   let tokenOpener: string | undefined;
   let inQuery = false;
   let scanBackslashes = 0;
@@ -563,35 +559,26 @@ function redactSensitiveQuery(url: string): string {
         continue;
       }
       if (ch === "\n" || ch === "\r") {
-        inDoubleQuote = false;
-        inEscapedDoubleQuote = false;
-        escapedQuoteBackslashes = 0;
+        quoteStack.length = 0;
         tokenOpener = undefined;
         inQuery = false;
       } else if (WHITESPACE_PATTERN.test(ch)) {
         tokenOpener = undefined;
         inQuery = false;
       } else if (ch === '"') {
-        const isEscaped = scanBackslashes % 2 === 1;
-        if (!isEscaped) {
-          if (inDoubleQuote) {
-            inDoubleQuote = false;
-            inEscapedDoubleQuote = false;
-            escapedQuoteBackslashes = 0;
-            inQuery = false;
-          } else if (i === 0 || !isAsciiAlphanumeric(url.charCodeAt(i - 1))) {
-            inDoubleQuote = true;
-            inEscapedDoubleQuote = false;
-            escapedQuoteBackslashes = 0;
-          }
-        } else if (inDoubleQuote) {
-          if (inEscapedDoubleQuote) {
-            inEscapedDoubleQuote = false;
-            escapedQuoteBackslashes = 0;
-            inQuery = false;
-          } else {
-            inEscapedDoubleQuote = true;
-            escapedQuoteBackslashes = scanBackslashes;
+        const level = getQuoteEscapeLevel(scanBackslashes);
+        const stackIdx = quoteStack.indexOf(level);
+        if (stackIdx !== -1) {
+          quoteStack.length = stackIdx;
+          inQuery = false;
+        } else if (
+          !inQuery &&
+          scanBackslashes === level &&
+          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1])
+        ) {
+          const openerStart = i - level;
+          if (openerStart === 0 || !isAsciiAlphanumeric(url.charCodeAt(openerStart - 1))) {
+            quoteStack.push(level);
           }
         }
       } else if (
@@ -642,9 +629,7 @@ function redactSensitiveQuery(url: string): string {
       valueStart,
       cachedRawEnd,
       cachedNonPunctEnd,
-      inDoubleQuote,
-      inEscapedDoubleQuote,
-      escapedQuoteBackslashes,
+      quoteStack,
       tokenOpener
     );
     if (valueEnd > valueStart) {

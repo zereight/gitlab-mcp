@@ -216,6 +216,69 @@ describe("When redactUrlSecretsInText runs", () => {
         hidden: true,
       });
     });
+
+    it("should distinguish deeper escaped quotes in nested JSON and preserve standalone escaped delimiters", () => {
+      const nestedEmbeddedQuote = JSON.stringify({
+        value: JSON.stringify({
+          url: 'https://gitlab.example/?token=ab"suffix',
+          hidden: true,
+        }),
+      });
+      const redactedNested = redactUrlSecretsInText(nestedEmbeddedQuote);
+      assert.equal(redactedNested.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNested).value), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      const nestedTrailingSlash = JSON.stringify({
+        value: JSON.stringify({
+          url: "https://gitlab.example/?token=secret\\",
+          hidden: true,
+        }),
+      });
+      const redactedNestedSlash = redactUrlSecretsInText(nestedTrailingSlash);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNestedSlash).value), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      const tripleNested = JSON.stringify({
+        a: JSON.stringify({
+          b: JSON.stringify({
+            url: 'https://gitlab.example/?token=ab"suffix',
+            hidden: true,
+          }),
+        }),
+      });
+      const redactedTriple = redactUrlSecretsInText(tripleNested);
+      assert.equal(redactedTriple.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(JSON.parse(redactedTriple).a).b), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      assert.equal(
+        redactUrlSecretsInText('curl \\"https://gitlab.example/?token=abc\\" -u bob:[REDACTED]'),
+        'curl \\"https://gitlab.example/?token=[REDACTED]\\" -u bob:[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl \\"https://gitlab.example/?token=\\" -u bob:[REDACTED]'),
+        'curl \\"https://gitlab.example/?token=\\" -u bob:[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=ab\\"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=\\"secret\\"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('see \\"text\\" and https://gitlab.example/?token=ab\\"cd'),
+        'see \\"text\\" and https://gitlab.example/?token=[REDACTED]'
+      );
+    });
   });
 
   describe("with multiple URLs", () => {
