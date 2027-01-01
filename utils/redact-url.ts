@@ -477,65 +477,53 @@ function isAsciiAlphanumeric(code: number): boolean {
   );
 }
 
-function isOnlyTrailingProsePunctuation(text: string, from: number, to: number): boolean {
-  for (let i = from; i < to; i += 1) {
-    if (!TRAILING_PROSE_PUNCTUATION.has(text[i])) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function findSensitiveQueryValueEnd(
   text: string,
   valueStart: number,
-  opener: string | undefined,
-  openerBackslashes: number
+  rawEnd: number,
+  nonPunctEnd: number,
+  inDoubleQuote: boolean,
+  inEscapedDoubleQuote: boolean,
+  escapedQuoteBackslashes: number,
+  tokenOpener: string | undefined
 ): number {
-  let rawEnd = valueStart;
-  while (rawEnd < text.length) {
-    const ch = text[rawEnd];
-    if (ch === "&" || ch === "#" || WHITESPACE_PATTERN.test(ch)) {
-      break;
-    }
-    rawEnd += 1;
-  }
-
   let valueEnd = rawEnd;
-  let backslashes = 0;
-  for (let i = valueStart; i < rawEnd; i += 1) {
-    const ch = text[i];
-    if (ch === "\\") {
-      backslashes += 1;
-      continue;
-    }
-    if (ch === '"') {
-      if (backslashes % 2 === 0) {
-        valueEnd = i;
-        break;
+  if (inDoubleQuote) {
+    let backslashes = 0;
+    for (let i = valueStart; i < rawEnd; i += 1) {
+      const ch = text[i];
+      if (ch === "\\") {
+        backslashes += 1;
+        continue;
       }
-      const keepBackslashes =
-        opener === '"' && openerBackslashes > 0 && openerBackslashes <= backslashes
-          ? openerBackslashes
-          : 1;
-      const escapeStart = i - keepBackslashes;
-      if (
-        escapeStart > valueStart &&
-        ((opener === '"' && openerBackslashes > 0) ||
-          isOnlyTrailingProsePunctuation(text, i + 1, rawEnd))
-      ) {
-        valueEnd = escapeStart;
-        break;
+      if (ch === '"') {
+        if (backslashes % 2 === 0) {
+          valueEnd = i;
+          break;
+        }
+        const keepBackslashes =
+          inEscapedDoubleQuote &&
+          escapedQuoteBackslashes > 0 &&
+          escapedQuoteBackslashes <= backslashes
+            ? escapedQuoteBackslashes
+            : 1;
+        const escapeStart = i - keepBackslashes;
+        if (escapeStart > valueStart && (inEscapedDoubleQuote || i + 1 >= nonPunctEnd)) {
+          valueEnd = escapeStart;
+          break;
+        }
       }
+      backslashes = 0;
     }
-    backslashes = 0;
   }
 
-  if (opener === "'" || opener === "`" || opener === "<") {
-    const closer = opener === "<" ? ">" : opener;
-    let trimEnd = valueEnd;
-    while (trimEnd > valueStart && TRAILING_PROSE_PUNCTUATION.has(text[trimEnd - 1])) {
-      trimEnd -= 1;
+  if (tokenOpener === "'" || tokenOpener === "`" || tokenOpener === "<") {
+    const closer = tokenOpener === "<" ? ">" : tokenOpener;
+    let trimEnd = valueEnd === rawEnd ? nonPunctEnd : valueEnd;
+    if (valueEnd !== rawEnd) {
+      while (trimEnd > valueStart && TRAILING_PROSE_PUNCTUATION.has(text[trimEnd - 1])) {
+        trimEnd -= 1;
+      }
     }
     if (trimEnd > valueStart && text[trimEnd - 1] === closer) {
       valueEnd = trimEnd - 1;
@@ -553,8 +541,12 @@ function redactSensitiveQuery(url: string): string {
   const parts: string[] = [];
   let copyFrom = 0;
   let scanCursor = 0;
-  let opener: string | undefined;
-  let openerBackslashes = 0;
+  let cachedRawEnd = 0;
+  let cachedNonPunctEnd = 0;
+  let inDoubleQuote = false;
+  let inEscapedDoubleQuote = false;
+  let escapedQuoteBackslashes = 0;
+  let tokenOpener: string | undefined;
   let inQuery = false;
   let scanBackslashes = 0;
 
@@ -570,33 +562,49 @@ function redactSensitiveQuery(url: string): string {
         scanBackslashes += 1;
         continue;
       }
-      if (WHITESPACE_PATTERN.test(ch)) {
-        opener = undefined;
-        openerBackslashes = 0;
+      if (ch === "\n" || ch === "\r") {
+        inDoubleQuote = false;
+        inEscapedDoubleQuote = false;
+        escapedQuoteBackslashes = 0;
+        tokenOpener = undefined;
+        inQuery = false;
+      } else if (WHITESPACE_PATTERN.test(ch)) {
+        tokenOpener = undefined;
         inQuery = false;
       } else if (ch === '"') {
         const isEscaped = scanBackslashes % 2 === 1;
-        if (inQuery && (!isEscaped || (opener === '"' && openerBackslashes > 0))) {
-          opener = undefined;
-          openerBackslashes = 0;
-          inQuery = false;
-        } else if (!inQuery) {
-          opener = '"';
-          openerBackslashes = isEscaped ? scanBackslashes : 0;
+        if (!isEscaped) {
+          if (inDoubleQuote) {
+            inDoubleQuote = false;
+            inEscapedDoubleQuote = false;
+            escapedQuoteBackslashes = 0;
+            inQuery = false;
+          } else if (i === 0 || !isAsciiAlphanumeric(url.charCodeAt(i - 1))) {
+            inDoubleQuote = true;
+            inEscapedDoubleQuote = false;
+            escapedQuoteBackslashes = 0;
+          }
+        } else if (inDoubleQuote) {
+          if (inEscapedDoubleQuote) {
+            inEscapedDoubleQuote = false;
+            escapedQuoteBackslashes = 0;
+            inQuery = false;
+          } else {
+            inEscapedDoubleQuote = true;
+            escapedQuoteBackslashes = scanBackslashes;
+          }
         }
       } else if (
         inQuery &&
-        ((opener === "'" && ch === "'") ||
-          (opener === "`" && ch === "`") ||
-          (opener === "<" && ch === ">"))
+        ((tokenOpener === "'" && ch === "'") ||
+          (tokenOpener === "`" && ch === "`") ||
+          (tokenOpener === "<" && ch === ">"))
       ) {
-        opener = undefined;
-        openerBackslashes = 0;
+        tokenOpener = undefined;
         inQuery = false;
       } else if ((ch === "'" || ch === "`" || ch === "<") && !inQuery) {
         if (i === 0 || !isAsciiAlphanumeric(url.charCodeAt(i - 1))) {
-          opener = ch;
-          openerBackslashes = 0;
+          tokenOpener = ch;
         }
       } else if (ch === "?" || ch === "#") {
         inQuery = true;
@@ -611,7 +619,34 @@ function redactSensitiveQuery(url: string): string {
       continue;
     }
 
-    const valueEnd = findSensitiveQueryValueEnd(url, valueStart, opener, openerBackslashes);
+    if (cachedRawEnd <= valueStart) {
+      cachedRawEnd = valueStart;
+      while (cachedRawEnd < url.length) {
+        const ch = url[cachedRawEnd];
+        if (ch === "&" || ch === "#" || WHITESPACE_PATTERN.test(ch)) {
+          break;
+        }
+        cachedRawEnd += 1;
+      }
+      cachedNonPunctEnd = cachedRawEnd;
+      while (
+        cachedNonPunctEnd > valueStart &&
+        TRAILING_PROSE_PUNCTUATION.has(url[cachedNonPunctEnd - 1])
+      ) {
+        cachedNonPunctEnd -= 1;
+      }
+    }
+
+    const valueEnd = findSensitiveQueryValueEnd(
+      url,
+      valueStart,
+      cachedRawEnd,
+      cachedNonPunctEnd,
+      inDoubleQuote,
+      inEscapedDoubleQuote,
+      escapedQuoteBackslashes,
+      tokenOpener
+    );
     if (valueEnd > valueStart) {
       parts.push(url.slice(copyFrom, valueStart), REDACTED);
       copyFrom = valueEnd;

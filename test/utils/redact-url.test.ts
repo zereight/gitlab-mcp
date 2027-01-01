@@ -163,13 +163,58 @@ describe("When redactUrlSecretsInText runs", () => {
         hidden: true,
       });
 
-      // Linear-time guard on long repetitive query strings
+      // Linear-time guard on long repetitive query strings, compact JSON arrays, and empty values
       const hostile = `?${"password=a&".repeat(40_000)}`;
+      const compactJson = JSON.stringify(
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=a")
+      );
+      const compactEmptyJson = JSON.stringify(
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=")
+      );
       const startMs = Date.now();
       const out = redactUrlSecretsInText(hostile);
+      const compactOut = redactUrlSecretsInText(compactJson);
+      const compactEmptyOut = redactUrlSecretsInText(compactEmptyJson);
       const elapsedMs = Date.now() - startMs;
       assert.ok(elapsedMs < 500, `Expected linear query redaction <500ms, got ${elapsedMs}ms`);
       assert.equal(out.includes("=a&"), false);
+      assert.deepEqual(
+        JSON.parse(compactOut),
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=[REDACTED]")
+      );
+      assert.equal(compactEmptyOut, compactEmptyJson);
+    });
+
+    it("should redact embedded double quotes in unquoted URLs while preserving enclosing JSON quotes", () => {
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=ab"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token="secret"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/?token=ab"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/?token="secret"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('see "text" and https://gitlab.example/?token=ab"cd'),
+        'see "text" and https://gitlab.example/?token=[REDACTED]'
+      );
+
+      const proseInJson = JSON.stringify({
+        value: "see https://gitlab.example/?token=abc",
+        hidden: true,
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(proseInJson)), {
+        value: "see https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
     });
   });
 
