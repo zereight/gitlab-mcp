@@ -163,9 +163,9 @@ export async function loadRemoteHttpStack(): Promise<RemoteHttpStack> {
     ): Promise<string> {
       const eventId = await super.storeEvent(streamId, message);
       const bucket = this.streams.get(streamId);
-      const stored = bucket?.events[bucket.events.length - 1];
+      const stored = bucket?.events.find(e => e.eventId === eventId);
       const bytes = Buffer.byteLength(JSON.stringify(message), "utf8");
-      if (stored && stored.eventId === eventId) {
+      if (stored) {
         this.eventLedger.push({
           streamId,
           eventId,

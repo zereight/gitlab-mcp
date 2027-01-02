@@ -42,28 +42,58 @@ describe("Stateful Streamable HTTP session eventStore", () => {
     assert.deepEqual(replayed, [{ id: id2, step: 2 }]);
   });
 
-  it("enforces session-wide event/byte budgets and prunes empty request-stream buckets", async () => {
+  it("enforces maxTotalEvents, maxTotalBytes, and maxRetainedStreams independently", async () => {
     const { createSessionEventStore } = await loadRemoteHttpStack();
-    const store = createSessionEventStore({
-      maxTotalEvents: 4,
-      maxTotalBytes: 2_048,
-      maxRetainedStreams: 8,
+
+    // 1. maxTotalEvents limit (generous byte & stream limits so only event count binds)
+    const byCount = createSessionEventStore({
+      maxTotalEvents: 2,
+      maxTotalBytes: 1024 * 1024,
+      maxRetainedStreams: 64,
     });
+    const c0 = await byCount.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 0 } });
+    await byCount.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 1 } });
+    await byCount.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 2 } });
+    await byCount.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 3 } });
+    const countReplayed: number[] = [];
+    await byCount.replayEventsAfter(c0, {
+      send: async (_id, msg) => {
+        countReplayed.push((msg.params as { step: number }).step);
+      },
+    });
+    assert.deepEqual(countReplayed, [2, 3]);
 
-    const ids: string[] = [];
-    for (let i = 1; i <= 20; i++) {
-      const id = await store.storeEvent(`post-stream-${i}`, {
-        jsonrpc: "2.0",
-        method: "notifications/message",
-        params: { idx: i, pad: "x".repeat(120) },
-      });
-      ids.push(id);
+    // 2. maxTotalBytes limit (generous event & stream limits so only byte budget binds)
+    const byBytes = createSessionEventStore({
+      maxTotalEvents: 100,
+      maxTotalBytes: 350,
+      maxRetainedStreams: 64,
+    });
+    const b0 = await byBytes.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 0, pad: "a".repeat(120) } });
+    await byBytes.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 1, pad: "b".repeat(120) } });
+    await byBytes.storeEvent("s", { jsonrpc: "2.0", method: "n", params: { step: 2, pad: "c".repeat(120) } });
+    const byteReplayed: number[] = [];
+    await byBytes.replayEventsAfter(b0, {
+      send: async (_id, msg) => {
+        byteReplayed.push((msg.params as { step: number }).step);
+      },
+    });
+    assert.deepEqual(byteReplayed, [2]);
+
+    // 3. maxRetainedStreams pruning of empty buckets
+    const byStreams = createSessionEventStore({
+      maxTotalEvents: 2,
+      maxTotalBytes: 1024 * 1024,
+      maxRetainedStreams: 4,
+    });
+    const streamIds: string[] = [];
+    for (let i = 1; i <= 8; i++) {
+      streamIds.push(
+        await byStreams.storeEvent(`req-${i}`, { jsonrpc: "2.0", method: "n", params: { i } })
+      );
     }
-
-    // Oldest empty request-stream buckets beyond maxRetainedStreams (8) are pruned
-    assert.equal(await store.getStreamIdForEventId(ids[0]), undefined);
-    // Latest 4 streams remain within budget and resolvable
-    assert.equal(await store.getStreamIdForEventId(ids[19]), "post-stream-20");
+    assert.equal(await byStreams.getStreamIdForEventId(streamIds[0]), undefined);
+    assert.equal(await byStreams.getStreamIdForEventId(streamIds[7]), "req-8");
   });
 
   it("exercises end-to-end SSE replay over NodeStreamableHTTPServerTransport and returns 409 on active-stream conflict", async () => {
