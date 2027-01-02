@@ -478,6 +478,7 @@ const QUOTE_OPENER_PRECEDERS = new Set([
   ";",
   ">",
   "<",
+  "$",
   '"',
   "'",
   "`",
@@ -512,7 +513,7 @@ function startsUrlAtColon(text: string, colon: number): boolean {
     next !== "'" &&
     next !== "`" &&
     next !== "<" &&
-    SPECIAL_SCHEMES.has(text.slice(schemeStart, colon).toLowerCase())
+    SPECIAL_SCHEMES.has(text.slice(schemeStart, colon + 1).toLowerCase())
   );
 }
 

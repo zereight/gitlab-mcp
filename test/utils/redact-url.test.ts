@@ -317,6 +317,22 @@ describe("When redactUrlSecretsInText runs", () => {
         redactUrlSecretsInText('https:gitlab.example/\\"?token=ab\\"suffix'),
         'https:gitlab.example/\\"?token=[REDACTED]'
       );
+      assert.equal(
+        redactUrlSecretsInText('https:h/("?token=ab"suffix'),
+        'https:h/("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https:h/("?token=ab"suffix'),
+        'https:h/("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText("curl $'https://gitlab.example/?token=abc' -I"),
+        "curl $'https://gitlab.example/?token=[REDACTED]' -I"
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl $"https://gitlab.example/?token=abc" -I'),
+        'curl $"https://gitlab.example/?token=[REDACTED]" -I'
+      );
 
       const jsonWithPathQuote = JSON.stringify({
         url: 'https://gitlab.example/"?token=ab"suffix',
