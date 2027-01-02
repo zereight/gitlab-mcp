@@ -436,9 +436,11 @@ async function fetchPipelineVariableKeys(
   return { status: "ok", keys: [...keys].sort() };
 }
 
+type PipelineTestReportAvailability = "ok" | "not_found" | "forbidden" | "unavailable";
+
 interface PipelineTestReportFetchResult {
+  readonly status: PipelineTestReportAvailability;
   readonly report: GitLabPipelineTestReport | null;
-  readonly forbidden: boolean;
 }
 
 async function fetchPipelineTestReport(
@@ -451,19 +453,25 @@ async function fetchPipelineTestReport(
     const response = await fetch(url, { ...getFetchConfig(), signal });
     if (response.status === 403) {
       await response.body?.cancel().catch(() => undefined);
-      return { report: null, forbidden: true };
+      return { status: "forbidden", report: null };
     }
-    if (response.status === 404 || !response.ok) {
+    if (response.status === 404) {
       await response.body?.cancel().catch(() => undefined);
-      return { report: null, forbidden: false };
+      return { status: "not_found", report: null };
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { status: "unavailable", report: null };
     }
     const parsed = GitLabPipelineTestReportSchema.safeParse(await response.json());
-    return { report: parsed.success ? parsed.data : null, forbidden: false };
+    return parsed.success
+      ? { status: "ok", report: parsed.data }
+      : { status: "unavailable", report: null };
   } catch (error) {
     if (signal?.aborted) {
       throw error;
     }
-    return { report: null, forbidden: false };
+    return { status: "unavailable", report: null };
   }
 }
 
@@ -672,11 +680,16 @@ function capObservationsForStorage(
   });
 }
 
+type FlakyReportAvailability = "complete" | "partial" | "forbidden" | "unavailable";
+
 interface FlakyAnalysisBundle {
   readonly classification: FlakyClassificationResult;
   readonly observationsByPipelineId: ReadonlyMap<number, PipelineTestObservation>;
   readonly pipelinesFetchedFromApi: number;
   readonly pipelinesWithTestReports: number;
+  readonly forbiddenTestReportsCount: number;
+  readonly unavailableTestReportsCount: number;
+  readonly reportAvailability: FlakyReportAvailability;
   readonly pipelinesAnalyzed: number;
   readonly stateSource: "api_only" | "api_and_local_state";
   readonly historyTruncated: boolean;
@@ -849,27 +862,36 @@ async function analyzeFlakyTestsInternal(
   const pipelinesToInspect = [...pipelineById.values()];
 
   const fetchedObservations: PipelineTestObservation[] = [];
+  let succeededReportFetches = 0;
   let pipelinesWithTestReports = 0;
-  let hadForbiddenTestReport = false;
+  let forbiddenTestReportsCount = 0;
+  let unavailableTestReportsCount = 0;
 
   const reportResults = await mapWithConcurrency(
     pipelinesToInspect,
     REPORT_FETCH_CONCURRENCY,
     async pipeline => {
       const pid = parseNumericId(pipeline.id);
-      const { report, forbidden } = await fetchPipelineTestReport(
+      const { status, report } = await fetchPipelineTestReport(
         encodedProjectId,
         pid,
         context.signal
       );
-      return { pipeline, pid, report, forbidden };
+      return { pipeline, pid, status, report };
     }
   );
 
-  for (const { pipeline, pid, report, forbidden } of reportResults) {
-    if (forbidden) {
-      hadForbiddenTestReport = true;
+  for (const { pipeline, pid, status, report } of reportResults) {
+    if (status === "forbidden") {
+      forbiddenTestReportsCount += 1;
       continue;
+    }
+    if (status === "unavailable") {
+      unavailableTestReportsCount += 1;
+      continue;
+    }
+    if (status === "ok") {
+      succeededReportFetches += 1;
     }
     if (!report) {
       continue;
@@ -891,6 +913,17 @@ async function analyzeFlakyTestsInternal(
     });
   }
 
+  let reportAvailability: FlakyReportAvailability;
+  if (forbiddenTestReportsCount === 0 && unavailableTestReportsCount === 0) {
+    reportAvailability = "complete";
+  } else if (succeededReportFetches > 0) {
+    reportAvailability = "partial";
+  } else if (forbiddenTestReportsCount > 0 && unavailableTestReportsCount === 0) {
+    reportAvailability = "forbidden";
+  } else {
+    reportAvailability = "unavailable";
+  }
+
   // Opt-in local state persistence (only when GITLAB_MCP_STATE_DIR is configured,
   // OAUTH_STATELESS_MODE is off, not multi-user remote auth, and test_report access
   // was not denied by GitLab with 403).
@@ -899,7 +932,10 @@ async function analyzeFlakyTestsInternal(
   let stateSource: "api_only" | "api_and_local_state" = "api_only";
   let stateWarning: string | undefined;
 
-  if (localStateDir && !hadForbiddenTestReport) {
+  if (localStateDir && forbiddenTestReportsCount > 0) {
+    stateWarning =
+      "Local state skipped because one or more pipeline test_report requests returned HTTP 403";
+  } else if (localStateDir) {
     try {
       const store = createLocalStateStore({
         rootDir: localStateDir,
@@ -987,6 +1023,9 @@ async function analyzeFlakyTestsInternal(
     observationsByPipelineId,
     pipelinesFetchedFromApi: pipelinesToInspect.length,
     pipelinesWithTestReports,
+    forbiddenTestReportsCount,
+    unavailableTestReportsCount,
+    reportAvailability,
     pipelinesAnalyzed: allObservations.length,
     stateSource,
     historyTruncated: truncatedPipelinesCount > 0,
@@ -1267,6 +1306,11 @@ interface TestIdentityCandidate {
   readonly name: string;
   readonly classname: string | null;
   readonly file: string | null;
+  readonly groupKey?: string;
+}
+
+function normalizeHistoryDedupeKey(groupKey: string): string {
+  return OPAQUE_TEST_ID_PATTERN.test(groupKey) ? groupKey : groupKey.toLowerCase();
 }
 
 interface ParsedLogTestIdentity {
@@ -1400,6 +1444,7 @@ function matchTestIdentities<T extends TestIdentityCandidate>(
 
   for (const candidate of candidates) {
     const rawKeyLower = candidate.key.toLowerCase();
+    const excludeKey = candidate.groupKey ?? rawKeyLower;
     const keyLower = rawKeyLower.replace(/\s+›\s+/g, " > ");
     const recName = stripTrailingCallParens(
       candidate.name
@@ -1482,10 +1527,10 @@ function matchTestIdentities<T extends TestIdentityCandidate>(
           continue;
         }
         // Only fall back to bare leaf name when the report record has no scope metadata.
-        if (!recFile && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
+        if (!recFile && !excludeWeakFallbackKeys?.has(excludeKey)) {
           weakMatches.push(candidate);
         }
-      } else if (!excludeWeakFallbackKeys?.has(rawKeyLower)) {
+      } else if (!excludeWeakFallbackKeys?.has(excludeKey)) {
         weakMatches.push(candidate);
       }
     }
@@ -1508,26 +1553,40 @@ function isIndependentRegressionClassification(c: ForensicsClassification): bool
   return c === "build_error" || c === "docker_error" || c === "script_error";
 }
 
+interface JobRootCauseInput {
+  readonly classification: ForensicsClassification;
+  readonly attributed: boolean;
+}
+
 function deriveOverallRootCause(
-  jobClassifications: readonly ForensicsClassification[],
+  jobEntries: readonly JobRootCauseInput[],
   flakyMatches: readonly { readonly classification: FlakyTestCategory }[]
 ): "infra_error" | "known_flaky" | "new_regression" | "mixed" | "unknown" {
   const categories = new Set<FlakyTestCategory>();
-  for (const c of jobClassifications) {
-    if (isInfraClassification(c)) {
+  let hasUnexplainedUnknown = false;
+  for (const job of jobEntries) {
+    if (isInfraClassification(job.classification)) {
       categories.add("infra_error");
-    } else if (isIndependentRegressionClassification(c)) {
+    } else if (
+      isIndependentRegressionClassification(job.classification) ||
+      (job.classification === "test_failure" && !job.attributed)
+    ) {
       categories.add("new_regression");
+    } else if (job.classification === "unknown" && !job.attributed) {
+      hasUnexplainedUnknown = true;
     }
   }
   for (const m of flakyMatches) {
     categories.add(m.classification);
   }
   if (categories.size === 0) {
-    if (jobClassifications.some(c => c !== "unknown")) {
+    if (jobEntries.some(job => job.classification !== "unknown")) {
       return "new_regression";
     }
     return "unknown";
+  }
+  if (hasUnexplainedUnknown && !categories.has("new_regression")) {
+    return "mixed";
   }
   if (categories.size === 1) {
     return [...categories][0];
@@ -1573,7 +1632,12 @@ async function diagnoseFailedPipelineInternal(
         readonly error: string;
       };
 
-  const [jobSummaries, baselineDiff, flakyBundle] = await Promise.all([
+  type FlakyHistoryFetchOutcome =
+    | { readonly status: "disabled" }
+    | { readonly status: "ok"; readonly bundle: FlakyAnalysisBundle }
+    | { readonly status: "unavailable"; readonly error: string };
+
+  const [jobSummaries, baselineDiff, flakyHistory] = await Promise.all([
     mapWithConcurrency<GitLabPipelineJob, JobSummaryEntry>(
       selectedJobs,
       JOB_FETCH_CONCURRENCY,
@@ -1628,14 +1692,23 @@ async function diagnoseFailedPipelineInternal(
           DIAGNOSE_FLAKY_MIN_FLIPS,
           context,
           [pipeline]
-        ).catch(error => {
-          if (context.signal?.aborted) {
-            throw error;
+        ).then<FlakyHistoryFetchOutcome, FlakyHistoryFetchOutcome>(
+          bundle => ({ status: "ok", bundle }),
+          error => {
+            if (context.signal?.aborted) {
+              throw error;
+            }
+            const message = error instanceof Error ? error.message : String(error);
+            return {
+              status: "unavailable",
+              error: scrubAndMaskForensicsValue(message, maskValue),
+            };
           }
-          return null;
-        })
-      : Promise.resolve(null),
+        )
+      : Promise.resolve<FlakyHistoryFetchOutcome>({ status: "disabled" }),
   ]);
+
+  const flakyBundle = flakyHistory.status === "ok" ? flakyHistory.bundle : null;
 
   // Overlay flaky test classifications onto failed jobs and current pipeline test report
   const classifiedFailures: Array<{
@@ -1645,14 +1718,16 @@ async function diagnoseFailedPipelineInternal(
     readonly total_runs: number;
     readonly source: "test_report" | "job_log";
   }> = [];
-  const seenReportKeys = new Set<string>();
-  const seenTargetOutcomes = new Set<string>();
+  const seenHistoryGroups = new Set<string>();
   const seenLogIdentities = new Set<string>();
+  const targetFailingSuites = new Set<string>();
+  const targetOutcomeCandidates: Array<
+    TestIdentityCandidate & { readonly groupKey: string; readonly outcome: PipelineTestCaseOutcome }
+  > = [];
 
   if (flakyBundle) {
     // 1. Matches from the target pipeline's own test report (works even if newer pipelines ran since)
     const targetObs = flakyBundle.observationsByPipelineId.get(pipelineId);
-    const targetFailingOutcomes: PipelineTestCaseOutcome[] = [];
     if (targetObs) {
       for (const outcome of targetObs.outcomes) {
         if (outcome.status !== "fail") {
@@ -1660,15 +1735,24 @@ async function diagnoseFailedPipelineInternal(
         }
         // Deduplicate by opaque identity when available so distinct tests whose masked
         // display keys collide are each reported; legacy outcomes fall back to the key.
-        const keyLower = outcome.key.toLowerCase();
-        const dedupeKey = outcome.testId ?? keyLower;
-        if (seenTargetOutcomes.has(dedupeKey)) {
+        const rawGroupKey = getTestHistoryGroupKey(outcome);
+        const dedupeKey = normalizeHistoryDedupeKey(rawGroupKey);
+        if (seenHistoryGroups.has(dedupeKey)) {
           continue;
         }
-        seenTargetOutcomes.add(dedupeKey);
-        seenReportKeys.add(keyLower);
-        targetFailingOutcomes.push(outcome);
-        const rec = flakyBundle.classification.by_key.get(getTestHistoryGroupKey(outcome));
+        seenHistoryGroups.add(dedupeKey);
+        if (outcome.suite) {
+          targetFailingSuites.add(outcome.suite.trim().toLowerCase());
+        }
+        targetOutcomeCandidates.push({
+          key: outcome.key,
+          name: outcome.name,
+          classname: outcome.classname,
+          file: outcome.file,
+          groupKey: dedupeKey,
+          outcome,
+        });
+        const rec = flakyBundle.classification.by_key.get(rawGroupKey);
         if (rec) {
           classifiedFailures.push({
             test_name: rec.test_key,
@@ -1699,28 +1783,30 @@ async function diagnoseFailedPipelineInternal(
     const historyCandidateByGroup = new Map<string, HistoryIdentityCandidate>();
     for (const obs of flakyBundle.observationsByPipelineId.values()) {
       for (const outcome of obs.outcomes) {
-        const groupKey = getTestHistoryGroupKey(outcome);
-        if (!historyCandidateByGroup.has(groupKey)) {
-          const record = flakyBundle.classification.by_key.get(groupKey);
-          historyCandidateByGroup.set(groupKey, {
+        const rawGroupKey = getTestHistoryGroupKey(outcome);
+        const dedupeKey = normalizeHistoryDedupeKey(rawGroupKey);
+        if (!historyCandidateByGroup.has(dedupeKey)) {
+          const record = flakyBundle.classification.by_key.get(rawGroupKey);
+          historyCandidateByGroup.set(dedupeKey, {
             key: record?.test_key ?? outcome.key,
             name: record?.name ?? outcome.name,
             classname: record?.classname ?? outcome.classname,
             file: record?.file ?? outcome.file,
-            groupKey,
+            groupKey: dedupeKey,
             record,
           });
         }
       }
     }
-    for (const [groupKey, record] of flakyBundle.classification.by_key.entries()) {
-      if (!historyCandidateByGroup.has(groupKey)) {
-        historyCandidateByGroup.set(groupKey, {
+    for (const [rawGroupKey, record] of flakyBundle.classification.by_key.entries()) {
+      const dedupeKey = normalizeHistoryDedupeKey(rawGroupKey);
+      if (!historyCandidateByGroup.has(dedupeKey)) {
+        historyCandidateByGroup.set(dedupeKey, {
           key: record.test_key,
           name: record.name,
           classname: record.classname,
           file: record.file,
-          groupKey,
+          groupKey: dedupeKey,
           record,
         });
       }
@@ -1730,7 +1816,7 @@ async function diagnoseFailedPipelineInternal(
     // 2. Cross-reference failed test names extracted from job logs. Match scoped entries
     //    before unscoped entries so distinct top-level and nested tests sharing a leaf name
     //    (e.g. `● charges card` and `● Checkout › charges card`) are both preserved while
-    //    still deduplicating against normalized report keys.
+    //    still deduplicating by opaque history identity (never by masked display key).
     const claimedByScopedLogKeys = new Set<string>();
     for (const jobSummary of jobSummaries) {
       if (!("failed_tests" in jobSummary)) {
@@ -1751,12 +1837,12 @@ async function diagnoseFailedPipelineInternal(
         }
         const excludeKeys = parsed.dottedScope === null ? claimedByScopedLogKeys : undefined;
         // Already covered by the target pipeline's own test report?
-        const targetMatches = matchTestIdentities(testName, targetFailingOutcomes, excludeKeys);
+        const targetMatches = matchTestIdentities(testName, targetOutcomeCandidates, excludeKeys);
         if (targetMatches.length > 0) {
           seenLogIdentities.add(logKey);
           if (parsed.dottedScope !== null) {
             for (const tm of targetMatches) {
-              claimedByScopedLogKeys.add(tm.key.toLowerCase());
+              claimedByScopedLogKeys.add(tm.groupKey);
             }
           }
           continue;
@@ -1767,16 +1853,17 @@ async function diagnoseFailedPipelineInternal(
             historyMatches.map(m => m.record?.classification ?? "new_regression")
           );
           if (historyMatches.length === 1 && historyMatches[0].record) {
-            const matchedRecord = historyMatches[0].record;
-            const matchedReportKey = matchedRecord.test_key.toLowerCase();
+            const matchedCandidate = historyMatches[0];
+            const matchedRecord = matchedCandidate.record!;
+            const matchedGroupKey = matchedCandidate.groupKey;
             seenLogIdentities.add(logKey);
             if (parsed.dottedScope !== null) {
-              claimedByScopedLogKeys.add(matchedReportKey);
+              claimedByScopedLogKeys.add(matchedGroupKey);
             }
-            if (seenReportKeys.has(matchedReportKey)) {
+            if (seenHistoryGroups.has(matchedGroupKey)) {
               continue;
             }
-            seenReportKeys.add(matchedReportKey);
+            seenHistoryGroups.add(matchedGroupKey);
             classifiedFailures.push({
               test_name: testName,
               classification: matchedRecord.classification,
@@ -1792,24 +1879,27 @@ async function diagnoseFailedPipelineInternal(
             historyMatches.every(m => m.record !== undefined)
           ) {
             const agreedCategory = [...effectiveCategories][0];
-            const conservative = historyMatches.reduce((best, cur) =>
-              cur.record!.flip_count < best.record!.flip_count ||
-              (cur.record!.flip_count === best.record!.flip_count &&
-                cur.record!.total_runs < best.record!.total_runs)
-                ? cur
-                : best
-            );
-            const matchedReportKey = conservative.record!.test_key.toLowerCase();
             seenLogIdentities.add(logKey);
             if (parsed.dottedScope !== null) {
               for (const m of historyMatches) {
-                claimedByScopedLogKeys.add(m.key.toLowerCase());
+                claimedByScopedLogKeys.add(m.groupKey);
               }
             }
-            if (seenReportKeys.has(matchedReportKey)) {
+            const unseenMatches = historyMatches.filter(m => !seenHistoryGroups.has(m.groupKey));
+            if (unseenMatches.length === 0) {
               continue;
             }
-            seenReportKeys.add(matchedReportKey);
+            const conservative = unseenMatches.reduce((best, cur) =>
+              cur.record!.flip_count < best.record!.flip_count ||
+              (cur.record!.flip_count === best.record!.flip_count &&
+                cur.record!.total_runs < best.record!.total_runs) ||
+              (cur.record!.flip_count === best.record!.flip_count &&
+                cur.record!.total_runs === best.record!.total_runs &&
+                cur.groupKey < best.groupKey)
+                ? cur
+                : best
+            );
+            seenHistoryGroups.add(conservative.groupKey);
             classifiedFailures.push({
               test_name: testName,
               classification: agreedCategory,
@@ -1823,7 +1913,7 @@ async function diagnoseFailedPipelineInternal(
           // passed previously): fall back conservatively to `new_regression`.
           if (parsed.dottedScope !== null) {
             for (const m of historyMatches) {
-              claimedByScopedLogKeys.add(m.key.toLowerCase());
+              claimedByScopedLogKeys.add(m.groupKey);
             }
           }
         }
@@ -1841,10 +1931,68 @@ async function diagnoseFailedPipelineInternal(
     }
   }
 
-  const likelyCategory = deriveOverallRootCause(
-    jobSummaries.map(j => j.classification),
-    classifiedFailures
-  );
+  // Attribute each non-infra, non-independent failed job individually so an unexplained
+  // `test_failure` job (e.g. Go package failure with no extracted test name) is never
+  // masked by another job's `known_flaky` match.
+  const attributableJobCount = jobSummaries.filter(
+    j =>
+      !isInfraClassification(j.classification) &&
+      !isIndependentRegressionClassification(j.classification)
+  ).length;
+  const jobRootCauseEntries: JobRootCauseInput[] = jobSummaries.map(job => {
+    if (!flakyBundle) {
+      return { classification: job.classification, attributed: false };
+    }
+    const hasExtractedTests = "failed_tests" in job && job.failed_tests.length > 0;
+    const jobNameLower = job.job_name?.trim().toLowerCase();
+    const matchedTargetSuite = Boolean(jobNameLower && targetFailingSuites.has(jobNameLower));
+    const soleJobCoveredByTargetReport =
+      attributableJobCount === 1 && targetOutcomeCandidates.length > 0;
+    return {
+      classification: job.classification,
+      attributed: hasExtractedTests || matchedTargetSuite || soleJobCoveredByTargetReport,
+    };
+  });
+
+  const likelyCategory = deriveOverallRootCause(jobRootCauseEntries, classifiedFailures);
+
+  const flakyContextPayload =
+    flakyHistory.status === "disabled"
+      ? null
+      : flakyHistory.status === "unavailable"
+        ? {
+            status: "unavailable" as const,
+            error: flakyHistory.error,
+            state_source: "api_only" as const,
+            history_truncated: false,
+            pipelines_analyzed: 0,
+            pipelines_with_test_reports: 0,
+            forbidden_test_reports_count: 0,
+            unavailable_test_reports_count: 0,
+            classified_failures: [],
+            classified_failures_total: 0,
+            classified_failures_truncated: false,
+            known_flaky_count: 0,
+          }
+        : {
+            status: flakyHistory.bundle.reportAvailability,
+            state_source: flakyHistory.bundle.stateSource,
+            history_truncated: flakyHistory.bundle.historyTruncated,
+            ...(flakyHistory.bundle.truncatedPipelinesCount > 0
+              ? { truncated_pipelines_count: flakyHistory.bundle.truncatedPipelinesCount }
+              : {}),
+            pipelines_analyzed: flakyHistory.bundle.pipelinesAnalyzed,
+            pipelines_with_test_reports: flakyHistory.bundle.pipelinesWithTestReports,
+            forbidden_test_reports_count: flakyHistory.bundle.forbiddenTestReportsCount,
+            unavailable_test_reports_count: flakyHistory.bundle.unavailableTestReportsCount,
+            classified_failures: classifiedFailures.slice(0, 50),
+            classified_failures_total: classifiedFailures.length,
+            classified_failures_truncated: classifiedFailures.length > 50,
+            known_flaky_count: flakyHistory.bundle.classification.total_flaky_tests,
+            ...(flakyHistory.bundle.stateWarning
+              ? { state_warning: flakyHistory.bundle.stateWarning }
+              : {}),
+          };
 
   return {
     untrusted_data_notice: FORENSICS_UNTRUSTED_TRACE_NOTICE,
@@ -1864,20 +2012,7 @@ async function diagnoseFailedPipelineInternal(
     summarized_failed_jobs: jobSummaries.length,
     failed_jobs: jobSummaries,
     baseline_diff: baselineDiff,
-    flaky_context: flakyBundle
-      ? {
-          state_source: flakyBundle.stateSource,
-          history_truncated: flakyBundle.historyTruncated,
-          ...(flakyBundle.truncatedPipelinesCount > 0
-            ? { truncated_pipelines_count: flakyBundle.truncatedPipelinesCount }
-            : {}),
-          pipelines_analyzed: flakyBundle.pipelinesAnalyzed,
-          pipelines_with_test_reports: flakyBundle.pipelinesWithTestReports,
-          classified_failures: classifiedFailures.slice(0, 50),
-          known_flaky_count: flakyBundle.classification.flaky_tests.length,
-          ...(flakyBundle.stateWarning ? { state_warning: flakyBundle.stateWarning } : {}),
-        }
-      : null,
+    flaky_context: flakyContextPayload,
   };
 }
 
@@ -1909,11 +2044,17 @@ async function getFlakyTestsInternal(
       min_flip_count: minFlipCount,
       pipelines_fetched_from_api: bundle.pipelinesFetchedFromApi,
       pipelines_with_test_reports: bundle.pipelinesWithTestReports,
+      forbidden_test_reports_count: bundle.forbiddenTestReportsCount,
+      unavailable_test_reports_count: bundle.unavailableTestReportsCount,
+      report_availability: bundle.reportAvailability,
       pipelines_analyzed: bundle.pipelinesAnalyzed,
       total_unique_tests: bundle.classification.total_unique_tests,
-      known_flaky_count: bundle.classification.flaky_tests.length,
-      new_regression_count: bundle.classification.new_regressions.length,
-      infra_error_count: bundle.classification.infra_errors.length,
+      known_flaky_count: bundle.classification.total_flaky_tests,
+      new_regression_count: bundle.classification.total_new_regressions,
+      infra_error_count: bundle.classification.total_infra_errors,
+      flaky_tests_truncated: bundle.classification.flaky_tests_truncated,
+      new_regressions_truncated: bundle.classification.new_regressions_truncated,
+      infra_errors_truncated: bundle.classification.infra_errors_truncated,
       state_source: bundle.stateSource,
       history_truncated: bundle.historyTruncated,
       ...(bundle.truncatedPipelinesCount > 0

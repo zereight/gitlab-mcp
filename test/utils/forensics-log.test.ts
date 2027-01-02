@@ -2861,4 +2861,595 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(singleFlaky.flaky_context.classified_failures.length, 1);
     assert.equal(singleFlaky.flaky_context.classified_failures[0].classification, "known_flaky");
   });
+
+  it("reports unavailable/forbidden test reports, attributes unexplained test jobs per job, deduplicates matched histories by opaque groupKey, and exposes uncapped category counts", async () => {
+    // 1. Report availability (empty 200 vs 403 vs 429/500 vs partial) and diagnose history failure
+    let reportMode: "empty200" | "err429" | "err403" | "partial" | "list500" = "empty200";
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/100")) {
+        return makeMockResponse({
+          id: 100,
+          iid: 10,
+          project_id: 1,
+          sha: "s100",
+          ref: "main",
+          status: "failed",
+          created_at: "2027-01-02T01:00:00Z",
+          updated_at: "2027-01-02T01:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/100",
+        });
+      }
+      if (p.endsWith("/pipelines/100/jobs")) {
+        return makeMockResponse([]);
+      }
+      if (p.endsWith("/pipelines")) {
+        if (reportMode === "list500") {
+          return makeMockResponse({ message: "Internal Server Error" }, { status: 500 });
+        }
+        return makeMockResponse([
+          {
+            id: 100,
+            iid: 10,
+            project_id: 1,
+            sha: "s100",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T02:00:00Z",
+            updated_at: "2027-01-02T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/100",
+          },
+          {
+            id: 99,
+            iid: 9,
+            project_id: 1,
+            sha: "s99",
+            ref: "main",
+            status: "success",
+            created_at: "2027-01-02T01:00:00Z",
+            updated_at: "2027-01-02T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/99",
+          },
+        ]);
+      }
+      if (p.endsWith("/test_report")) {
+        if (reportMode === "empty200") {
+          return makeMockResponse({ test_suites: [] });
+        }
+        if (reportMode === "err429") {
+          return makeMockResponse({ message: "Too Many Requests" }, { status: 429 });
+        }
+        if (reportMode === "err403") {
+          return makeMockResponse({ message: "Forbidden" }, { status: 403 });
+        }
+        if (reportMode === "partial") {
+          if (p.includes("/99/")) {
+            return makeMockResponse({ message: "Service Unavailable" }, { status: 503 });
+          }
+          return makeMockResponse({
+            test_suites: [
+              { name: "unit", test_cases: [{ status: "failed", name: "t1", classname: "Spec" }] },
+            ],
+          });
+        }
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    const getFlaky = async () =>
+      JSON.parse(
+        (
+          await handleForensicsToolCall({
+            name: "get_flaky_tests",
+            arguments: { project_id: "1", ref: "main", window_pipelines: 5 },
+          })
+        ).content[0].text
+      );
+
+    const rEmpty = await getFlaky();
+    assert.equal(rEmpty.summary.report_availability, "complete");
+    assert.equal(rEmpty.summary.forbidden_test_reports_count, 0);
+    assert.equal(rEmpty.summary.unavailable_test_reports_count, 0);
+
+    reportMode = "err429";
+    const r429 = await getFlaky();
+    assert.equal(r429.summary.report_availability, "unavailable");
+    assert.equal(r429.summary.unavailable_test_reports_count, 2);
+    assert.equal(r429.summary.forbidden_test_reports_count, 0);
+
+    reportMode = "err403";
+    const r403 = await getFlaky();
+    assert.equal(r403.summary.report_availability, "forbidden");
+    assert.equal(r403.summary.forbidden_test_reports_count, 2);
+    assert.equal(r403.summary.unavailable_test_reports_count, 0);
+
+    reportMode = "partial";
+    const rPartial = await getFlaky();
+    assert.equal(rPartial.summary.report_availability, "partial");
+    assert.equal(rPartial.summary.pipelines_with_test_reports, 1);
+    assert.equal(rPartial.summary.unavailable_test_reports_count, 1);
+
+    // Diagnose: include_flaky_history=false stays null, while history fetch error returns status="unavailable" + error
+    reportMode = "list500";
+    const diagDisabled = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: {
+            project_id: "1",
+            pipeline_id: 100,
+            compare_with_last_green: false,
+            include_flaky_history: false,
+          },
+        })
+      ).content[0].text
+    );
+    assert.equal(diagDisabled.flaky_context, null);
+
+    const diagFailedHistory = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: {
+            project_id: "1",
+            pipeline_id: 100,
+            compare_with_last_green: false,
+            include_flaky_history: true,
+          },
+        })
+      ).content[0].text
+    );
+    assert.ok(diagFailedHistory.flaky_context);
+    assert.equal(diagFailedHistory.flaky_context.status, "unavailable");
+    assert.ok(typeof diagFailedHistory.flaky_context.error === "string");
+
+    // 2. Per-job attribution: unexplained second test_failure job (Go package fail with no test name)
+    //    must keep overall category as `mixed`, while two attributed flaky jobs stay `known_flaky`.
+    let secondJobTrace = "FAIL\texample.com/pkg\t0.12s\nERROR: Job failed: exit code 1";
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/200")) {
+        return makeMockResponse({
+          id: 200,
+          iid: 20,
+          project_id: 1,
+          sha: "s200",
+          ref: "main",
+          status: "failed",
+          created_at: "2027-01-02T04:00:00Z",
+          updated_at: "2027-01-02T04:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/200",
+        });
+      }
+      if (p.endsWith("/pipelines/200/jobs")) {
+        return makeMockResponse([
+          {
+            id: 21,
+            status: "failed",
+            stage: "test",
+            name: "jest",
+            ref: "main",
+            tag: false,
+            created_at: "2027-01-02T04:00:00Z",
+            allow_failure: false,
+            failure_reason: "script_failure",
+            web_url: "https://gitlab.example.test/p/-/jobs/21",
+          },
+          {
+            id: 22,
+            status: "failed",
+            stage: "test",
+            name: "go-test",
+            ref: "main",
+            tag: false,
+            created_at: "2027-01-02T04:00:01Z",
+            allow_failure: false,
+            failure_reason: "script_failure",
+            web_url: "https://gitlab.example.test/p/-/jobs/22",
+          },
+        ]);
+      }
+      if (p.endsWith("/jobs/21/trace")) {
+        return makeMockResponse("  ● Checkout > charges card\nERROR: Job failed: exit code 1", {
+          isText: true,
+        });
+      }
+      if (p.endsWith("/jobs/22/trace")) {
+        return makeMockResponse(secondJobTrace, { isText: true });
+      }
+      if (p.endsWith("/pipelines")) {
+        return makeMockResponse([
+          {
+            id: 200,
+            iid: 20,
+            project_id: 1,
+            sha: "s200",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T04:00:00Z",
+            updated_at: "2027-01-02T04:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/200",
+          },
+          {
+            id: 199,
+            iid: 19,
+            project_id: 1,
+            sha: "s199",
+            ref: "main",
+            status: "success",
+            created_at: "2027-01-02T03:00:00Z",
+            updated_at: "2027-01-02T03:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/199",
+          },
+          {
+            id: 198,
+            iid: 18,
+            project_id: 1,
+            sha: "s198",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T02:00:00Z",
+            updated_at: "2027-01-02T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/198",
+          },
+          {
+            id: 197,
+            iid: 17,
+            project_id: 1,
+            sha: "s197",
+            ref: "main",
+            status: "success",
+            created_at: "2027-01-02T01:00:00Z",
+            updated_at: "2027-01-02T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/197",
+          },
+        ]);
+      }
+      if (p.endsWith("/pipelines/200/test_report")) {
+        return makeMockResponse({ test_suites: [] });
+      }
+      if (p.endsWith("/test_report")) {
+        const fail = p.includes("/198/");
+        return makeMockResponse({
+          test_suites: [
+            {
+              name: "jest",
+              test_cases: [
+                {
+                  status: fail ? "failed" : "success",
+                  name: "charges card",
+                  classname: "Checkout",
+                  file: "src/checkout.test.ts",
+                },
+                {
+                  status: fail ? "failed" : "success",
+                  name: "TestGoFlaky",
+                  classname: "example.com/pkg",
+                  file: "pkg/foo_test.go",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    const diagUnexplained = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: {
+            project_id: "1",
+            pipeline_id: 200,
+            compare_with_last_green: false,
+            include_flaky_history: true,
+          },
+        })
+      ).content[0].text
+    );
+    assert.equal(diagUnexplained.likely_category, "mixed");
+
+    secondJobTrace = "--- FAIL: TestGoFlaky (0.01s)\nERROR: Job failed: exit code 1";
+    const diagBothFlaky = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: {
+            project_id: "1",
+            pipeline_id: 200,
+            compare_with_last_green: false,
+            include_flaky_history: true,
+          },
+        })
+      ).content[0].text
+    );
+    assert.equal(diagBothFlaky.likely_category, "known_flaky");
+
+    // 3. Opaque groupKey deduplication: two files (tests/a.py flaky, tests/b.py regression) whose
+    //    masked display key is identical (`unit::same_test`) both remain regardless of log order.
+    const sameKeyMaskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-groupkey-"));
+    tempDirs.push(sameKeyMaskDir);
+    const sameKeyCfg = path.join(sameKeyMaskDir, "mask.json");
+    fs.writeFileSync(
+      sameKeyCfg,
+      JSON.stringify({
+        rules: [{ id: "same", type: "regex", pattern: "test_[AB]", replacement: "same_test" }],
+      }),
+      "utf8"
+    );
+    const sameKeyEngine = createMaskingEngine({ enabled: true, configPath: sameKeyCfg });
+    assert.ok(sameKeyEngine);
+    const sameKeyMask = <T>(v: T): T => sameKeyEngine.maskValue(v);
+
+    let logOrderForward = true;
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/300")) {
+        return makeMockResponse({
+          id: 300,
+          iid: 30,
+          project_id: 1,
+          sha: "s300",
+          ref: "main",
+          status: "failed",
+          created_at: "2027-01-02T04:00:00Z",
+          updated_at: "2027-01-02T04:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/300",
+        });
+      }
+      if (p.endsWith("/pipelines/300/jobs")) {
+        return makeMockResponse([
+          {
+            id: 31,
+            status: "failed",
+            stage: "test",
+            name: "pytest",
+            ref: "main",
+            tag: false,
+            created_at: "2027-01-02T04:00:00Z",
+            allow_failure: false,
+            failure_reason: "script_failure",
+            web_url: "https://gitlab.example.test/p/-/jobs/31",
+          },
+        ]);
+      }
+      if (p.endsWith("/jobs/31/trace")) {
+        const lines = logOrderForward
+          ? ["FAILED tests/a.py::test_A", "FAILED tests/b.py::test_B"]
+          : ["FAILED tests/b.py::test_B", "FAILED tests/a.py::test_A"];
+        return makeMockResponse([...lines, "ERROR: Job failed: exit code 1"].join("\n"), {
+          isText: true,
+        });
+      }
+      if (p.endsWith("/pipelines")) {
+        return makeMockResponse([
+          {
+            id: 300,
+            iid: 30,
+            project_id: 1,
+            sha: "s300",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T04:00:00Z",
+            updated_at: "2027-01-02T04:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/300",
+          },
+          {
+            id: 299,
+            iid: 29,
+            project_id: 1,
+            sha: "s299",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T03:00:00Z",
+            updated_at: "2027-01-02T03:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/299",
+          },
+          {
+            id: 298,
+            iid: 28,
+            project_id: 1,
+            sha: "s298",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T02:00:00Z",
+            updated_at: "2027-01-02T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/298",
+          },
+          {
+            id: 297,
+            iid: 27,
+            project_id: 1,
+            sha: "s297",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T01:00:00Z",
+            updated_at: "2027-01-02T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/297",
+          },
+        ]);
+      }
+      if (p.endsWith("/pipelines/300/test_report")) {
+        return makeMockResponse({}, { status: 404 });
+      }
+      if (p.endsWith("/test_report")) {
+        const aStatus = p.includes("/298/") ? "success" : "failed";
+        return makeMockResponse({
+          test_suites: [
+            {
+              name: "unit",
+              test_cases: [
+                { status: aStatus, name: "test_A", classname: null, file: "tests/a.py" },
+                { status: "failed", name: "test_B", classname: null, file: "tests/b.py" },
+              ],
+            },
+          ],
+        });
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    for (const forward of [true, false]) {
+      logOrderForward = forward;
+      const diagSameKey = JSON.parse(
+        (
+          await handleForensicsToolCall(
+            {
+              name: "diagnose_failed_pipeline",
+              arguments: {
+                project_id: "1",
+                pipeline_id: 300,
+                compare_with_last_green: false,
+                include_flaky_history: true,
+              },
+            },
+            { maskValue: sameKeyMask }
+          )
+        ).content[0].text
+      );
+      assert.equal(diagSameKey.likely_category, "mixed", `forward=${forward}`);
+      assert.equal(diagSameKey.flaky_context.classified_failures.length, 2, `forward=${forward}`);
+      assert.equal(diagSameKey.flaky_context.classified_failures_total, 2, `forward=${forward}`);
+      assert.equal(
+        diagSameKey.flaky_context.classified_failures_truncated,
+        false,
+        `forward=${forward}`
+      );
+    }
+
+    // 4. Uncapped summary counts + truncation flags when >50 tests exist in a category
+    const fiftyOneOutcomes = Array.from({ length: 51 }, (_, i) => ({
+      key: `unit::t_${i}`,
+      testId: `tc_${String(i).padStart(24, "0")}`,
+      name: `t_${i}`,
+      classname: null,
+      suite: "unit",
+      file: null,
+      status: "fail" as const,
+      infraError: false,
+    }));
+    const classified51 = classifyFlakyHistory(
+      [
+        {
+          pipelineId: 1,
+          sha: "s1",
+          ref: "main",
+          status: "failed",
+          createdAt: "2027-01-02T01:00:00Z",
+          outcomes: fiftyOneOutcomes,
+        },
+      ],
+      2
+    );
+    assert.equal(classified51.new_regressions.length, 50);
+    assert.equal(classified51.total_new_regressions, 51);
+    assert.equal(classified51.new_regressions_truncated, true);
+    assert.equal(classified51.flaky_tests_truncated, false);
+    assert.equal(classified51.infra_errors_truncated, false);
+
+    // Also verify end-to-end through get_flaky_tests & diagnose_failed_pipeline (>50 flaky tests)
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/400")) {
+        return makeMockResponse({
+          id: 400,
+          iid: 40,
+          project_id: 1,
+          sha: "s400",
+          ref: "main",
+          status: "failed",
+          created_at: "2027-01-02T04:00:00Z",
+          updated_at: "2027-01-02T04:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/400",
+        });
+      }
+      if (p.endsWith("/pipelines/400/jobs")) {
+        return makeMockResponse([]);
+      }
+      if (p.endsWith("/pipelines")) {
+        return makeMockResponse([
+          {
+            id: 400,
+            iid: 40,
+            project_id: 1,
+            sha: "s400",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T03:00:00Z",
+            updated_at: "2027-01-02T03:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/400",
+          },
+          {
+            id: 399,
+            iid: 39,
+            project_id: 1,
+            sha: "s399",
+            ref: "main",
+            status: "success",
+            created_at: "2027-01-02T02:00:00Z",
+            updated_at: "2027-01-02T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/399",
+          },
+          {
+            id: 398,
+            iid: 38,
+            project_id: 1,
+            sha: "s398",
+            ref: "main",
+            status: "failed",
+            created_at: "2027-01-02T01:00:00Z",
+            updated_at: "2027-01-02T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/398",
+          },
+        ]);
+      }
+      if (p.endsWith("/test_report")) {
+        const pass = p.includes("/399/");
+        return makeMockResponse({
+          test_suites: [
+            {
+              name: "unit",
+              test_cases: Array.from({ length: 52 }, (_, i) => ({
+                status: pass ? "success" : "failed",
+                name: `flaky_${i}`,
+                classname: "BigSpec",
+              })),
+            },
+          ],
+        });
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    const flaky52 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "get_flaky_tests",
+          arguments: { project_id: "1", ref: "main", window_pipelines: 5, min_flip_count: 2 },
+        })
+      ).content[0].text
+    );
+    assert.equal(flaky52.flaky_tests.length, 50);
+    assert.equal(flaky52.summary.known_flaky_count, 52);
+    assert.equal(flaky52.summary.flaky_tests_truncated, true);
+
+    const diag52 = JSON.parse(
+      (
+        await handleForensicsToolCall({
+          name: "diagnose_failed_pipeline",
+          arguments: {
+            project_id: "1",
+            pipeline_id: 400,
+            compare_with_last_green: false,
+            include_flaky_history: true,
+          },
+        })
+      ).content[0].text
+    );
+    assert.equal(diag52.flaky_context.known_flaky_count, 52);
+    assert.equal(diag52.flaky_context.classified_failures.length, 50);
+    assert.equal(diag52.flaky_context.classified_failures_total, 52);
+    assert.equal(diag52.flaky_context.classified_failures_truncated, true);
+  });
 });

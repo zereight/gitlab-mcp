@@ -1638,6 +1638,12 @@ export interface FlakyClassificationResult {
   readonly flaky_tests: readonly ClassifiedTestRecord[];
   readonly new_regressions: readonly ClassifiedTestRecord[];
   readonly infra_errors: readonly ClassifiedTestRecord[];
+  readonly total_flaky_tests: number;
+  readonly total_new_regressions: number;
+  readonly total_infra_errors: number;
+  readonly flaky_tests_truncated: boolean;
+  readonly new_regressions_truncated: boolean;
+  readonly infra_errors_truncated: boolean;
   readonly total_unique_tests: number;
   readonly by_key: ReadonlyMap<string, ClassifiedTestRecord>;
 }
@@ -1817,6 +1823,12 @@ export function classifyFlakyHistory(
     flaky_tests: flakyTests.slice(0, MAX_CLASSIFIED_RESULTS),
     new_regressions: newRegressions.slice(0, MAX_CLASSIFIED_RESULTS),
     infra_errors: infraErrors.slice(0, MAX_CLASSIFIED_RESULTS),
+    total_flaky_tests: flakyTests.length,
+    total_new_regressions: newRegressions.length,
+    total_infra_errors: infraErrors.length,
+    flaky_tests_truncated: flakyTests.length > MAX_CLASSIFIED_RESULTS,
+    new_regressions_truncated: newRegressions.length > MAX_CLASSIFIED_RESULTS,
+    infra_errors_truncated: infraErrors.length > MAX_CLASSIFIED_RESULTS,
     total_unique_tests: accByKey.size,
     by_key: byKey,
   };
