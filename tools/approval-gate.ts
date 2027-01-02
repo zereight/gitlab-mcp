@@ -27,7 +27,7 @@ import {
   redactGitLabTokens,
   redactPemPrivateKeys,
 } from "../utils/redact-sensitive.js";
-import { redactUrlSecretsInError } from "../utils/redact-url.js";
+import { redactUrlSecretsInErrorMessage, redactUrlSecretsInText } from "../utils/redact-url.js";
 
 const SENSITIVE_ARG_KEY =
   /(?:token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|access[_-]?key|signing[_-]?key|authorization|cookie|credential)/i;
@@ -140,7 +140,18 @@ function stripConfirmedArg(args: Record<string, unknown> | undefined): Record<st
 }
 
 function scrubSecretStringForPreview(text: string): string {
-  return redactGitLabTokens(redactBearerTokens(redactPemPrivateKeys(text)), "[REDACTED_TOKEN]");
+  return redactGitLabTokens(
+    redactUrlSecretsInText(redactBearerTokens(redactPemPrivateKeys(text))),
+    "[REDACTED_TOKEN]"
+  );
+}
+
+function preScrubSecretStringForMasking(text: string): string {
+  return redactUrlSecretsInText(redactBearerTokens(text));
+}
+
+function formatApprovalFailureDetail(error: unknown): string {
+  return scrubSecretStringForPreview(redactUrlSecretsInErrorMessage(error));
 }
 
 function isSensitiveVariableRecord(record: Record<string, unknown>): boolean {
@@ -205,14 +216,14 @@ function boundApprovalPreviewInput(
   value: unknown,
   depth: number,
   budget: PreviewWorkBudget,
-  preScrubBearer: boolean
+  preScrubSecrets: boolean
 ): BoundedPreviewResult {
   if (depth > 4 || budget.remaining <= 0) {
     return { value: "[TRUNCATED]" };
   }
   budget.remaining -= 1;
   if (typeof value === "string") {
-    return { value: preScrubBearer ? redactBearerTokens(value) : value };
+    return { value: preScrubSecrets ? preScrubSecretStringForMasking(value) : value };
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return { value };
@@ -226,7 +237,7 @@ function boundApprovalPreviewInput(
         keptItems[i],
         depth + 1,
         budget,
-        preScrubBearer
+        preScrubSecrets
       );
       items.push(boundedItem.value);
       if (boundedItem.meta) {
@@ -271,7 +282,7 @@ function boundApprovalPreviewInput(
           record[rawKey],
           depth + 1,
           budget,
-          preScrubBearer
+          preScrubSecrets
         );
         childValue = boundedChild.value;
         if (boundedChild.meta) {
@@ -297,7 +308,7 @@ function boundApprovalPreviewInput(
     return { value: out, meta };
   }
   const text = String(value);
-  return { value: preScrubBearer ? redactBearerTokens(text) : text };
+  return { value: preScrubSecrets ? preScrubSecretStringForMasking(text) : text };
 }
 
 function sanitizeValueForApprovalPreview(
@@ -419,7 +430,7 @@ function maskApprovalTargetValue(
   if (value === undefined) {
     return undefined;
   }
-  const preScrubbed = maskingEngine ? redactBearerTokens(value) : value;
+  const preScrubbed = maskingEngine ? preScrubSecretStringForMasking(value) : value;
   const masked = maskingEngine ? maskingEngine.maskValue(preScrubbed) : preScrubbed;
   const text = typeof masked === "string" ? masked : String(masked);
   return sanitizeValueForApprovalPreview(text, 0, { remaining: 2 }) as string;
@@ -618,8 +629,7 @@ export async function evaluateToolApproval(
           decision: { mode: "elicitation", status: "timeout" },
         };
       }
-      const safeError = redactUrlSecretsInError(error);
-      const detail = safeError instanceof Error ? safeError.message : String(safeError);
+      const detail = formatApprovalFailureDetail(error);
       return {
         approved: false,
         isError: true,
@@ -753,7 +763,8 @@ export async function evaluateToolApproval(
 
     const status = readOptionalStringField(body, "status");
     const approver = readOptionalStringField(body, "approver");
-    const reason = readOptionalStringField(body, "reason");
+    const rawReason = readOptionalStringField(body, "reason");
+    const reason = rawReason ? scrubSecretStringForPreview(rawReason) : undefined;
     if (status === "approved") {
       return {
         approved: true,
@@ -788,8 +799,7 @@ export async function evaluateToolApproval(
         decision: { mode: "webhook", status: "timeout" },
       };
     }
-    const safeError = redactUrlSecretsInError(error);
-    const detail = safeError instanceof Error ? safeError.message : String(safeError);
+    const detail = formatApprovalFailureDetail(error);
     return {
       approved: false,
       isError: true,

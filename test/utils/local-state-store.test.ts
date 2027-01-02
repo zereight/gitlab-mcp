@@ -731,4 +731,118 @@ describe("When using LocalStateStore", () => {
     const elapsedMs = Date.now() - startMs;
     assert.ok(elapsedMs < 500, `Expected linear PEM handling <500ms, got ${elapsedMs}ms`);
   });
+
+  it("should redact URL userinfo and sensitive query params in JSON and NDJSON with and without MaskingEngine while keeping serialized CI variable flags intact", () => {
+    const rootDir = path.join(makeTempDir(), "url-secrets-root");
+    const longPat = ["glpat", "-", "12345678901234567890"].join("");
+    const urlKey = "https://keyuser:keypass999@gitlab.example/org/repo.git";
+    const jsonLeaf = JSON.stringify({
+      var: {
+        key: "DEPLOY_SECRET",
+        value: "FLAGGED_CI_VALUE_999",
+        url: "https://ciuser:cipass888@gitlab.example/api/v4?private_token=opaque_ci_tok",
+        hidden: true,
+      },
+    });
+    const payload = {
+      import_url: "https://oauth2:clonepass123@gitlab.example/org/private.git",
+      slashPass: "https://alice:p/ss456@gitlab.example/api/v4/projects/1",
+      queryUrl: "https://gitlab.example/api/v4/projects?private_token=opaque_tok_1&page=2",
+      ipInPass: "https://alice:10.20.30.40-tailpass@gitlab.example/repo.git",
+      patInPass: `https://alice:${longPat}-patpass@gitlab.example/repo.git`,
+      jsonLeaf,
+      [urlKey]: "ok",
+    };
+
+    const leakedSecrets = [
+      "clonepass123",
+      "oauth2:",
+      "p/ss456",
+      "opaque_tok_1",
+      "tailpass",
+      "patpass",
+      "keyuser",
+      "keypass999",
+      "ciuser",
+      "cipass888",
+      "opaque_ci_tok",
+      longPat,
+    ];
+
+    const plainStore = createLocalStateStore({ rootDir, maskValue: undefined });
+    plainStore.writeJson("forensics", "url-plain", payload);
+    plainStore.appendNdjson("forensics", "url-plain-log", payload);
+    const plainJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-plain.json"),
+      "utf8"
+    );
+    const plainNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-plain-log.ndjson"),
+      "utf8"
+    );
+    for (const secret of leakedSecrets) {
+      assert.equal(plainJsonRaw.includes(secret), false, `plain json leaked ${secret}`);
+      assert.equal(plainNdjsonRaw.includes(secret), false, `plain ndjson leaked ${secret}`);
+    }
+    const plainRead = plainStore.readJson<Record<string, string>>("forensics", "url-plain");
+    assert.ok(plainRead);
+    assert.equal(plainRead.data.import_url, "https://[REDACTED]@gitlab.example/org/private.git");
+    assert.equal(
+      plainRead.data.queryUrl,
+      "https://gitlab.example/api/v4/projects?private_token=[REDACTED]&page=2"
+    );
+    assert.equal(plainRead.data["https://[REDACTED]@gitlab.example/org/repo.git"], "ok");
+
+    const engine = createMaskingEngine({ enabled: true, workspaceDir: makeTempDir() });
+    assert.ok(engine);
+    const maskedStore = createLocalStateStore({
+      rootDir,
+      maskValue: value => engine.maskValue(value),
+    });
+    maskedStore.writeJson("forensics", "url-masked", payload);
+    maskedStore.appendNdjson("forensics", "url-masked-log", payload);
+    const maskedJsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-masked.json"),
+      "utf8"
+    );
+    const maskedNdjsonRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-masked-log.ndjson"),
+      "utf8"
+    );
+    for (const secret of [...leakedSecrets, "FLAGGED_CI_VALUE_999"]) {
+      assert.equal(maskedJsonRaw.includes(secret), false, `masked json leaked ${secret}`);
+      assert.equal(maskedNdjsonRaw.includes(secret), false, `masked ndjson leaked ${secret}`);
+    }
+    assert.equal(maskedJsonRaw.includes("alice:"), false);
+    const maskedRead = maskedStore.readJson<Record<string, string>>("forensics", "url-masked");
+    assert.ok(maskedRead);
+    assert.equal(maskedRead.data.ipInPass, "https://[REDACTED]@gitlab.example/repo.git");
+    assert.equal(maskedRead.data.patInPass, "https://[REDACTED]@gitlab.example/repo.git");
+
+    // Serialized JSON carrying an escaped-quote URL before a secret suffix must remain valid JSON so MaskingEngine masks the entire flagged CI variable value
+    const escapedCiVar = JSON.stringify({
+      key: "CONFIG",
+      value: 'curl "https://gitlab.example/?private_token=opaque_ci_x" -u bob:hunter2_secret',
+      masked: true,
+    });
+    maskedStore.writeJson("forensics", "url-escaped-ci", {
+      escapedCiVar,
+      backtickUrl: "https://gitlab.example/?password=`bt_secret`tail",
+      apostropheUrl: "https://gitlab.example/?password='ap_secret",
+    });
+    const escapedRaw = fs.readFileSync(
+      path.join(rootDir, `v${STATE_SCHEMA_VERSION}`, "forensics", "url-escaped-ci.json"),
+      "utf8"
+    );
+    for (const secret of [
+      "opaque_ci_x",
+      "bob:hunter2_secret",
+      "hunter2_secret",
+      "bt_secret",
+      "tail",
+      "ap_secret",
+    ]) {
+      assert.equal(escapedRaw.includes(secret), false, `escaped ci store leaked ${secret}`);
+    }
+  });
 });

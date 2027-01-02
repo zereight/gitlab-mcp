@@ -466,17 +466,328 @@ export function stripUrlUserinfo(url: string): {
   return { url: addedRootSlash ? serialized.slice(0, -1) : serialized, hadUserinfo: true };
 }
 
-function redactSensitiveQuery(url: string): string {
-  // The name cannot hold a separator, so a run of "?" is not rescanned from each one.
-  return url.replace(
-    /([?&#])([^=&\s#?]+)=[^&\s#]+/g,
-    (match, separator: string, rawName: string) => {
-      if (!isSensitiveQueryName(rawName)) {
-        return match;
-      }
-      return `${separator}${rawName}=[REDACTED]`;
-    }
+const QUERY_PARAM_HEADER_PATTERN = /([?&#])([^=&\s#?"<>]+)=/g;
+const TRAILING_PROSE_PUNCTUATION = new Set([",", ";", ".", ")", "]", "}"]);
+const IMMEDIATE_CLOSING_QUOTE_FOLLOWERS = new Set([",", ";", ")", "|", ">"]);
+const CONTAINER_CLOSING_QUOTE_FOLLOWERS = new Set(["}", "]"]);
+const QUOTE_OPENER_PRECEDERS = new Set([
+  ":",
+  ",",
+  "[",
+  "{",
+  "(",
+  "=",
+  ";",
+  ">",
+  "<",
+  "$",
+  '"',
+  "'",
+  "`",
+]);
+const ROOT_PATH_PRECEDERS = new Set(['"', "'", "`", "<", "(", "[", "="]);
+
+function canPrecedeQuoteOpener(text: string, openerStart: number): boolean {
+  if (openerStart === 0) {
+    return true;
+  }
+  const prev = text[openerStart - 1];
+  return WHITESPACE_PATTERN.test(prev) || QUOTE_OPENER_PRECEDERS.has(prev);
+}
+
+function startsUrlAtColon(text: string, colon: number): boolean {
+  if (colon + 1 >= text.length) {
+    return false;
+  }
+  const next = text[colon + 1];
+  if (WHITESPACE_PATTERN.test(next)) {
+    return false;
+  }
+  const schemeStart = findSchemeStart(text, colon);
+  if (schemeStart === -1) {
+    return false;
+  }
+  if (next === "/") {
+    return true;
+  }
+  return (
+    next !== '"' &&
+    next !== "'" &&
+    next !== "`" &&
+    next !== "<" &&
+    SPECIAL_SCHEMES.has(text.slice(schemeStart, colon + 1).toLowerCase())
   );
+}
+
+function getQuoteEscapeLevel(backslashes: number): number {
+  let level = 0;
+  let remaining = backslashes;
+  while ((remaining & 1) === 1) {
+    level = level * 2 + 1;
+    remaining = Math.floor(remaining / 2);
+  }
+  return level;
+}
+
+function startsOuterClosingQuote(
+  text: string,
+  from: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  if (stackIdx <= 0) {
+    return false;
+  }
+  let pos = from;
+  while (pos < rawEnd && text[pos] === "\\") {
+    pos += 1;
+  }
+  if (pos >= rawEnd || text[pos] !== '"') {
+    return false;
+  }
+  const backslashes = pos - from;
+  const level = getQuoteEscapeLevel(backslashes);
+  if (backslashes !== level) {
+    return false;
+  }
+  const outerIdx = quoteStack.indexOf(level);
+  return outerIdx !== -1 && outerIdx < stackIdx;
+}
+
+function isTrailingDotBoundary(
+  text: string,
+  dotIdx: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  let pos = dotIdx + 1;
+  while (pos < rawEnd && TRAILING_PROSE_PUNCTUATION.has(text[pos])) {
+    pos += 1;
+  }
+  return pos >= rawEnd || startsOuterClosingQuote(text, pos, rawEnd, quoteStack, stackIdx);
+}
+
+function isClosingQuoteBoundary(
+  text: string,
+  nextIdx: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  if (nextIdx >= rawEnd) {
+    return true;
+  }
+  const nextCh = text[nextIdx];
+  if (IMMEDIATE_CLOSING_QUOTE_FOLLOWERS.has(nextCh)) {
+    return true;
+  }
+  if (startsOuterClosingQuote(text, nextIdx, rawEnd, quoteStack, stackIdx)) {
+    return true;
+  }
+  if (CONTAINER_CLOSING_QUOTE_FOLLOWERS.has(nextCh)) {
+    let pos = nextIdx + 1;
+    while (pos < rawEnd && CONTAINER_CLOSING_QUOTE_FOLLOWERS.has(text[pos])) {
+      pos += 1;
+    }
+    return (
+      pos >= rawEnd ||
+      IMMEDIATE_CLOSING_QUOTE_FOLLOWERS.has(text[pos]) ||
+      startsOuterClosingQuote(text, pos, rawEnd, quoteStack, stackIdx) ||
+      (text[pos] === "." && isTrailingDotBoundary(text, pos, rawEnd, quoteStack, stackIdx))
+    );
+  }
+  if (nextCh === ".") {
+    return isTrailingDotBoundary(text, nextIdx, rawEnd, quoteStack, stackIdx);
+  }
+  return false;
+}
+
+function findSensitiveQueryValueEnd(
+  text: string,
+  valueStart: number,
+  rawEnd: number,
+  nonPunctEnd: number,
+  quoteStack: number[],
+  tokenOpener: string | undefined
+): number {
+  let valueEnd = rawEnd;
+  if (quoteStack.length > 0) {
+    let poppedLevels: Set<number> | undefined;
+    let backslashes = 0;
+    for (let i = valueStart; i < rawEnd; i += 1) {
+      const ch = text[i];
+      if (ch === "\\") {
+        backslashes += 1;
+        continue;
+      }
+      if (ch === '"') {
+        const level = getQuoteEscapeLevel(backslashes);
+        const stackIdx = quoteStack.indexOf(level);
+        if (stackIdx !== -1) {
+          if (isClosingQuoteBoundary(text, i + 1, rawEnd, quoteStack, stackIdx)) {
+            valueEnd = i - level;
+            break;
+          }
+          poppedLevels ??= new Set<number>();
+          for (let j = stackIdx; j < quoteStack.length; j += 1) {
+            poppedLevels.add(quoteStack[j]);
+          }
+          quoteStack.length = stackIdx;
+        } else if (
+          poppedLevels !== undefined &&
+          backslashes === level &&
+          poppedLevels.has(level) &&
+          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1])
+        ) {
+          quoteStack.push(level);
+        }
+      }
+      backslashes = 0;
+    }
+  }
+
+  if (tokenOpener === "'" || tokenOpener === "`" || tokenOpener === "<") {
+    const closer = tokenOpener === "<" ? ">" : tokenOpener;
+    let trimEnd = valueEnd === rawEnd ? nonPunctEnd : valueEnd;
+    if (valueEnd !== rawEnd) {
+      while (trimEnd > valueStart && TRAILING_PROSE_PUNCTUATION.has(text[trimEnd - 1])) {
+        trimEnd -= 1;
+      }
+    }
+    if (trimEnd > valueStart && text[trimEnd - 1] === closer) {
+      valueEnd = trimEnd - 1;
+    }
+  }
+
+  return valueEnd;
+}
+
+function redactSensitiveQuery(url: string): string {
+  if (!url.includes("=")) {
+    return url;
+  }
+  QUERY_PARAM_HEADER_PATTERN.lastIndex = 0;
+  const parts: string[] = [];
+  let copyFrom = 0;
+  let scanCursor = 0;
+  let cachedRawEnd = 0;
+  let cachedNonPunctEnd = 0;
+  const quoteStack: number[] = [];
+  let tokenOpener: string | undefined;
+  let inUrl = false;
+  let scanBackslashes = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = QUERY_PARAM_HEADER_PATTERN.exec(url)) !== null) {
+    const matchIndex = match.index;
+    const rawName = match[2];
+    const valueStart = QUERY_PARAM_HEADER_PATTERN.lastIndex;
+
+    for (let i = scanCursor; i < matchIndex; i += 1) {
+      const ch = url[i];
+      if (ch === "\\") {
+        scanBackslashes += 1;
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        quoteStack.length = 0;
+        tokenOpener = undefined;
+        inUrl = false;
+      } else if (WHITESPACE_PATTERN.test(ch)) {
+        tokenOpener = undefined;
+        inUrl = false;
+      } else if (ch === '"') {
+        const level = getQuoteEscapeLevel(scanBackslashes);
+        const stackIdx = quoteStack.indexOf(level);
+        if (stackIdx !== -1) {
+          quoteStack.length = stackIdx;
+          tokenOpener = undefined;
+          inUrl = false;
+        } else if (
+          !inUrl &&
+          scanBackslashes === level &&
+          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1]) &&
+          canPrecedeQuoteOpener(url, i - level)
+        ) {
+          quoteStack.push(level);
+        }
+      } else if (
+        inUrl &&
+        ((tokenOpener === "'" && ch === "'") ||
+          (tokenOpener === "`" && ch === "`") ||
+          (tokenOpener === "<" && ch === ">")) &&
+        (i + 1 >= url.length ||
+          WHITESPACE_PATTERN.test(url[i + 1]) ||
+          TRAILING_PROSE_PUNCTUATION.has(url[i + 1]) ||
+          url[i + 1] === '"')
+      ) {
+        tokenOpener = undefined;
+        inUrl = false;
+      } else if ((ch === "'" || ch === "`" || ch === "<") && !inUrl) {
+        if (canPrecedeQuoteOpener(url, i)) {
+          tokenOpener = ch;
+        }
+      } else if (
+        ch === "?" ||
+        ch === "#" ||
+        (!inUrl && ch === ":" && startsUrlAtColon(url, i)) ||
+        (!inUrl &&
+          ch === "/" &&
+          (i === 0 || WHITESPACE_PATTERN.test(url[i - 1]) || ROOT_PATH_PRECEDERS.has(url[i - 1])))
+      ) {
+        inUrl = true;
+      }
+      scanBackslashes = 0;
+    }
+    scanCursor = matchIndex;
+    inUrl = true;
+    scanBackslashes = 0;
+
+    if (!isSensitiveQueryName(rawName)) {
+      continue;
+    }
+
+    if (cachedRawEnd <= valueStart) {
+      cachedRawEnd = valueStart;
+      while (cachedRawEnd < url.length) {
+        const ch = url[cachedRawEnd];
+        if (ch === "&" || ch === "#" || WHITESPACE_PATTERN.test(ch)) {
+          break;
+        }
+        cachedRawEnd += 1;
+      }
+      cachedNonPunctEnd = cachedRawEnd;
+      while (
+        cachedNonPunctEnd > valueStart &&
+        TRAILING_PROSE_PUNCTUATION.has(url[cachedNonPunctEnd - 1])
+      ) {
+        cachedNonPunctEnd -= 1;
+      }
+    }
+
+    const valueEnd = findSensitiveQueryValueEnd(
+      url,
+      valueStart,
+      cachedRawEnd,
+      cachedNonPunctEnd,
+      quoteStack,
+      tokenOpener
+    );
+    if (valueEnd > valueStart) {
+      parts.push(url.slice(copyFrom, valueStart), REDACTED);
+      copyFrom = valueEnd;
+      QUERY_PARAM_HEADER_PATTERN.lastIndex = valueEnd;
+      scanCursor = valueEnd;
+    }
+  }
+
+  if (copyFrom === 0) {
+    return url;
+  }
+  parts.push(url.slice(copyFrom));
+  return parts.join("");
 }
 
 function isSensitiveQueryName(rawName: string): boolean {

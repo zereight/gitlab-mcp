@@ -76,6 +76,367 @@ describe("When redactUrlSecretsInText runs", () => {
         "https://gitlab.example/api/v4?access_token=[REDACTED]&private_token=[REDACTED]&job_token=[REDACTED]&password=[REDACTED]&token=[REDACTED]&page=1"
       );
     });
+
+    it("should stop before quote and bracket delimiters in prose and serialized JSON", () => {
+      const jsonLeaf = JSON.stringify({
+        url: "https://gitlab.example/api/v4?private_token=opaque123",
+        hidden: true,
+      });
+      const redactedJson = redactUrlSecretsInText(jsonLeaf);
+      assert.deepEqual(JSON.parse(redactedJson), {
+        url: "https://gitlab.example/api/v4?private_token=[REDACTED]",
+        hidden: true,
+      });
+      assert.equal(
+        redactUrlSecretsInText(
+          'see "https://gitlab.example/a?token=s1", \'https://gitlab.example/b?access_token=s2\', <https://gitlab.example/c?password=s3>, `https://gitlab.example/d?job_token=s4`'
+        ),
+        'see "https://gitlab.example/a?token=[REDACTED]", \'https://gitlab.example/b?access_token=[REDACTED]\', <https://gitlab.example/c?password=[REDACTED]>, `https://gitlab.example/d?job_token=[REDACTED]`'
+      );
+    });
+
+    it("should redact complete values containing leading or embedded backticks and apostrophes", () => {
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=`secret`tail"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password='leading_secret"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=abc'def&page=1"),
+        "https://gitlab.example/?password=[REDACTED]&page=1"
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/?password=abc`def"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("see 'https://gitlab.example/?password=o'reilly' now"),
+        "see 'https://gitlab.example/?password=[REDACTED]' now"
+      );
+      assert.equal(
+        redactUrlSecretsInText("see `https://gitlab.example/?password=a`b` now"),
+        "see `https://gitlab.example/?password=[REDACTED]` now"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials("https://gitlab.example/?password='leading_secret"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials("https://gitlab.example/?password=`secret`tail"),
+        "https://gitlab.example/?password=[REDACTED]"
+      );
+    });
+
+    it("should preserve JSON escape sequences and redact multiple URLs in one JSON string", () => {
+      const escapedJson = JSON.stringify({
+        key: "CONFIG",
+        value: 'curl "https://gitlab.example/?private_token=opaque_x" -u bob:hunter2',
+        masked: true,
+      });
+      const redactedEscaped = redactUrlSecretsInText(escapedJson);
+      assert.deepEqual(JSON.parse(redactedEscaped), {
+        key: "CONFIG",
+        value: 'curl "https://gitlab.example/?private_token=[REDACTED]" -u bob:hunter2',
+        masked: true,
+      });
+
+      const multiUrlJson = JSON.stringify({
+        first: "https://gitlab.example/?page=1",
+        second: "https://gitlab.example/?token=tok_one",
+        third: "https://gitlab.example/?private_token=tok_two",
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(multiUrlJson)), {
+        first: "https://gitlab.example/?page=1",
+        second: "https://gitlab.example/?token=[REDACTED]",
+        third: "https://gitlab.example/?private_token=[REDACTED]",
+      });
+
+      const trailingSlashJson = JSON.stringify({
+        url: "https://gitlab.example/?password=secret\\",
+        hidden: true,
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(trailingSlashJson)), {
+        url: "https://gitlab.example/?password=[REDACTED]",
+        hidden: true,
+      });
+
+      // Linear-time guard on long repetitive query strings, compact JSON arrays, and empty values
+      const hostile = `?${"password=a&".repeat(40_000)}`;
+      const compactJson = JSON.stringify(
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=a")
+      );
+      const compactEmptyJson = JSON.stringify(
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=")
+      );
+      const startMs = Date.now();
+      const out = redactUrlSecretsInText(hostile);
+      const compactOut = redactUrlSecretsInText(compactJson);
+      const compactEmptyOut = redactUrlSecretsInText(compactEmptyJson);
+      const elapsedMs = Date.now() - startMs;
+      assert.ok(elapsedMs < 500, `Expected linear query redaction <500ms, got ${elapsedMs}ms`);
+      assert.equal(out.includes("=a&"), false);
+      assert.deepEqual(
+        JSON.parse(compactOut),
+        Array.from({ length: 4_000 }, () => "https://gitlab.example/?password=[REDACTED]")
+      );
+      assert.equal(compactEmptyOut, compactEmptyJson);
+    });
+
+    it("should redact embedded double quotes in unquoted URLs while preserving enclosing JSON quotes", () => {
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=ab"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token="secret"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/?token=ab"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/?token="secret"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('see "text" and https://gitlab.example/?token=ab"cd'),
+        'see "text" and https://gitlab.example/?token=[REDACTED]'
+      );
+
+      const proseInJson = JSON.stringify({
+        value: "see https://gitlab.example/?token=abc",
+        hidden: true,
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(proseInJson)), {
+        value: "see https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+    });
+
+    it("should distinguish deeper escaped quotes in nested JSON and preserve standalone escaped delimiters", () => {
+      const nestedEmbeddedQuote = JSON.stringify({
+        value: JSON.stringify({
+          url: 'https://gitlab.example/?token=ab"suffix',
+          hidden: true,
+        }),
+      });
+      const redactedNested = redactUrlSecretsInText(nestedEmbeddedQuote);
+      assert.equal(redactedNested.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNested).value), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      const nestedTrailingSlash = JSON.stringify({
+        value: JSON.stringify({
+          url: "https://gitlab.example/?token=secret\\",
+          hidden: true,
+        }),
+      });
+      const redactedNestedSlash = redactUrlSecretsInText(nestedTrailingSlash);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNestedSlash).value), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      const tripleNested = JSON.stringify({
+        a: JSON.stringify({
+          b: JSON.stringify({
+            url: 'https://gitlab.example/?token=ab"suffix',
+            hidden: true,
+          }),
+        }),
+      });
+      const redactedTriple = redactUrlSecretsInText(tripleNested);
+      assert.equal(redactedTriple.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(JSON.parse(redactedTriple).a).b), {
+        url: "https://gitlab.example/?token=[REDACTED]",
+        hidden: true,
+      });
+
+      assert.equal(
+        redactUrlSecretsInText('curl \\"https://gitlab.example/?token=abc\\" -u bob:[REDACTED]'),
+        'curl \\"https://gitlab.example/?token=[REDACTED]\\" -u bob:[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl \\"https://gitlab.example/?token=\\" -u bob:[REDACTED]'),
+        'curl \\"https://gitlab.example/?token=\\" -u bob:[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=ab\\"cd'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/?token=\\"secret\\"'),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText('see \\"text\\" and https://gitlab.example/?token=ab\\"cd'),
+        'see \\"text\\" and https://gitlab.example/?token=[REDACTED]'
+      );
+    });
+
+    it("should not register quotes inside a URL path as surrounding delimiters", () => {
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/\\"?token=ab\\"suffix'),
+        'https://gitlab.example/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/\\"?token=ab\\"suffix'),
+        'https://gitlab.example/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/"?token=ab"suffix'),
+        'https://gitlab.example/"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/"?token=ab"suffix'),
+        'https://gitlab.example/"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/'?token=ab'"),
+        "https://gitlab.example/'?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("'https://gitlab.example/o'reilly/\\\"?token=ab\\\"suffix'"),
+        "'https://gitlab.example/o'reilly/\\\"?token=[REDACTED]'"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/a=("?token=ab"suffix'),
+        'https://gitlab.example/a=("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('/api/v4/\\"?token=ab\\"suffix'),
+        '/api/v4/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https:gitlab.example/\\"?token=ab\\"suffix'),
+        'https:gitlab.example/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https:h/("?token=ab"suffix'),
+        'https:h/("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https:h/("?token=ab"suffix'),
+        'https:h/("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText("curl $'https://gitlab.example/?token=abc' -I"),
+        "curl $'https://gitlab.example/?token=[REDACTED]' -I"
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl $"https://gitlab.example/?token=abc" -I'),
+        'curl $"https://gitlab.example/?token=[REDACTED]" -I'
+      );
+
+      const jsonWithPathQuote = JSON.stringify({
+        url: 'https://gitlab.example/"?token=ab"suffix',
+        hidden: true,
+      });
+      const redactedJsonWithPathQuote = redactUrlSecretsInText(jsonWithPathQuote);
+      assert.equal(redactedJsonWithPathQuote.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(redactedJsonWithPathQuote), {
+        url: 'https://gitlab.example/"?token=[REDACTED]',
+        hidden: true,
+      });
+
+      const nestedJsonWithPathQuote = JSON.stringify({
+        value: JSON.stringify({
+          url: 'https://gitlab.example/"?token=ab"suffix',
+          hidden: true,
+        }),
+      });
+      const redactedNestedPathQuote = redactUrlSecretsInText(nestedJsonWithPathQuote);
+      assert.equal(redactedNestedPathQuote.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNestedPathQuote).value), {
+        url: 'https://gitlab.example/"?token=[REDACTED]',
+        hidden: true,
+      });
+
+      const compactCrossFieldSingleQuote = JSON.stringify({
+        a: "'unclosed",
+        b: "https://gitlab.example/?token=secret'",
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(compactCrossFieldSingleQuote)), {
+        a: "'unclosed",
+        b: "https://gitlab.example/?token=[REDACTED]",
+      });
+    });
+
+    it("should redact shell-word continuations after a closing quote while preserving JSON and prose delimiters", () => {
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token="opaque123'),
+        'curl "https://gitlab.example/?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl $"https://gitlab.example/?token="opaque123'),
+        'curl $"https://gitlab.example/?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token=abc"SUFFIX'),
+        'curl "https://gitlab.example/?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token=abc"SUFFIX "https://b.example/?password=xyz"'),
+        'curl "https://gitlab.example/?token=[REDACTED] "https://b.example/?password=[REDACTED]"'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token=abc""def" "https://b.example/?password=xyz"'),
+        'curl "https://gitlab.example/?token=[REDACTED]" "https://b.example/?password=[REDACTED]"'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token=""secret"'),
+        'curl "https://gitlab.example/?token=[REDACTED]"'
+      );
+      assert.equal(
+        redactUrlSecretsInText('curl "https://gitlab.example/?token=".secret'),
+        'curl "https://gitlab.example/?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText("curl 'https://gitlab.example/?token='opaque123"),
+        "curl 'https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("curl $'https://gitlab.example/?token='opaque123"),
+        "curl $'https://gitlab.example/?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("curl 'https://gitlab.example/?token=abc'SUFFIX"),
+        "curl 'https://gitlab.example/?token=[REDACTED]"
+      );
+
+      // Still preserve JSON and prose delimiters, including nested stringified bare strings
+      assert.equal(
+        redactUrlSecretsInText('see ("https://gitlab.example/?token=abc").'),
+        'see ("https://gitlab.example/?token=[REDACTED]").'
+      );
+      const nestedBareString = JSON.stringify({
+        value: JSON.stringify("https://gitlab.example/?token=abc"),
+      });
+      assert.equal(
+        JSON.parse(JSON.parse(redactUrlSecretsInText(nestedBareString)).value),
+        "https://gitlab.example/?token=[REDACTED]"
+      );
+      const jsonWithShellConcat = JSON.stringify({
+        cmd: 'curl "https://gitlab.example/?token="opaque123',
+        cmd2: 'curl "https://gitlab.example/?token=abc"SUFFIX',
+        cmd3: 'curl "https://gitlab.example/?token=abc""def"',
+      });
+      const redactedJsonShell = redactUrlSecretsInText(jsonWithShellConcat);
+      assert.equal(redactedJsonShell.includes("opaque123"), false);
+      assert.equal(redactedJsonShell.includes("SUFFIX"), false);
+      assert.equal(redactedJsonShell.includes("def"), false);
+      assert.deepEqual(JSON.parse(redactedJsonShell), {
+        cmd: 'curl "https://gitlab.example/?token=[REDACTED]',
+        cmd2: 'curl "https://gitlab.example/?token=[REDACTED]',
+        cmd3: 'curl "https://gitlab.example/?token=[REDACTED]"',
+      });
+    });
   });
 
   describe("with multiple URLs", () => {
