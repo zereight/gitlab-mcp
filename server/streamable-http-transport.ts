@@ -88,6 +88,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
     rateLimit,
     ipKeyGenerator,
     StreamableHTTPServerTransport,
+    createSessionEventStore,
     mcpAuthRouter,
     createOAuthMetadata,
     metadataHandler,
@@ -98,9 +99,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
   // names such as "constructor" from masquerading as live transports.
   const streamableTransports: Record<string, StreamableTransport> = Object.create(null);
 
-  // Sessions with an open GET /mcp stream. The SDK allows one stream per session and
-  // rejects a second GET with 409; that request must not touch the session's timer.
-  const openGetStreams = new Set<string>();
+  // Active GET /mcp stream count per session (a replay GET and a standalone GET can
+  // be open concurrently on different streams; keep inactivity expiry paused until all close).
+  const openGetStreamCounts = new Map<string, number>();
 
   // Configuration and limits
   const MAX_SESSIONS = getMaxSessions();
@@ -1029,6 +1030,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
             // Create new transport for new session
             transport = new StreamableHTTPServerTransport({
               sessionIdGenerator: () => randomUUID(),
+              eventStore: createSessionEventStore(),
               onsessioninitialized: (newSessionId: string) => {
                 streamableTransports[newSessionId] = transport;
                 metrics.totalSessions++;
@@ -1107,7 +1109,7 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
                 );
                 delete streamableTransports[sid];
                 metrics.activeSessions--;
-                openGetStreams.delete(sid);
+                openGetStreamCounts.delete(sid);
                 sessions.clearTimeoutOf(sid);
                 if (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH) {
                   sessions.cleanup(sid);
@@ -1209,9 +1211,9 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
       // Listening on GET /mcp is session activity. Pause inactivity expiry for
       // the life of the SSE stream so list_changed can still be pushed. A second GET
       // while a stream is open is rejected by the SDK and leaves the timer alone.
-      const ownsStream = !openGetStreams.has(sessionId);
-      if (ownsStream) {
-        openGetStreams.add(sessionId);
+      const prevOpenGets = openGetStreamCounts.get(sessionId) ?? 0;
+      openGetStreamCounts.set(sessionId, prevOpenGets + 1);
+      if (prevOpenGets === 0) {
         sessions.clearTimeoutOf(sessionId);
       }
 
@@ -1237,10 +1239,15 @@ export async function startStreamableHTTPServer(deps: TransportDeps): Promise<vo
           await handleGetRequest();
         }
       } finally {
-        if (ownsStream) {
-          openGetStreams.delete(sessionId);
-          if (streamableTransports[sessionId]) {
-            sessions.restartTimeout(sessionId);
+        const currentCount = openGetStreamCounts.get(sessionId);
+        if (currentCount !== undefined) {
+          if (currentCount <= 1 || !streamableTransports[sessionId]) {
+            openGetStreamCounts.delete(sessionId);
+            if (streamableTransports[sessionId]) {
+              sessions.restartTimeout(sessionId);
+            }
+          } else {
+            openGetStreamCounts.set(sessionId, currentCount - 1);
           }
         }
       }
