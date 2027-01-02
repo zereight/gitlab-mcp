@@ -468,6 +468,8 @@ export function stripUrlUserinfo(url: string): {
 
 const QUERY_PARAM_HEADER_PATTERN = /([?&#])([^=&\s#?"<>]+)=/g;
 const TRAILING_PROSE_PUNCTUATION = new Set([",", ";", ".", ")", "]", "}"]);
+const IMMEDIATE_CLOSING_QUOTE_FOLLOWERS = new Set([",", ";", ")", "|", ">"]);
+const CONTAINER_CLOSING_QUOTE_FOLLOWERS = new Set(["}", "]"]);
 const QUOTE_OPENER_PRECEDERS = new Set([
   ":",
   ",",
@@ -527,16 +529,92 @@ function getQuoteEscapeLevel(backslashes: number): number {
   return level;
 }
 
+function startsOuterClosingQuote(
+  text: string,
+  from: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  if (stackIdx <= 0) {
+    return false;
+  }
+  let pos = from;
+  while (pos < rawEnd && text[pos] === "\\") {
+    pos += 1;
+  }
+  if (pos >= rawEnd || text[pos] !== '"') {
+    return false;
+  }
+  const backslashes = pos - from;
+  const level = getQuoteEscapeLevel(backslashes);
+  if (backslashes !== level) {
+    return false;
+  }
+  const outerIdx = quoteStack.indexOf(level);
+  return outerIdx !== -1 && outerIdx < stackIdx;
+}
+
+function isTrailingDotBoundary(
+  text: string,
+  dotIdx: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  let pos = dotIdx + 1;
+  while (pos < rawEnd && TRAILING_PROSE_PUNCTUATION.has(text[pos])) {
+    pos += 1;
+  }
+  return pos >= rawEnd || startsOuterClosingQuote(text, pos, rawEnd, quoteStack, stackIdx);
+}
+
+function isClosingQuoteBoundary(
+  text: string,
+  nextIdx: number,
+  rawEnd: number,
+  quoteStack: readonly number[],
+  stackIdx: number
+): boolean {
+  if (nextIdx >= rawEnd) {
+    return true;
+  }
+  const nextCh = text[nextIdx];
+  if (IMMEDIATE_CLOSING_QUOTE_FOLLOWERS.has(nextCh)) {
+    return true;
+  }
+  if (startsOuterClosingQuote(text, nextIdx, rawEnd, quoteStack, stackIdx)) {
+    return true;
+  }
+  if (CONTAINER_CLOSING_QUOTE_FOLLOWERS.has(nextCh)) {
+    let pos = nextIdx + 1;
+    while (pos < rawEnd && CONTAINER_CLOSING_QUOTE_FOLLOWERS.has(text[pos])) {
+      pos += 1;
+    }
+    return (
+      pos >= rawEnd ||
+      IMMEDIATE_CLOSING_QUOTE_FOLLOWERS.has(text[pos]) ||
+      startsOuterClosingQuote(text, pos, rawEnd, quoteStack, stackIdx) ||
+      (text[pos] === "." && isTrailingDotBoundary(text, pos, rawEnd, quoteStack, stackIdx))
+    );
+  }
+  if (nextCh === ".") {
+    return isTrailingDotBoundary(text, nextIdx, rawEnd, quoteStack, stackIdx);
+  }
+  return false;
+}
+
 function findSensitiveQueryValueEnd(
   text: string,
   valueStart: number,
   rawEnd: number,
   nonPunctEnd: number,
-  quoteStack: readonly number[],
+  quoteStack: number[],
   tokenOpener: string | undefined
 ): number {
   let valueEnd = rawEnd;
   if (quoteStack.length > 0) {
+    let poppedLevels: Set<number> | undefined;
     let backslashes = 0;
     for (let i = valueStart; i < rawEnd; i += 1) {
       const ch = text[i];
@@ -546,9 +624,24 @@ function findSensitiveQueryValueEnd(
       }
       if (ch === '"') {
         const level = getQuoteEscapeLevel(backslashes);
-        if (quoteStack.includes(level)) {
-          valueEnd = i - level;
-          break;
+        const stackIdx = quoteStack.indexOf(level);
+        if (stackIdx !== -1) {
+          if (isClosingQuoteBoundary(text, i + 1, rawEnd, quoteStack, stackIdx)) {
+            valueEnd = i - level;
+            break;
+          }
+          poppedLevels ??= new Set<number>();
+          for (let j = stackIdx; j < quoteStack.length; j += 1) {
+            poppedLevels.add(quoteStack[j]);
+          }
+          quoteStack.length = stackIdx;
+        } else if (
+          poppedLevels !== undefined &&
+          backslashes === level &&
+          poppedLevels.has(level) &&
+          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1])
+        ) {
+          quoteStack.push(level);
         }
       }
       backslashes = 0;
