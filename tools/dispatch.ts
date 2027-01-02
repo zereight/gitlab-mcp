@@ -23,6 +23,7 @@ import { handleDraftNoteToolCall } from "./draft-notes.js";
 import { handleEmojiReactionToolCall } from "./emoji-reactions.js";
 import { handleEnvironmentToolCall } from "./environments.js";
 import { handleEventToolCall } from "./events.js";
+import { handleForensicsToolCall } from "./forensics.js";
 import { handleHealthCheckToolCall } from "./health-check.js";
 import { handleIssueLinkToolCall } from "./issue-links.js";
 import { handleIssueToolCall } from "./issues.js";
@@ -527,6 +528,11 @@ export async function handleToolCall(params: any, context: ToolCallContext) {
       case "orbit_get_status":
       case "orbit_list_tools":
         return await handleOrbitToolCall(params);
+
+      case "summarize_job_failure":
+      case "diagnose_failed_pipeline":
+      case "get_flaky_tests":
+        return await handleForensicsToolCall(params, context);
 
       case "upload_markdown":
       case "download_attachment":

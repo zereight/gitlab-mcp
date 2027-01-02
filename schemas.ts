@@ -13,6 +13,7 @@ import {
 } from "./schemas/coerce.js";
 
 export * from "./schemas/work-items.js";
+export * from "./schemas/forensics.js";
 
 // Base schemas for common types
 export const GitLabAuthorSchema = z.object({

@@ -5,7 +5,7 @@
 # GitLab MCP Server
 
 **Servidor Model Context Protocol e CLI para GitLab otimizados para agentes de IA.**
-40 ferramentas padrão enxutas (`294` no total) · PAT, OAuth e HTTP remoto · Pronto para self-hosted.
+40 ferramentas padrão enxutas (`297` no total) · PAT, OAuth e HTTP remoto · Pronto para self-hosted.
 
 [![GitHub stars](https://badgen.net/github/stars/zereight/gitlab-mcp?icon=github&label=Star)](https://github.com/zereight/gitlab-mcp)
 [![npm downloads](https://badgen.net/npm/dm/@zereight/mcp-gitlab)](https://www.npmjs.com/package/@zereight/mcp-gitlab)
@@ -42,31 +42,31 @@
 | Caçar logs de job na UI do GitLab | `get_pipeline_job_output` com paginação |
 | Reexplicar o caminho do projeto a cada turno | `project_id=group%2Fproject` e `merge_request_iid=123` |
 
-- **Enxuto por padrão, 294 ferramentas sob demanda** — 40 ferramentas padrão (`38 core` + `discover_tools` + `help`), expandindo sob demanda sem agrupamento estilo CQRS.
+- **Enxuto por padrão, 297 ferramentas sob demanda** — 40 ferramentas padrão (`38 core` + `discover_tools` + `help`), expandindo sob demanda sem agrupamento estilo CQRS.
 - **Revisão de MR em 2 etapas** — liste primeiro os caminhos alterados e busque diffs em lote apenas dos arquivos relevantes.
 - **Agent Skill + CLI integrados** — guia de fluxos em [`skills/gitlab-mcp/`](./skills/gitlab-mcp/) e CLI sem compactação no terminal como caminho equivalente ao MCP.
 - **Autenticação e transportes flexíveis** — PAT, OAuth2 local (navegador ou device flow), proxy MCP OAuth (Claude.ai) e autorização remota por requisição em stdio ou Streamable HTTP.
 - **Pronto para self-hosted e JMESPath** — instâncias GitLab próprias, mTLS, proxy/roteamento dinâmico de URL da API, mascaramento de respostas e filtro opcional `jmespath` (aplicado após o mascaramento quando ativo).
 
 <details>
-<summary><strong>Comparação e orçamento de tokens do <code>tools/list</code></strong> (medido em 2026-12-29)</summary>
+<summary><strong>Comparação e orçamento de tokens do <code>tools/list</code></strong> (medido em 2026-12-31)</summary>
 
 | | `@zereight/mcp-gitlab` | GitLab MCP A (comunidade estilo CQRS) | Servidor MCP oficial do GitLab |
 | --- | --- | --- | --- |
 | **Ideal para** | Fluxos com agentes de IA | Multi-instância corporativa / ferramentas agrupadas | Embutido no GitLab, sem instalação à parte |
-| **Modelo de ferramentas** | 294 ferramentas: 291 em toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 ferramentas agrupadas `browse_*` / `manage_*` | Toolsets escolhidos via header HTTP |
+| **Modelo de ferramentas** | 297 ferramentas: 294 em toolsets + `execute_graphql` + `discover_tools` + `help` | ~50–60 ferramentas agrupadas `browse_*` / `manage_*` | Toolsets escolhidos via header HTTP |
 | **Revisão de MR** | Diff em lote em 2 etapas | Varia | `get_merge_request` com diffs |
 | **Node.js** | `>=20.0.0` | Geralmente `>=24` | Node.js 20+ para stdio via `mcp-remote` |
 | **Licença** | MIT | Varia | Parte do GitLab |
 
-**Tamanho do `tools/list` (medido em 2026-12-29):** tokens calculados com cl100k_base sobre o JSON compacto (`gpt-tokenizer`), validados por `test/tools-list-budget.test.ts` (`npm run build && npm run test:mock`).
+**Tamanho do `tools/list` (medido em 2026-12-31):** tokens calculados com cl100k_base sobre o JSON compacto (`gpt-tokenizer`), validados por `test/tools-list-budget.test.ts` (`npm run build && npm run test:mock`).
 
 | Perfil | Ferramentas | Bytes JSON | Tokens `tools/list` |
 | --- | ---: | ---: | ---: |
-| Padrão (`core` + `discover_tools` + `help`) | 40 | 49,809 | 10,816 |
-| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,801 | 10,599 |
+| Padrão (`core` + `discover_tools` + `help`) | 40 | 49,820 | 10,820 |
+| `GITLAB_TOOL_PROFILE=slim` | 39 | 48,812 | 10,603 |
 | `GITLAB_TOOL_PROFILE=micro` | 12 | 13,139 | 2,803 |
-| `GITLAB_TOOLSETS=all` (exclui `execute_graphql` e `api` explícito) | 292 | 306,065 | 66,114 |
+| `GITLAB_TOOLSETS=all` (exclui `execute_graphql` e `api` explícito) | 295 | 309,669 | 66,914 |
 
 O GitLab também oferece um [servidor MCP oficial](https://docs.gitlab.com/user/model_context_protocol/mcp_server/) (Free, Premium e Ultimate; passou de Premium para Free no GitLab 19.2 e GA na 19.5; no GitLab.com o Owner do grupo de nível superior libera o acesso e em Self-Managed/Dedicated o administrador controla; HTTP `https://<gitlab.example.com>/api/v4/mcp` com OAuth 2.0 DCR, stdio via `mcp-remote` em Node.js 20+, toolsets via `X-Gitlab-Enabled-Mcp-Server-Toolsets`, prefixo opcional de 32 caracteres via `X-Gitlab-Mcp-Server-Tool-Name-Prefix`).
 
@@ -488,7 +488,7 @@ Consulte o [guia de migração da v2 para a v3](./docs/migration/v2-to-v3.md).
 
 ## Ferramentas
 
-O servidor reúne **294 ferramentas** para merge requests, issues, pipelines, jobs, deployments, environments, artifacts, milestones, Wiki, repositórios, branches, releases, tags, labels, usuários, eventos, work items, webhooks, busca de código, variáveis CI/CD, dependency proxy, vulnerabilidades, runners, snippets e execução GraphQL — expondo **40 ferramentas enxutas** por padrão e ativando categorias adicionais de toolsets sob demanda via `discover_tools` (exceto `api` explícito — veja o aviso acima — e `execute_graphql` avulso).
+O servidor reúne **297 ferramentas** para merge requests, issues, pipelines, jobs, perícia de falhas de CI/CD (toolset opcional `forensics`), deployments, environments, artifacts, milestones, Wiki, repositórios, branches, releases, tags, labels, usuários, eventos, work items, webhooks, busca de código, variáveis CI/CD, dependency proxy, vulnerabilidades, runners, snippets e execução GraphQL — expondo **40 ferramentas enxutas** por padrão e ativando categorias adicionais de toolsets sob demanda via `discover_tools` (exceto `api` explícito — veja o aviso acima — e `execute_graphql` avulso).
 
 - Consulte o catálogo completo gerado automaticamente com marcadores de leitura/escrita em **[Tools Reference](./docs/tools/index.md)**.
 - **Dica (`project_id`):** passe um ID numérico ou caminho codificado em URL — ex.: `project_id=group%2Fproject` (subgrupos: `group%2Fsubgroup%2Fproject`) e `merge_request_iid=123`.

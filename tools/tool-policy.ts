@@ -159,6 +159,9 @@ export const readOnlyTools = new Set([
   "orbit_get_schema",
   "orbit_get_status",
   "orbit_list_tools",
+  "summarize_job_failure",
+  "diagnose_failed_pipeline",
+  "get_flaky_tests",
 ]);
 
 // Define which tools are destructive (data loss potential)
@@ -283,6 +286,7 @@ export type ToolsetId =
   | "ci"
   | "groups"
   | "pipelines"
+  | "forensics"
   | "milestones"
   | "wiki"
   | "releases"
@@ -762,6 +766,11 @@ export const TOOLSET_DEFINITIONS: readonly ToolsetDefinition[] = [
     id: "orbit",
     isDefault: false,
     tools: new Set(["orbit_query", "orbit_get_schema", "orbit_get_status", "orbit_list_tools"]),
+  },
+  {
+    id: "forensics",
+    isDefault: false,
+    tools: new Set(["summarize_job_failure", "diagnose_failed_pipeline", "get_flaky_tests"]),
   },
   {
     id: "api",

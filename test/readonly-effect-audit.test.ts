@@ -146,6 +146,8 @@ const READ_LEADING_WORDS: Readonly<Record<string, string>> = {
   health: "probes the GitLab connection",
   help: "returns a local guide",
   discover: "lists or activates toolsets locally",
+  diagnose: "analyzes a failed pipeline with read-only GET endpoints",
+  summarize: "summarizes a failed job trace with read-only GET endpoints",
   my: "lists the caller's own issues",
   mr: "mr_discussions lists merge request discussions",
   orbit: "Orbit namespace; its tools query or describe the graph",

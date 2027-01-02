@@ -81,6 +81,7 @@ import {
   DeleteWikiPageSchema,
   DeleteWorkItemEmojiReactionSchema,
   DeleteWorkItemNoteEmojiReactionSchema,
+  DiagnoseFailedPipelineSchema,
   DownloadAttachmentSchema,
   DownloadAttachmentRemoteSchema,
   DownloadJobArtifactsSchema,
@@ -113,6 +114,7 @@ import {
   UpdatePipelineTriggerSchema,
   TriggerPipelineSchema,
   GetFileContentsSchema,
+  GetFlakyTestsSchema,
   GetGroupWikiPageSchema,
   GetIssueLinkSchema,
   GetIssueSchema,
@@ -264,6 +266,7 @@ import {
   UpdateIssueDescriptionPatchSchema,
   ReorderIssueSchema,
   SetTimeEstimateSchema,
+  SummarizeJobFailureSchema,
   AddSpentTimeSchema,
   UpdateLabelSchema,
   UpdateProjectSchema,
@@ -1824,6 +1827,25 @@ export const allTools = withLazyInputSchemas([
     name: "add_spent_time",
     description: "Add spent time to an issue or merge request, with an optional summary",
     inputSchema: lazyJSONSchema(AddSpentTimeSchema),
+  },
+  // --- CI/CD Failure Forensics tools (opt-in `forensics` toolset) ---
+  {
+    name: "summarize_job_failure",
+    description:
+      "Summarize a failed CI job log into structured failure signals and a scrubbed excerpt",
+    inputSchema: lazyJSONSchema(SummarizeJobFailureSchema),
+  },
+  {
+    name: "diagnose_failed_pipeline",
+    description:
+      "Diagnose a failed CI pipeline by summarizing failed jobs, diffing against the last green pipeline, and classifying flaky tests",
+    inputSchema: lazyJSONSchema(DiagnoseFailedPipelineSchema),
+  },
+  {
+    name: "get_flaky_tests",
+    description:
+      "Classify failing tests across recent pipeline test reports as known_flaky, new_regression, or infra_error",
+    inputSchema: lazyJSONSchema(GetFlakyTestsSchema),
   },
   // --- Explicit opt-in raw API. Not in `all` and not activatable via discover_tools. ---
   {

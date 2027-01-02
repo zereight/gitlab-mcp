@@ -134,6 +134,12 @@ const TOOL_GUIDANCE: Readonly<Record<string, string>> = {
     "Check whether Orbit indexing has completed. Results reflect the last index cycle.",
   orbit_list_tools:
     "List MCP tool definitions Orbit itself exposes. Use `orbit_query` to run graph queries.",
+  summarize_job_failure:
+    "Strips ANSI and section markers, extracts failing tests/errors, and scrubs secrets before truncation. Prefer over raw `get_pipeline_job_output` when triaging failed jobs.",
+  diagnose_failed_pipeline:
+    "Summarizes earliest failed jobs, diffs against the last green pipeline (variable key names only, never values), and flags known flaky tests in one call.",
+  get_flaky_tests:
+    "Analyzes recent pipeline test reports (and optional GITLAB_MCP_STATE_DIR history) to separate known flaky tests from new regressions and infra errors.",
 };
 
 function ensureSentence(text: string): string {

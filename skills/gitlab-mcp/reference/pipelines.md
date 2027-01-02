@@ -99,13 +99,32 @@ list/get/create/update/delete_pipeline_trigger -> manage project trigger tokens
 trigger_pipeline             -> run a pipeline with a trigger token
 ```
 
+## Failure Forensics (opt-in forensics toolset)
+
+Enable at runtime via `discover_tools` (category: forensics) or set GITLAB_TOOLSETS=core,forensics.
+If you already set GITLAB_TOOLSETS, append forensics to your existing list instead of replacing it.
+All three tools are strictly read-only.
+
+```
+summarize_job_failure      -> deterministic ANSI/section strip + RE2JS failure summary for one job (max_chars 400..8000, context_lines 0..30)
+diagnose_failed_pipeline   -> summarize earliest failed jobs + last-green baseline diff (variable key names only) + flaky-test overlay in one call
+get_flaky_tests            -> classify tests across recent pipeline test reports (and optional GITLAB_MCP_STATE_DIR history) as known flaky, new regression, or infra error
+```
+
+Per-job traces are kept in full up to 10 MiB, switch to a rolling 2 MiB tail above 10 MiB, and stop
+reading at a 100 MiB hard download cap (for traces larger than 100 MiB, the summary covers the last
+2 MiB read up to that 100 MiB cap rather than the end of the trace). All extracted output is scrubbed
+for GitLab tokens, Bearer credentials, and PEM private keys before truncation.
+
 ## Common Patterns
 
 ### Check why a pipeline failed
 
-1. `list_pipelines` with `status: "failed"` -> get pipeline ID
-2. `list_pipeline_jobs` -> find failed job(s)
-3. `get_pipeline_job_output` -> read error logs
+- With the opt-in forensics toolset enabled: call `diagnose_failed_pipeline` (one call for failed job summaries, last-green diff, and flaky classification) or `summarize_job_failure` for a single job.
+- Without forensics:
+  1. `list_pipelines` with `status: "failed"` -> get pipeline ID
+  2. `list_pipeline_jobs` -> find failed job(s)
+  3. `get_pipeline_job_output` -> read error logs
 
 ### Wait for a pipeline or job to finish
 

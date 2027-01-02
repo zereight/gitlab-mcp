@@ -105,6 +105,7 @@ nav:
       - Work Items: tools/workitems.md
       - CI Lint: tools/ci.md
       - Pipelines, Jobs & Deployments: tools/pipelines.md
+      - CI/CD Forensics: tools/forensics.md
       - Milestones: tools/milestones.md
       - Wiki: tools/wiki.md
       - Releases: tools/releases.md

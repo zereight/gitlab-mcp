@@ -180,6 +180,11 @@ const GROUP_META: Record<ToolsetId, GroupMeta> = {
     blurb:
       "Query the Orbit SDLC knowledge graph (Beta; Premium/Ultimate). Graph queries consume GitLab credits; schema, status, and tool listing are free.",
   },
+  forensics: {
+    title: "CI/CD Forensics",
+    blurb:
+      "Read-only CI/CD failure forensics — summarize failed job logs deterministically, diff failed pipelines against the last green baseline (variable key names only), and classify flaky tests.",
+  },
   snippets: {
     title: "Snippets",
     blurb:
@@ -204,6 +209,7 @@ const GROUP_ORDER: ToolsetId[] = [
   "workitems",
   "ci",
   "pipelines",
+  "forensics",
   "milestones",
   "wiki",
   "releases",

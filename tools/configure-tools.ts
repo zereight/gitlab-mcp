@@ -6,11 +6,16 @@ import { fetch } from "../auth/session-store.js";
 import {
   getConfig,
   GITLAB_DOWNLOAD_DIR,
+  GITLAB_MCP_OAUTH,
+  GITLAB_MCP_STATE_DIR,
   GITLAB_PERMISSION_MODE,
   GITLAB_PROJECT_ID,
   IS_REMOTE,
+  OAUTH_STATELESS_MODE,
+  REMOTE_AUTHORIZATION,
 } from "../config.js";
 import { maskedByHandler } from "../masking/index.js";
+import { resolveLocalStateDir } from "../state/store.js";
 import { GROUP_NOT_FOUND_HINT, PROJECT_NOT_FOUND_HINT } from "../utils/error-hints.js";
 import { configureBranchTools } from "./branches.js";
 import { configureCiTools } from "./ci.js";
@@ -23,6 +28,7 @@ import { configureDraftNoteTools } from "./draft-notes.js";
 import { configureEmojiReactionTools } from "./emoji-reactions.js";
 import { configureEnvironmentTools } from "./environments.js";
 import { configureEventTools } from "./events.js";
+import { configureForensicsTools } from "./forensics.js";
 import {
   downloadRedirectOptions,
   executeGitLabGraphQL,
@@ -311,5 +317,32 @@ export function configureTools({ logger }: { readonly logger: Logger }): void {
     rejectIfProjectScopedDeployment,
     executeGraphQL,
     groupNotFoundHint: GROUP_NOT_FOUND_HINT,
+  });
+
+  const isMultiUserRemote = IS_REMOTE && (REMOTE_AUTHORIZATION || GITLAB_MCP_OAUTH);
+  const resolvedForensicsStateDir = (() => {
+    if (isMultiUserRemote) {
+      if (GITLAB_MCP_STATE_DIR?.trim()) {
+        logger.warn(
+          "GITLAB_MCP_STATE_DIR is ignored for forensics local state in multi-user remote mode (REMOTE_AUTHORIZATION / GITLAB_MCP_OAUTH) to prevent cross-user cache sharing"
+        );
+      }
+      return undefined;
+    }
+    return resolveLocalStateDir({
+      stateDir: GITLAB_MCP_STATE_DIR,
+      statelessMode: OAUTH_STATELESS_MODE,
+      warn: message => logger.warn(message),
+    });
+  })();
+  configureForensicsTools({
+    getFetch: () => fetch,
+    handleGitLabError,
+    getEffectiveProjectId,
+    getDefaultBranchRef,
+    createGitLabApiError: (message, response) => new GitLabApiError(message, response),
+    maskedByHandler,
+    getLocalStateDir: () => resolvedForensicsStateDir,
+    warn: message => logger.warn(message),
   });
 }
