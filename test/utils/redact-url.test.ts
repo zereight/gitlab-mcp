@@ -279,6 +279,78 @@ describe("When redactUrlSecretsInText runs", () => {
         'see \\"text\\" and https://gitlab.example/?token=[REDACTED]'
       );
     });
+
+    it("should not register quotes inside a URL path as surrounding delimiters", () => {
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/\\"?token=ab\\"suffix'),
+        'https://gitlab.example/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/\\"?token=ab\\"suffix'),
+        'https://gitlab.example/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/"?token=ab"suffix'),
+        'https://gitlab.example/"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactGitLabUrlCredentials('https://gitlab.example/"?token=ab"suffix'),
+        'https://gitlab.example/"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText("https://gitlab.example/'?token=ab'"),
+        "https://gitlab.example/'?token=[REDACTED]"
+      );
+      assert.equal(
+        redactUrlSecretsInText("'https://gitlab.example/o'reilly/\\\"?token=ab\\\"suffix'"),
+        "'https://gitlab.example/o'reilly/\\\"?token=[REDACTED]'"
+      );
+      assert.equal(
+        redactUrlSecretsInText('https://gitlab.example/a=("?token=ab"suffix'),
+        'https://gitlab.example/a=("?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('/api/v4/\\"?token=ab\\"suffix'),
+        '/api/v4/\\"?token=[REDACTED]'
+      );
+      assert.equal(
+        redactUrlSecretsInText('https:gitlab.example/\\"?token=ab\\"suffix'),
+        'https:gitlab.example/\\"?token=[REDACTED]'
+      );
+
+      const jsonWithPathQuote = JSON.stringify({
+        url: 'https://gitlab.example/"?token=ab"suffix',
+        hidden: true,
+      });
+      const redactedJsonWithPathQuote = redactUrlSecretsInText(jsonWithPathQuote);
+      assert.equal(redactedJsonWithPathQuote.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(redactedJsonWithPathQuote), {
+        url: 'https://gitlab.example/"?token=[REDACTED]',
+        hidden: true,
+      });
+
+      const nestedJsonWithPathQuote = JSON.stringify({
+        value: JSON.stringify({
+          url: 'https://gitlab.example/"?token=ab"suffix',
+          hidden: true,
+        }),
+      });
+      const redactedNestedPathQuote = redactUrlSecretsInText(nestedJsonWithPathQuote);
+      assert.equal(redactedNestedPathQuote.includes("suffix"), false);
+      assert.deepEqual(JSON.parse(JSON.parse(redactedNestedPathQuote).value), {
+        url: 'https://gitlab.example/"?token=[REDACTED]',
+        hidden: true,
+      });
+
+      const compactCrossFieldSingleQuote = JSON.stringify({
+        a: "'unclosed",
+        b: "https://gitlab.example/?token=secret'",
+      });
+      assert.deepEqual(JSON.parse(redactUrlSecretsInText(compactCrossFieldSingleQuote)), {
+        a: "'unclosed",
+        b: "https://gitlab.example/?token=[REDACTED]",
+      });
+    });
   });
 
   describe("with multiple URLs", () => {

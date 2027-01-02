@@ -468,12 +468,51 @@ export function stripUrlUserinfo(url: string): {
 
 const QUERY_PARAM_HEADER_PATTERN = /([?&#])([^=&\s#?"<>]+)=/g;
 const TRAILING_PROSE_PUNCTUATION = new Set([",", ";", ".", ")", "]", "}"]);
+const QUOTE_OPENER_PRECEDERS = new Set([
+  ":",
+  ",",
+  "[",
+  "{",
+  "(",
+  "=",
+  ";",
+  ">",
+  "<",
+  '"',
+  "'",
+  "`",
+]);
+const ROOT_PATH_PRECEDERS = new Set(['"', "'", "`", "<", "(", "[", "="]);
 
-function isAsciiAlphanumeric(code: number): boolean {
+function canPrecedeQuoteOpener(text: string, openerStart: number): boolean {
+  if (openerStart === 0) {
+    return true;
+  }
+  const prev = text[openerStart - 1];
+  return WHITESPACE_PATTERN.test(prev) || QUOTE_OPENER_PRECEDERS.has(prev);
+}
+
+function startsUrlAtColon(text: string, colon: number): boolean {
+  if (colon + 1 >= text.length) {
+    return false;
+  }
+  const next = text[colon + 1];
+  if (WHITESPACE_PATTERN.test(next)) {
+    return false;
+  }
+  const schemeStart = findSchemeStart(text, colon);
+  if (schemeStart === -1) {
+    return false;
+  }
+  if (next === "/") {
+    return true;
+  }
   return (
-    (code >= 48 && code <= 57) || // 0-9
-    (code >= 65 && code <= 90) || // A-Z
-    (code >= 97 && code <= 122) // a-z
+    next !== '"' &&
+    next !== "'" &&
+    next !== "`" &&
+    next !== "<" &&
+    SPECIAL_SCHEMES.has(text.slice(schemeStart, colon).toLowerCase())
   );
 }
 
@@ -543,7 +582,7 @@ function redactSensitiveQuery(url: string): string {
   let cachedNonPunctEnd = 0;
   const quoteStack: number[] = [];
   let tokenOpener: string | undefined;
-  let inQuery = false;
+  let inUrl = false;
   let scanBackslashes = 0;
 
   let match: RegExpExecArray | null;
@@ -561,45 +600,55 @@ function redactSensitiveQuery(url: string): string {
       if (ch === "\n" || ch === "\r") {
         quoteStack.length = 0;
         tokenOpener = undefined;
-        inQuery = false;
+        inUrl = false;
       } else if (WHITESPACE_PATTERN.test(ch)) {
         tokenOpener = undefined;
-        inQuery = false;
+        inUrl = false;
       } else if (ch === '"') {
         const level = getQuoteEscapeLevel(scanBackslashes);
         const stackIdx = quoteStack.indexOf(level);
         if (stackIdx !== -1) {
           quoteStack.length = stackIdx;
-          inQuery = false;
+          tokenOpener = undefined;
+          inUrl = false;
         } else if (
-          !inQuery &&
+          !inUrl &&
           scanBackslashes === level &&
-          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1])
+          (quoteStack.length === 0 || level > quoteStack[quoteStack.length - 1]) &&
+          canPrecedeQuoteOpener(url, i - level)
         ) {
-          const openerStart = i - level;
-          if (openerStart === 0 || !isAsciiAlphanumeric(url.charCodeAt(openerStart - 1))) {
-            quoteStack.push(level);
-          }
+          quoteStack.push(level);
         }
       } else if (
-        inQuery &&
+        inUrl &&
         ((tokenOpener === "'" && ch === "'") ||
           (tokenOpener === "`" && ch === "`") ||
-          (tokenOpener === "<" && ch === ">"))
+          (tokenOpener === "<" && ch === ">")) &&
+        (i + 1 >= url.length ||
+          WHITESPACE_PATTERN.test(url[i + 1]) ||
+          TRAILING_PROSE_PUNCTUATION.has(url[i + 1]) ||
+          url[i + 1] === '"')
       ) {
         tokenOpener = undefined;
-        inQuery = false;
-      } else if ((ch === "'" || ch === "`" || ch === "<") && !inQuery) {
-        if (i === 0 || !isAsciiAlphanumeric(url.charCodeAt(i - 1))) {
+        inUrl = false;
+      } else if ((ch === "'" || ch === "`" || ch === "<") && !inUrl) {
+        if (canPrecedeQuoteOpener(url, i)) {
           tokenOpener = ch;
         }
-      } else if (ch === "?" || ch === "#") {
-        inQuery = true;
+      } else if (
+        ch === "?" ||
+        ch === "#" ||
+        (!inUrl && ch === ":" && startsUrlAtColon(url, i)) ||
+        (!inUrl &&
+          ch === "/" &&
+          (i === 0 || WHITESPACE_PATTERN.test(url[i - 1]) || ROOT_PATH_PRECEDERS.has(url[i - 1])))
+      ) {
+        inUrl = true;
       }
       scanBackslashes = 0;
     }
     scanCursor = matchIndex;
-    inQuery = true;
+    inUrl = true;
     scanBackslashes = 0;
 
     if (!isSensitiveQueryName(rawName)) {
