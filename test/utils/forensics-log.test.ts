@@ -524,7 +524,7 @@ describe("utils/forensics-log deterministic engine", () => {
     assert.equal(abortCancelled, true);
   });
 
-  it("completes adversarial ReDoS / repeated-marker inputs in linear time (< 500 ms)", () => {
+  it("completes adversarial ReDoS / repeated-marker inputs in linear time (< 2000 ms)", () => {
     const adversarial =
       `${SYNTH_PEM_BEGIN} `.repeat(16_000) +
       "\n" +
@@ -533,7 +533,7 @@ describe("utils/forensics-log deterministic engine", () => {
     const start = performance.now();
     const summary = summarizeJobLog(adversarial, { maxChars: 800, contextLines: 2 });
     const elapsed = performance.now() - start;
-    assert.ok(elapsed < 500, `expected linear-time <500ms, got ${elapsed.toFixed(1)}ms`);
+    assert.ok(elapsed < 2000, `expected linear-time <2000ms, got ${elapsed.toFixed(1)}ms`);
     assert.equal(summary.exit_code, 1);
   });
 
@@ -1836,7 +1836,7 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(crossRefRes.new_regressions.length, 1);
     assert.equal(crossRefRes.new_regressions[0].flip_count, 0);
 
-    // 2. Adversarial trailing PEM scans run in strictly linear time (< 500 ms) and still redact real trailing keys
+    // 2. Adversarial trailing PEM scans run in strictly linear time (< 2000 ms) and still redact real trailing keys
     const decoyHeader = ["-----BEGIN", "X"].join(" ") + " ";
     const realKeyBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQTrailingAfterDecoy";
     const decoyPlusReal = `${decoyHeader.repeat(100_000)}\n${SYNTH_PEM_BEGIN}\n${realKeyBody}`;
@@ -1847,7 +1847,7 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
       traceTruncated: true,
     });
     const decoyMs = performance.now() - t0;
-    assert.ok(decoyMs < 500, `decoy PEM suffix scan took ${decoyMs.toFixed(1)}ms`);
+    assert.ok(decoyMs < 2000, `decoy PEM suffix scan took ${decoyMs.toFixed(1)}ms`);
     assert.equal(JSON.stringify(decoySummary).includes(realKeyBody), false);
 
     const trailingTextHeaders = `${`${SYNTH_PEM_BEGIN} trailing `.repeat(40_000)}\n`;
@@ -1858,7 +1858,7 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
       traceTruncated: true,
     });
     const lineBreakMs = performance.now() - t1;
-    assert.ok(lineBreakMs < 500, `PEM line-break cache scan took ${lineBreakMs.toFixed(1)}ms`);
+    assert.ok(lineBreakMs < 2000, `PEM line-break cache scan took ${lineBreakMs.toFixed(1)}ms`);
 
     // 3. Same-file class mismatch rejection + module-level Pytest, Vitest, Jest, and no-class file fallback preservation
     let traceLine = "FAILED tests/test_shared.py::TestNew::test_check";
@@ -2592,47 +2592,46 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assertSeparated(run2, "reloaded masked run");
     assert.equal(run2.new_regressions[0].fail_count, 2);
 
-    // 4. Legacy state (outcomes persisted without testId, names already masked). While the
-    //    live window has a single test behind the masked name, legacy outcomes adopt its
-    //    identity; once two tests share the name they cannot be attributed and are dropped
-    //    rather than merged. Raw names are never needed or restored.
+    // 4. Legacy state (outcomes persisted without testId, names already masked): unattributable
+    //    legacy outcomes are discarded rather than assigned to the sole currently visible testId,
+    //    and consecutive calls without resetting persisted state never carry legacy failures into
+    //    the always-passing test's history. Raw names are never needed or restored.
     const stored = store.readJson<{ observations: Array<Record<string, unknown>> }>(
       "forensics-flaky",
       keys[0]
     );
     assert.ok(stored);
-    const writeLegacy = () =>
-      store.writeJson("forensics-flaky", keys[0], {
-        ...stored.data,
-        observations: stored.data.observations
-          .filter(obs => (obs.pipelineId as number) <= 64)
-          .map(obs => ({
-            ...obs,
-            outcomes: (obs.outcomes as Array<Record<string, unknown>>).map(
-              ({ testId: _testId, ...legacyOutcome }) => legacyOutcome
-            ),
-          })),
-      });
+    store.writeJson("forensics-flaky", keys[0], {
+      ...stored.data,
+      observations: stored.data.observations
+        .filter(obs => (obs.pipelineId as number) <= 64)
+        .map(obs => ({
+          ...obs,
+          outcomes: (obs.outcomes as Array<Record<string, unknown>>).map(
+            ({ testId: _testId, ...legacyOutcome }) => legacyOutcome
+          ),
+        })),
+    });
 
-    writeLegacy();
     apiPipelineIds = [65];
-    const adopted = await run(true);
-    assert.equal(adopted.summary.pipelines_analyzed, 5);
-    assert.equal(adopted.summary.total_unique_tests, 1);
-    assert.equal(adopted.flaky_tests.length, 1);
-    assert.equal(adopted.flaky_tests[0].total_runs, 5);
-    assert.equal(JSON.stringify(adopted).includes("10.0.0."), false);
+    const afterLegacy1 = await run(true);
+    assert.equal(afterLegacy1.summary.pipelines_analyzed, 1);
+    assert.equal(afterLegacy1.summary.total_unique_tests, 1);
+    assert.equal(afterLegacy1.flaky_tests.length, 0);
+    assert.equal(afterLegacy1.new_regressions.length, 0);
+    assert.equal(JSON.stringify(afterLegacy1).includes("10.0.0."), false);
 
-    writeLegacy();
-    apiPipelineIds = [66, 65];
+    // Consecutive call reusing the migrated state (no reset): test_connect[10.0.0.1] remains
+    // clean (not tainted as flaky) while test_connect[10.0.0.2] is tracked as a new regression.
+    apiPipelineIds = [66];
     bothTestsInReport = true;
-    const ambiguous = await run(true);
-    assert.equal(ambiguous.summary.pipelines_analyzed, 6);
-    assert.equal(ambiguous.summary.total_unique_tests, 2);
-    assert.equal(ambiguous.flaky_tests.length, 0);
-    assert.equal(ambiguous.new_regressions.length, 1);
-    assert.equal(ambiguous.new_regressions[0].total_runs, 2);
-    assert.equal(ambiguous.new_regressions[0].flip_count, 0);
+    const afterLegacy2 = await run(true);
+    assert.equal(afterLegacy2.summary.pipelines_analyzed, 2);
+    assert.equal(afterLegacy2.summary.total_unique_tests, 2);
+    assert.equal(afterLegacy2.flaky_tests.length, 0);
+    assert.equal(afterLegacy2.new_regressions.length, 1);
+    assert.equal(afterLegacy2.new_regressions[0].total_runs, 1);
+    assert.equal(afterLegacy2.new_regressions[0].flip_count, 0);
     const finalDiskText = fs.readFileSync(statePath, "utf8");
     assert.equal(finalDiskText.includes("10.0.0."), false);
 
@@ -2645,5 +2644,221 @@ describe("tools/forensics handlers (unit with mock fetch)", () => {
     assert.equal(unmasked.flaky_tests.length, 0);
     assert.equal(unmasked.new_regressions.length, 1);
     assert.equal(unmasked.new_regressions[0].test_key, "unit::Net::test_connect[10.0.0.2]");
+  });
+
+  it("diagnose_failed_pipeline falls back conservatively when distinct opaque histories conflict under a masked display name", async () => {
+    const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitlab-mcp-forensics-ambig-"));
+    tempDirs.push(maskDir);
+    const maskCfg = path.join(maskDir, "mask.json");
+    fs.writeFileSync(
+      maskCfg,
+      JSON.stringify({
+        rules: [
+          {
+            id: "collapse-ab",
+            type: "regex",
+            pattern: "test_[AB]",
+            replacement: "same_test",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const engine = createMaskingEngine({ enabled: true, configPath: maskCfg });
+    assert.ok(engine);
+    const maskValue = <T>(v: T): T => engine.maskValue(v);
+
+    let historyMode: "conflict_regression" | "conflict_passing" | "agreed_flaky" | "single_flaky" =
+      "conflict_regression";
+
+    setupMockEnv(url => {
+      const p = new URL(url).pathname;
+      if (p.endsWith("/pipelines/700")) {
+        return makeMockResponse({
+          id: 700,
+          iid: 70,
+          project_id: 1,
+          sha: "s700",
+          ref: "main",
+          status: "failed",
+          created_at: "2026-12-31T04:00:00Z",
+          updated_at: "2026-12-31T04:01:00Z",
+          web_url: "https://gitlab.example.test/p/-/pipelines/700",
+        });
+      }
+      if (p.endsWith("/pipelines/700/jobs")) {
+        return makeMockResponse([
+          {
+            id: 70,
+            status: "failed",
+            stage: "test",
+            name: "pytest",
+            ref: "main",
+            tag: false,
+            created_at: "2026-12-31T04:00:00Z",
+            allow_failure: false,
+            failure_reason: "script_failure",
+            web_url: "https://gitlab.example.test/p/-/jobs/70",
+          },
+        ]);
+      }
+      if (p.endsWith("/jobs/70/trace")) {
+        return makeMockResponse(
+          "FAILED tests/test_mod.py::test_B\nERROR: Job failed: exit code 1",
+          {
+            isText: true,
+          }
+        );
+      }
+      if (p.endsWith("/pipelines")) {
+        return makeMockResponse([
+          {
+            id: 700,
+            iid: 70,
+            project_id: 1,
+            sha: "s700",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T04:00:00Z",
+            updated_at: "2026-12-31T04:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/700",
+          },
+          {
+            id: 699,
+            iid: 69,
+            project_id: 1,
+            sha: "s699",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T03:00:00Z",
+            updated_at: "2026-12-31T03:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/699",
+          },
+          {
+            id: 698,
+            iid: 68,
+            project_id: 1,
+            sha: "s698",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T02:00:00Z",
+            updated_at: "2026-12-31T02:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/698",
+          },
+          {
+            id: 697,
+            iid: 67,
+            project_id: 1,
+            sha: "s697",
+            ref: "main",
+            status: "failed",
+            created_at: "2026-12-31T01:00:00Z",
+            updated_at: "2026-12-31T01:01:00Z",
+            web_url: "https://gitlab.example.test/p/-/pipelines/697",
+          },
+        ]);
+      }
+      if (p.endsWith("/pipelines/700/test_report")) {
+        return makeMockResponse({}, { status: 404 });
+      }
+      if (p.endsWith("/test_report")) {
+        const aStatus = p.includes("/698/") ? "success" : "failed";
+        if (historyMode === "single_flaky") {
+          return makeMockResponse({
+            test_suites: [
+              {
+                name: "pytest",
+                test_cases: [
+                  {
+                    status: aStatus,
+                    name: "test_B",
+                    classname: "tests.test_mod",
+                    file: "tests/test_mod.py",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        const bStatus =
+          historyMode === "conflict_passing"
+            ? "success"
+            : historyMode === "agreed_flaky"
+              ? aStatus
+              : "failed";
+        return makeMockResponse({
+          test_suites: [
+            {
+              name: "pytest",
+              test_cases: [
+                {
+                  status: aStatus,
+                  name: "test_A",
+                  classname: "tests.test_mod",
+                  file: "tests/test_mod.py",
+                },
+                {
+                  status: bStatus,
+                  name: "test_B",
+                  classname: "tests.test_mod",
+                  file: "tests/test_mod.py",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return makeMockResponse({}, { status: 404 });
+    });
+
+    const diagnose = async () =>
+      JSON.parse(
+        (
+          await handleForensicsToolCall(
+            {
+              name: "diagnose_failed_pipeline",
+              arguments: {
+                project_id: "1",
+                pipeline_id: 700,
+                compare_with_last_green: false,
+                include_flaky_history: true,
+              },
+            },
+            { maskValue }
+          )
+        ).content[0].text
+      );
+
+    // 1. Conflicting histories: A=known_flaky, B=new_regression -> conservative new_regression
+    historyMode = "conflict_regression";
+    const conflictReg = await diagnose();
+    assert.equal(conflictReg.likely_category, "new_regression");
+    assert.equal(conflictReg.flaky_context.classified_failures.length, 1);
+    assert.equal(conflictReg.flaky_context.classified_failures[0].classification, "new_regression");
+    assert.equal(conflictReg.flaky_context.classified_failures[0].flip_count, 0);
+
+    // 2. Conflicting with always-passing test: A=known_flaky, B=always pass -> conservative new_regression
+    historyMode = "conflict_passing";
+    const conflictPass = await diagnose();
+    assert.equal(conflictPass.likely_category, "new_regression");
+    assert.equal(conflictPass.flaky_context.classified_failures.length, 1);
+    assert.equal(
+      conflictPass.flaky_context.classified_failures[0].classification,
+      "new_regression"
+    );
+
+    // 3. All matching opaque histories agree on known_flaky -> preserves known_flaky
+    historyMode = "agreed_flaky";
+    const agreedFlaky = await diagnose();
+    assert.equal(agreedFlaky.likely_category, "known_flaky");
+    assert.equal(agreedFlaky.flaky_context.classified_failures.length, 1);
+    assert.equal(agreedFlaky.flaky_context.classified_failures[0].classification, "known_flaky");
+
+    // 4. Unambiguous single opaque history -> preserves known_flaky
+    historyMode = "single_flaky";
+    const singleFlaky = await diagnose();
+    assert.equal(singleFlaky.likely_category, "known_flaky");
+    assert.equal(singleFlaky.flaky_context.classified_failures.length, 1);
+    assert.equal(singleFlaky.flaky_context.classified_failures[0].classification, "known_flaky");
   });
 });

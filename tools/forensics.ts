@@ -733,52 +733,6 @@ function restoreOutcomeTestIds(
 }
 
 /**
- * Upgrades legacy outcomes (persisted before `testId` existed) without ever needing their
- * raw names: a legacy outcome adopts the identity of the one known test sharing its masked
- * display key. When several distinct tests share that display key the legacy outcome cannot
- * be attributed (it may already be a merge of them), so it is dropped from history. Legacy
- * outcomes with no identified counterpart keep grouping by display key as before.
- */
-function adoptLegacyTestIdentities(
-  observations: readonly PipelineTestObservation[]
-): PipelineTestObservation[] {
-  const idsByDisplayKey = new Map<string, Set<string>>();
-  let hasLegacy = false;
-  for (const obs of observations) {
-    for (const outcome of obs.outcomes) {
-      if (!outcome.testId) {
-        hasLegacy = true;
-        continue;
-      }
-      let ids = idsByDisplayKey.get(outcome.key);
-      if (!ids) {
-        ids = new Set();
-        idsByDisplayKey.set(outcome.key, ids);
-      }
-      ids.add(outcome.testId);
-    }
-  }
-  if (!hasLegacy) {
-    return [...observations];
-  }
-  return observations.map(obs => {
-    if (obs.outcomes.every(outcome => outcome.testId)) {
-      return obs;
-    }
-    const outcomes: PipelineTestCaseOutcome[] = [];
-    for (const outcome of obs.outcomes) {
-      const ids = outcome.testId ? undefined : idsByDisplayKey.get(outcome.key);
-      if (!ids) {
-        outcomes.push(outcome);
-      } else if (ids.size === 1) {
-        outcomes.push({ ...outcome, testId: [...ids][0] });
-      }
-    }
-    return { ...obs, outcomes };
-  });
-}
-
-/**
  * Wraps the active masking callback for local state persistence so display values
  * (`project_id`, `ref`, `sha`, `outcomes`, etc.) are masked by all configured rules
  * while validated internal opaque identities (`refId`, `shaId`, per-outcome `testId`)
@@ -965,17 +919,24 @@ async function analyzeFlakyTestsInternal(
         const maskedObs = scrubAndMaskForensicsValue(rawObs, context.maskValue);
         // Recompute each outcome's composite display key from its masked (suite, classname,
         // name) components so storage masking (e.g. built-in IPv6 masking on `::`) cannot
-        // split persisted keys from live API keys on reload, and carry the validated opaque
-        // `testId` over from the stored record so re-masking cannot alter history identity.
+        // split persisted keys from live API keys on reload, carry the validated opaque
+        // `testId` over from the stored record so re-masking cannot alter history identity,
+        // and discard legacy outcomes lacking a valid `testId` whose original identity cannot
+        // be established (never assigning them to a currently visible test).
         const rebuiltOutcomes = (
           restoreOutcomeTestIds(
             maskedObs.outcomes,
             readOutcomeTestIds(rawObs.outcomes)
           ) as PipelineTestCaseOutcome[]
-        ).map(o => ({
-          ...o,
-          key: buildTestCaseKey(o.suite, o.classname, o.name),
-        }));
+        )
+          .filter(o => typeof o.testId === "string" && OPAQUE_TEST_ID_PATTERN.test(o.testId))
+          .map(o => ({
+            ...o,
+            key: buildTestCaseKey(o.suite, o.classname, o.name),
+          }));
+        if (rebuiltOutcomes.length === 0) {
+          continue;
+        }
         const obs: PipelineTestObservation = {
           ...maskedObs,
           outcomes: rebuiltOutcomes,
@@ -988,11 +949,9 @@ async function analyzeFlakyTestsInternal(
         mergedById.set(obs.pipelineId, obs);
       }
 
-      const merged = adoptLegacyTestIdentities(
-        [...mergedById.values()]
-          .sort((a, b) => a.pipelineId - b.pipelineId)
-          .slice(-MAX_STORED_PIPELINES)
-      );
+      const merged = [...mergedById.values()]
+        .sort((a, b) => a.pipelineId - b.pipelineId)
+        .slice(-MAX_STORED_PIPELINES);
 
       if (fetchedObservations.length > 0) {
         store.writeJson<FlakyHistoryStateSnapshot>(STATE_NAMESPACE, stateKey, {
@@ -1425,18 +1384,19 @@ function scopesCompatible(logScope: string, candidateScope: string): boolean {
   return candidateScope.endsWith(`.${logScope}`) || logScope.endsWith(`.${candidateScope}`);
 }
 
-function matchTestIdentity<T extends TestIdentityCandidate>(
+function matchTestIdentities<T extends TestIdentityCandidate>(
   testName: string,
   candidates: readonly T[],
   excludeWeakFallbackKeys?: ReadonlySet<string>
-): T | undefined {
+): T[] {
   const trimmed = testName.trim();
   if (!trimmed || candidates.length === 0) {
-    return undefined;
+    return [];
   }
   const logId = parseLogTestIdentity(trimmed);
-  let fileOnlyFallback: T | undefined;
-  let weakFallback: T | undefined;
+  const strongMatches: T[] = [];
+  const fileOnlyMatches: T[] = [];
+  const weakMatches: T[] = [];
 
   for (const candidate of candidates) {
     const rawKeyLower = candidate.key.toLowerCase();
@@ -1452,7 +1412,8 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
 
     if (keyLower === logId.full) {
       if (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile)) {
-        return candidate;
+        strongMatches.push(candidate);
+        continue;
       }
     }
 
@@ -1466,7 +1427,8 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
         (logId.full.includes(" > ") && recName === logId.full.replaceAll(" > ", " "))
       ) {
         if (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile)) {
-          return candidate;
+          strongMatches.push(candidate);
+          continue;
         }
       }
     }
@@ -1482,7 +1444,8 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
         (recClass && scopesCompatible(logId.fileScope, recClass)) ||
         (recFile && scopesCompatible(logId.fileScope, recFile))
       ) {
-        return candidate;
+        strongMatches.push(candidate);
+        continue;
       }
     }
 
@@ -1494,7 +1457,8 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
             scopesCompatible(logId.dottedScope, recClass) &&
             (!logId.fileScope || !recFile || scopesCompatible(logId.fileScope, recFile))
           ) {
-            return candidate;
+            strongMatches.push(candidate);
+            continue;
           }
           // Allow file-level `classname` metadata (e.g. Vitest/Jest JUnit reports where
           // `classname` is the test file path rather than a describe/class chain) while
@@ -1508,30 +1472,32 @@ function matchTestIdentity<T extends TestIdentityCandidate>(
               (recFile !== null && recClass === recFile && logId.separator === " > "))
           );
           if (isFileLevelClassname) {
-            if (!fileOnlyFallback) {
-              fileOnlyFallback = candidate;
-            }
+            fileOnlyMatches.push(candidate);
           }
           continue;
         }
         // Apply file-only matching only when the record lacks class metadata to compare.
         if (recFile && logId.fileScope && scopesCompatible(logId.fileScope, recFile)) {
-          if (!fileOnlyFallback) {
-            fileOnlyFallback = candidate;
-          }
+          fileOnlyMatches.push(candidate);
           continue;
         }
         // Only fall back to bare leaf name when the report record has no scope metadata.
-        if (!recFile && !weakFallback && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
-          weakFallback = candidate;
+        if (!recFile && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
+          weakMatches.push(candidate);
         }
-      } else if (!weakFallback && !excludeWeakFallbackKeys?.has(rawKeyLower)) {
-        weakFallback = candidate;
+      } else if (!excludeWeakFallbackKeys?.has(rawKeyLower)) {
+        weakMatches.push(candidate);
       }
     }
   }
 
-  return fileOnlyFallback ?? weakFallback;
+  if (strongMatches.length > 0) {
+    return strongMatches;
+  }
+  if (fileOnlyMatches.length > 0) {
+    return fileOnlyMatches;
+  }
+  return weakMatches;
 }
 
 function isInfraClassification(c: ForensicsClassification): boolean {
@@ -1723,18 +1689,43 @@ async function diagnoseFailedPipelineInternal(
       }
     }
 
-    const classifiedCandidates: Array<
-      TestIdentityCandidate & { readonly record: ClassifiedTestRecord }
-    > = [];
-    for (const record of flakyBundle.classification.by_key.values()) {
-      classifiedCandidates.push({
-        key: record.test_key,
-        name: record.name,
-        classname: record.classname,
-        file: record.file,
-        record,
-      });
+    // Include every distinct opaque test identity observed in the analyzed window (not only
+    // classified records) so a masked display name shared between a flaky test and an
+    // always-passing or regressing test is detected as ambiguous rather than picking the first.
+    interface HistoryIdentityCandidate extends TestIdentityCandidate {
+      readonly groupKey: string;
+      readonly record: ClassifiedTestRecord | undefined;
     }
+    const historyCandidateByGroup = new Map<string, HistoryIdentityCandidate>();
+    for (const obs of flakyBundle.observationsByPipelineId.values()) {
+      for (const outcome of obs.outcomes) {
+        const groupKey = getTestHistoryGroupKey(outcome);
+        if (!historyCandidateByGroup.has(groupKey)) {
+          const record = flakyBundle.classification.by_key.get(groupKey);
+          historyCandidateByGroup.set(groupKey, {
+            key: record?.test_key ?? outcome.key,
+            name: record?.name ?? outcome.name,
+            classname: record?.classname ?? outcome.classname,
+            file: record?.file ?? outcome.file,
+            groupKey,
+            record,
+          });
+        }
+      }
+    }
+    for (const [groupKey, record] of flakyBundle.classification.by_key.entries()) {
+      if (!historyCandidateByGroup.has(groupKey)) {
+        historyCandidateByGroup.set(groupKey, {
+          key: record.test_key,
+          name: record.name,
+          classname: record.classname,
+          file: record.file,
+          groupKey,
+          record,
+        });
+      }
+    }
+    const historyCandidates = [...historyCandidateByGroup.values()];
 
     // 2. Cross-reference failed test names extracted from job logs. Match scoped entries
     //    before unscoped entries so distinct top-level and nested tests sharing a leaf name
@@ -1760,33 +1751,83 @@ async function diagnoseFailedPipelineInternal(
         }
         const excludeKeys = parsed.dottedScope === null ? claimedByScopedLogKeys : undefined;
         // Already covered by the target pipeline's own test report?
-        const targetMatch = matchTestIdentity(testName, targetFailingOutcomes, excludeKeys);
-        if (targetMatch) {
+        const targetMatches = matchTestIdentities(testName, targetFailingOutcomes, excludeKeys);
+        if (targetMatches.length > 0) {
           seenLogIdentities.add(logKey);
           if (parsed.dottedScope !== null) {
-            claimedByScopedLogKeys.add(targetMatch.key.toLowerCase());
+            for (const tm of targetMatches) {
+              claimedByScopedLogKeys.add(tm.key.toLowerCase());
+            }
           }
           continue;
         }
-        const match = matchTestIdentity(testName, classifiedCandidates, excludeKeys);
-        if (match) {
-          const matchedReportKey = match.record.test_key.toLowerCase();
-          seenLogIdentities.add(logKey);
-          if (parsed.dottedScope !== null) {
-            claimedByScopedLogKeys.add(matchedReportKey);
-          }
-          if (seenReportKeys.has(matchedReportKey)) {
+        const historyMatches = matchTestIdentities(testName, historyCandidates, excludeKeys);
+        if (historyMatches.length > 0) {
+          const effectiveCategories = new Set<FlakyTestCategory>(
+            historyMatches.map(m => m.record?.classification ?? "new_regression")
+          );
+          if (historyMatches.length === 1 && historyMatches[0].record) {
+            const matchedRecord = historyMatches[0].record;
+            const matchedReportKey = matchedRecord.test_key.toLowerCase();
+            seenLogIdentities.add(logKey);
+            if (parsed.dottedScope !== null) {
+              claimedByScopedLogKeys.add(matchedReportKey);
+            }
+            if (seenReportKeys.has(matchedReportKey)) {
+              continue;
+            }
+            seenReportKeys.add(matchedReportKey);
+            classifiedFailures.push({
+              test_name: testName,
+              classification: matchedRecord.classification,
+              flip_count: matchedRecord.flip_count,
+              total_runs: matchedRecord.total_runs,
+              source: "job_log",
+            });
             continue;
           }
-          seenReportKeys.add(matchedReportKey);
-          classifiedFailures.push({
-            test_name: testName,
-            classification: match.record.classification,
-            flip_count: match.record.flip_count,
-            total_runs: match.record.total_runs,
-            source: "job_log",
-          });
-        } else if (!isInfraClassification(jobSummary.classification)) {
+          if (
+            historyMatches.length > 1 &&
+            effectiveCategories.size === 1 &&
+            historyMatches.every(m => m.record !== undefined)
+          ) {
+            const agreedCategory = [...effectiveCategories][0];
+            const conservative = historyMatches.reduce((best, cur) =>
+              cur.record!.flip_count < best.record!.flip_count ||
+              (cur.record!.flip_count === best.record!.flip_count &&
+                cur.record!.total_runs < best.record!.total_runs)
+                ? cur
+                : best
+            );
+            const matchedReportKey = conservative.record!.test_key.toLowerCase();
+            seenLogIdentities.add(logKey);
+            if (parsed.dottedScope !== null) {
+              for (const m of historyMatches) {
+                claimedByScopedLogKeys.add(m.key.toLowerCase());
+              }
+            }
+            if (seenReportKeys.has(matchedReportKey)) {
+              continue;
+            }
+            seenReportKeys.add(matchedReportKey);
+            classifiedFailures.push({
+              test_name: testName,
+              classification: agreedCategory,
+              flip_count: conservative.record!.flip_count,
+              total_runs: conservative.record!.total_runs,
+              source: "job_log",
+            });
+            continue;
+          }
+          // Multiple opaque identities conflicted after masking (or the sole match only
+          // passed previously): fall back conservatively to `new_regression`.
+          if (parsed.dottedScope !== null) {
+            for (const m of historyMatches) {
+              claimedByScopedLogKeys.add(m.key.toLowerCase());
+            }
+          }
+        }
+        if (!isInfraClassification(jobSummary.classification)) {
           seenLogIdentities.add(logKey);
           classifiedFailures.push({
             test_name: testName,
