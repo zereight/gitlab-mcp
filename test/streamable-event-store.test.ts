@@ -42,6 +42,30 @@ describe("Stateful Streamable HTTP session eventStore", () => {
     assert.deepEqual(replayed, [{ id: id2, step: 2 }]);
   });
 
+  it("enforces session-wide event/byte budgets and prunes empty request-stream buckets", async () => {
+    const { createSessionEventStore } = await loadRemoteHttpStack();
+    const store = createSessionEventStore({
+      maxTotalEvents: 4,
+      maxTotalBytes: 2_048,
+      maxRetainedStreams: 8,
+    });
+
+    const ids: string[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const id = await store.storeEvent(`post-stream-${i}`, {
+        jsonrpc: "2.0",
+        method: "notifications/message",
+        params: { idx: i, pad: "x".repeat(120) },
+      });
+      ids.push(id);
+    }
+
+    // Oldest empty request-stream buckets beyond maxRetainedStreams (8) are pruned
+    assert.equal(await store.getStreamIdForEventId(ids[0]), undefined);
+    // Latest 4 streams remain within budget and resolvable
+    assert.equal(await store.getStreamIdForEventId(ids[19]), "post-stream-20");
+  });
+
   it("exercises end-to-end SSE replay over NodeStreamableHTTPServerTransport and returns 409 on active-stream conflict", async () => {
     const { StreamableHTTPServerTransport, createSessionEventStore } = await loadRemoteHttpStack();
     const eventStore = createSessionEventStore();
@@ -75,6 +99,11 @@ describe("Stateful Streamable HTTP session eventStore", () => {
     const port = (httpServer.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}/mcp`;
 
+    const abortFirst = new AbortController();
+    const abortSecond = new AbortController();
+    const firstTimer = setTimeout(() => abortFirst.abort(new Error("first SSE read timed out")), 5_000);
+    let secondTimer: ReturnType<typeof setTimeout> | undefined;
+
     try {
       // 1. Initialize stateful session
       const initRes = await fetch(baseUrl, {
@@ -94,13 +123,11 @@ describe("Stateful Streamable HTTP session eventStore", () => {
           },
         }),
       });
-      assert.equal(initRes.status, 200);
+      const initTxt = await initRes.text(); assert.equal(initRes.status, 200, `init failed: ${initTxt}`);
       const sessionId = initRes.headers.get("mcp-session-id");
       assert.ok(sessionId);
-      await initRes.text();
 
       // 2. Open standalone GET SSE stream and capture first server notification event ID
-      const abortFirst = new AbortController();
       const firstGet = await fetch(baseUrl, {
         method: "GET",
         headers: {
@@ -129,7 +156,6 @@ describe("Stateful Streamable HTTP session eventStore", () => {
             l => l.startsWith("id:") && l.slice(3).trim().length > 0 && buf1.includes("event-one")
           );
         if (idLine) {
-          // Capture the id associated with the event-one frame
           const frames = buf1.split("\n\n");
           for (const frame of frames) {
             if (frame.includes("event-one")) {
@@ -155,13 +181,12 @@ describe("Stateful Streamable HTTP session eventStore", () => {
 
       // 4. Emit a second notification, disconnect the first GET stream, then reconnect with Last-Event-ID
       await mcpServer.server.sendLoggingMessage({ level: "info", data: "event-two" });
-      // Read or allow event-two to be stored, then drop connection
       await new Promise(r => setTimeout(r, 30));
       abortFirst.abort();
       await reader1.cancel().catch(() => undefined);
       await new Promise(r => setTimeout(r, 30));
 
-      const abortSecond = new AbortController();
+      secondTimer = setTimeout(() => abortSecond.abort(new Error("replay SSE read timed out")), 5_000);
       const replayGet = await fetch(baseUrl, {
         method: "GET",
         headers: {
@@ -185,6 +210,10 @@ describe("Stateful Streamable HTTP session eventStore", () => {
       abortSecond.abort();
       await reader2.cancel().catch(() => undefined);
     } finally {
+      clearTimeout(firstTimer);
+      if (secondTimer) clearTimeout(secondTimer);
+      abortFirst.abort();
+      abortSecond.abort();
       await transport.close().catch(() => {});
       await mcpServer.close().catch(() => {});
       await new Promise<void>(resolve => httpServer.close(() => resolve()));
